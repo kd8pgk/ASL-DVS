@@ -1,6 +1,40 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_13_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_14_0_20261228.py`. Newest entries first.
+
+## 0.14.0 (2026-12-28)
+
+**The Radio tab is gone; its cards are on the Edit tab.** The tabs are Gateway, Last Heard, System and
+Edit.
+
+- **Edit is one column:** Hotspot settings, DM-1701, the networks with their favorites, Add a network,
+  Copy from your node, User IDs and servers, Config files and Install.
+- **Hotspot settings and DM-1701** have a **Show** / **Hide** button and say the main thing in their title
+  bar: the frequency, color code, call sign and DMR ID, and whether the radio is there. Hotspot
+  settings opens by itself while the call sign or the DMR ID is missing. It keeps its own Save.
+- **Install** is the last card. While there is something to install or update it is the first one and
+  opens by itself, and a new install opens the page on Edit.
+- The messages that named the Radio tab name the Edit tab. The bar under the networks says **Favorites
+  not saved yet**, so it is not taken for the hotspot's settings.
+- Gateway Mobile gets these three cards on its Edit tab too. The app needs no update.
+
+The Gateway tab:
+
+- **Start, Disconnect and Transmit off are one row** of the Favorites card, equally wide, under the
+  network, the number, Connect and Save. All three wait while the network list is open over them.
+  Gateway Mobile has Disconnect and Transmit off in that row, and Connect behind the number.
+- **The chain from Your handheld to the network** is at the bottom, below Favorites and Through this
+  gateway. The yellow notes stay above the cards.
+- Gateway Mobile on a small phone held sideways: the yellow note no longer covers the On the air now
+  card.
+
+Show and Hide:
+
+- **Copy from your node** and **User IDs and servers** have the button too. Show or Hide is the last
+  button of its card's title bar.
+- **Every card with a Show / Hide button starts hidden,** the network cards included.
+- Download and Update on the User IDs and servers card open it, so the progress is in view. Turning
+  DMR2YSF on opens its card, and so does saving a talkgroup from the Gateway tab under its network.
 
 ## 0.13.0 (2026-12-28)
 

@@ -43,7 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile, zip_longest
 from pathlib import Path
 
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -2246,7 +2246,7 @@ def key_pick(pick):
 
 def no_key(pick):
     if not hotspot_complete():
-        return 409, "Install the hotspot programs first, on the Radio tab."
+        return 409, "Install the hotspot programs first, on the Edit tab."
     if not pick["tg"]:
         return 409, "Pick a talkgroup first."
     if pick["tg"] == "9" and pick["net"] != YSF_NAME:
@@ -3921,10 +3921,10 @@ NET_SAYS = (
     ("Socket has failed", "bad", "The connection broke. Trying again."),
 )
 NAME_AGAIN = " It is tried again every 10 seconds."
-NAME_OLD = " The other networks cannot stay signed in until it is found. Update on the Radio tab fixes that."
+NAME_OLD = " The other networks cannot stay signed in until it is found. Update on the Install card, on the Edit tab, fixes that."
 NAME_NEW = " The other networks go on without it."
-UPDATE_SAYS = "There is a fix for %s. Press Update on the Radio tab to build it. The hotspot keeps running until it is ready."
-DROPS_SAYS = "The connection keeps dropping. Another hotspot or node may be using the same DMR ID and hotspot number. Try another hotspot number on the Radio tab."
+UPDATE_SAYS = "There is a fix for %s. Press Update on the Install card, on the Edit tab, to build it. The hotspot keeps running until it is ready."
+DROPS_SAYS = "The connection keeps dropping. Another hotspot or node may be using the same DMR ID and hotspot number. Try another hotspot number in the Hotspot settings, on the Edit tab."
 HOST_SAYS = (
     ("Unable to read the firmware version", "The radio does not answer. On the radio, turn on Settings > Connections > Hotspot allowed."),
     ("No reply from the modem", "The radio stopped answering. Trying again."),
@@ -4130,7 +4130,7 @@ def _spell(items):
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
-YSF_BUILD = "Its two programs are not built yet. Press Update on the Radio tab."
+YSF_BUILD = "Its two programs are not built yet. Press Update on the Install card, on the Edit tab."
 
 
 def next_step(settings, job, complete, radio, units, blocked):
@@ -4139,11 +4139,10 @@ def next_step(settings, job, complete, radio, units, blocked):
     if job["running"]:
         return "The install is running. You can close this page." if job["action"] != "reset" else "Resetting."
     if not complete:
-        return "Press Install on the Radio tab to build the hotspot programs."
+        return "Press Install on the Edit tab to build the hotspot programs."
     missing = settings_missing(settings)
     if missing:
-        where = "" if used_nets(settings) else " The network's password goes on the Edit tab."
-        return "Add %s to go on the air.%s" % (_spell(missing), where)
+        return "Add %s on the Edit tab to go on the air." % _spell(missing)
     if not radio:
         return "Plug the DM-1701 into the Pi with its USB cable and switch it on."
     if units.get(HOST_UNIT, {}).get("active") == "inactive":
@@ -4600,7 +4599,7 @@ def tune(body):
     settings = settings_now()
     off = body.get("off") is True
     if not hotspot_complete():
-        return 409, "Install the hotspot programs first, on the Radio tab."
+        return 409, "Install the hotspot programs first, on the Edit tab."
     missing = settings_missing(settings)
     if missing:
         return 409, "Add %s first." % _spell(missing)
@@ -9150,11 +9149,12 @@ nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue);backgr
 .row>*{flex:1 1 190px}
 .either{min-width:0}.either select:not([hidden])+input{margin-top:8px}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
-#keyrow{align-items:center}
 .acts .btn{flex:1 1 130px}
 #tform{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto auto}
 #tform select,#tform input{width:100%;min-width:0}
-#tnet{grid-area:1/1}#toff{grid-area:2/1}
+#trow,#keyhint{grid-column:1/-1}
+#trow{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+#trow .btn{min-width:0;padding:0 6px}
 label,.lab{display:block;margin-bottom:4px;font-size:14px}
 input,select{width:100%;font-size:16px;color:var(--text);background:var(--bg);border:1px solid var(--border2);border-radius:4px;min-height:44px;padding:0 12px}
 .hint{margin:0;font-size:14px;color:var(--soft)}
@@ -9210,6 +9210,8 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .nettop{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px 10px 10px 16px;background:var(--head)}
 .nettop>div:first-child{flex:1 1 200px}
 .nettop h2{display:flex;align-items:center;gap:9px;padding:0;border:0;background:none;font-size:17px;overflow-wrap:anywhere}
+.nettop.one{flex-wrap:nowrap}.nettop.one .acts{flex:0 0 auto}
+#idcard [data-fold]{order:1}
 .nettop small{display:block;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
 .nettop .acts{flex:0 1 auto;flex-direction:row-reverse}.nettop .acts .btn{flex:1 1 auto}
 .nethead form{border-top:1px solid var(--border);background:var(--surface)}
@@ -9310,11 +9312,12 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .stop{flex-basis:130px;padding:10px}.stop b{font-size:14px;gap:6px}
   #air{padding:10px 12px}#air b{font-size:26px}
   .line{padding:10px 12px}
-  #tform{grid-template-columns:repeat(2,minmax(min-content,1fr))}#tnum{grid-area:1/2}#tsave{grid-column:1/-1}
+  #tform{grid-template-columns:repeat(2,minmax(min-content,1fr))}
+  #trow .btn{padding:0;font-size:clamp(11px,3.1vw,14px);line-height:1.2;letter-spacing:0;white-space:normal}
   .line .btn{flex:1 1 auto}
   .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}
   th,td{font-size:13px;padding:9px 4px}th:first-child,td:first-child{padding-left:12px}th:last-child,td:last-child{padding-right:12px}
-  .nettop{padding:10px 8px 10px 12px}.nettop .acts{flex:1 1 100%}
+  .nettop{padding:10px 8px 10px 12px}.nettop:not(.one) .acts{flex:1 1 100%}
   #uf-hdr{padding:8px 12px}#uf-hdr-right,.find-bar{flex:1 1 100%}.find-inp{flex:1 1 64px;width:auto}.find-count{min-width:3.4rem}#uf-toolbar{padding:8px 12px}#uf-path{flex-basis:120px}#uf-textarea{padding:12px}
   .slots{padding:12px 8px;gap:14px}.under{padding:0 12px 12px}
   .slot{flex-wrap:wrap}.slot .n{flex:1 1 calc(100% - 26px)}.slot .t{flex:1 1 90px;margin-left:26px}
@@ -9336,16 +9339,16 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;padding:0 4px;font-size:13px;letter-spacing:.08em;color:var(--muted);background:transparent}
 .phone nav button[aria-selected=true]{color:var(--blue);background:rgba(34,212,255,.12);box-shadow:0 0 10px rgba(34,212,255,.35)}
 .phone .ti{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.phone.typing nav,.phone #path,.phone #keyrow,.phone #txrow,.phone #tsave,.phone #picks>.card+.card,.phone #p-heard .side{display:none}
+.phone.typing nav,.phone #path,.phone #tstart,.phone #keyhint,.phone #tsave,.phone #picks>.card+.card,.phone #p-heard .side{display:none}
 .phone .panel{flex:1 1 0;gap:10px;padding:0;border:0;background:none;overflow:auto;overscroll-behavior:contain}
 .phone .panel>*{flex-shrink:0}
 .phone #pend{order:1}
 .phone #air{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 0;align-items:start}
-.phone #air>div:first-child{grid-area:1/1/2/3}.phone #airtime{grid-area:1/3}.phone #airwhat{grid-area:2/1;padding-right:12px}.phone #txoff{grid-area:2/2/3/4;align-self:end}
+.phone #air>div:first-child{grid-area:1/1/2/3}.phone #airtime{grid-area:1/3}.phone #airwhat{grid-area:2/1/3/4}
 .phone #airname{min-height:1.45em}
 .phone #picks{flex:1 0 auto;display:flex}
 .phone #picks>.card{flex:1 1 0}
-.phone #tform{grid-template-columns:repeat(2,minmax(min-content,1fr))}.phone #tnum{grid-area:1/2}
+.phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
 .phone #favs{min-height:150px}
 .phone #p-heard{overflow:hidden}
 .phone #p-heard .cols{flex:1 1 0;flex-wrap:nowrap}
@@ -9354,14 +9357,12 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone #toast{bottom:80px}.phone.typing #toast{bottom:8px}
 .phone body:has(#p-edit:not([hidden]) #savebar.dirty) #toast{bottom:calc(var(--bar,70px) + 80px)}
 @media (orientation:landscape) and (min-width:600px){
-  .phone #p-gateway{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:auto 1fr;align-items:start}
+  .phone #p-gateway{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:max-content 1fr;align-items:start}
   .phone #picks{grid-area:1/2/3/3;align-self:stretch}.phone #pend{grid-area:2/1}
 }
 @media (orientation:landscape) and (min-width:600px) and (max-height:520px){
   .phone #picks h2{display:none}
   .phone #p-gateway{grid-template-columns:minmax(0,3fr) minmax(0,5fr)}
-  .phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto auto}.phone #toff{grid-area:1/3}
-  .phone #tform .btn,.phone #txoff{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
   .phone #favs{min-height:100px}
 }
 </style>
@@ -9372,21 +9373,21 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">DMR_1701_Gateway</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit" id="login-btn">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div><div class="lg-note">__TLS_NOTE__</div></div><div class="lg-license">DMR_1701_Gateway · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
 <main id="app" hidden>
 <div id="next" role="status" hidden></div>
-<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-radio" aria-controls="p-radio" aria-selected="false" tabindex="-1">Radio</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
+<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b><small id="airname"></small></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
-<section id="path" aria-label="Signal path"></section>
 <div class="say" id="lost" role="status" hidden></div>
 <div class="say" id="pend" role="status" hidden></div>
 <div id="picks">
 <section class="card col" style="gap:0"><h2>Favorites</h2>
-<form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><button class="btn red" type="button" id="toff">Disconnect</button><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button></form>
+<form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
+<div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
+<p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></form>
 <div id="favs"></div></section>
 <section class="card col" style="gap:0"><h2>Through this gateway</h2><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table>
 <p class="hint" style="padding:12px 16px;color:var(--text)">Leave the handheld on TG 9 to use this page's pick. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p></section>
 </div>
-<div class="acts" id="keyrow"><button class="btn green" type="button" id="tstart">Start</button><p class="hint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></div>
-<div class="acts" id="txrow"><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
+<section id="path" aria-label="Signal path"></section>
 </div>
 <div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
 <div class="cols">
@@ -9395,31 +9396,6 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card col side" style="gap:0"><div class="cardhead"><h2>Networks</h2><button class="btn small" type="button" id="hcopy" aria-label="Copy the network states">Copy</button></div><dl id="hnets"></dl>
 <p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p></section>
 </div></div>
-<div class="panel" id="p-radio" role="tabpanel" aria-labelledby="tab-radio" hidden>
-<section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
-<div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
-<div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
-<p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
-<div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
-<details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
-<div class="cols">
-<div class="col wide">
-<section class="card"><h2>Hotspot settings</h2><form class="body" id="rform" autocomplete="off">
-<div class="row"><div><label for="freq">Frequency, MHz (send and receive)</label><input id="freq" inputmode="decimal" maxlength="9" aria-describedby="freqnote"></div>
-<div><label for="cc">Color code</label><select id="cc"></select></div></div>
-<p class="hint" id="freqnote" role="status"></p>
-<div><div class="lab" id="powlab">Transmit power</div><div class="pick" id="power" role="group" aria-labelledby="powlab"></div><p class="hint" id="pownote" style="margin-top:6px"></p></div>
-<div class="row"><div><label for="call">Call sign</label><input id="call" maxlength="12" autocapitalize="characters" spellcheck="false"></div>
-<div><label for="did">DMR ID (7 digits)</label><input id="did" inputmode="numeric" maxlength="7"></div>
-<div><label for="suffix">Hotspot number (01 to 99)</label><input id="suffix" inputmode="numeric" maxlength="2"></div></div>
-<div class="row"><div><label for="cwid">Send call sign in Morse</label><select id="cwid"></select></div>
-<div><label for="limit">Longest transmission</label><select id="limit"></select></div></div>
-<div class="acts"><button class="btn green" type="submit" id="rsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="rundo">Undo</button></div>
-</form></section>
-</div>
-<div class="col side">
-<section class="card"><h2>DM-1701</h2><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></section>
-</div></div></div>
 <div class="panel" id="p-system" role="tabpanel" aria-labelledby="tab-system" hidden>
 <p class="warn" id="supply" role="status" style="margin:0" hidden></p>
 <section class="meters" id="meters" aria-label="Readings"></section>
@@ -9437,6 +9413,19 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card"><h2>Power</h2><div class="body"><div class="acts"><button class="btn amber" type="button" id="p-reboot">Restart Pi</button><button class="btn red" type="button" id="p-off">Shut down</button></div><p class="hint">Each one asks first. The radio leaves hotspot mode about 20 seconds after the Pi stops.</p></div></section>
 </div></div></div>
 <div class="panel" id="p-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
+<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="hothead">Hotspot settings</h2><small id="hotline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="rform" aria-controls="rform" aria-describedby="hothead" aria-expanded="false">Show</button></div></div></div><form class="body" id="rform" style="display:none" autocomplete="off">
+<div class="row"><div><label for="freq">Frequency, MHz (send and receive)</label><input id="freq" inputmode="decimal" maxlength="9" aria-describedby="freqnote"></div>
+<div><label for="cc">Color code</label><select id="cc"></select></div></div>
+<p class="hint" id="freqnote" role="status"></p>
+<div><div class="lab" id="powlab">Transmit power</div><div class="pick" id="power" role="group" aria-labelledby="powlab"></div><p class="hint" id="pownote" style="margin-top:6px"></p></div>
+<div class="row"><div><label for="call">Call sign</label><input id="call" maxlength="12" autocapitalize="characters" spellcheck="false"></div>
+<div><label for="did">DMR ID (7 digits)</label><input id="did" inputmode="numeric" maxlength="7"></div>
+<div><label for="suffix">Hotspot number (01 to 99)</label><input id="suffix" inputmode="numeric" maxlength="2"></div></div>
+<div class="row"><div><label for="cwid">Send call sign in Morse</label><select id="cwid"></select></div>
+<div><label for="limit">Longest transmission</label><select id="limit"></select></div></div>
+<div class="acts"><button class="btn green" type="submit" id="rsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="rundo">Undo</button></div>
+</form></section>
+<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></div></section>
 <div class="col" id="nets"></div>
 <div id="rpark" hidden><div id="rfind"><label for="rq">Find a room</label><input id="rq" maxlength="40" placeholder="Name, number or country" autocomplete="off" autocapitalize="none" spellcheck="false"><p class="hint" id="rnote" role="status"></p><div id="rlist"></div></div></div>
 <div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
@@ -9452,10 +9441,16 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <p class="hint" id="wordnote"></p>
 <div class="acts"><button class="btn green" type="submit" id="nsave" style="flex-grow:2">Save network</button><button class="btn" type="button" id="nclose">Close</button><button class="btn" type="button" id="nforget">Forget password</button><button class="btn red" type="button" id="ndrop">Remove</button></div>
 </form></section>
-<section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
-<section class="card" id="idcard"><div class="cardhead"><h2>User IDs and servers</h2><div class="step-actions"><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><dl id="idfacts"></dl>
-<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF rooms come from the same site while DMR2YSF is on. The daily update runs at night, while nobody talks.</p></div></section>
+<section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
+<section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
+<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF rooms come from the same site while DMR2YSF is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
+<section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
+<div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
+<div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
+<p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
+<div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
+<details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
 </div>
 </main>
 <div id="toast" role="status" hidden></div>
@@ -9474,7 +9469,7 @@ const DESK=" That is on the dashboard, in a web browser.";
 function say(t){
   if(!phone||!t)return t;
   t=t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
-  return/\b(Radio|System) tab\b/.test(t)?t+DESK:/^Add .*(call sign|DMR ID).* to go on the air\./.test(t)?t+" The call sign and DMR ID are set on the dashboard, in a web browser.":t;
+  return/\bSystem tab\b/.test(t)?t+DESK:t;
 }
 let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
@@ -9603,6 +9598,10 @@ function drawPower(){
   const hot=power>1,n=$("pownote");n.textContent=hot?"More heat and battery use on long calls. A hotspot in the same room rarely needs it.":"Enough for a handheld in or near the house.";n.className=hot?"hint warn":"hint";
 }
 function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();}
+function hotLine(){
+  const r=saved.radio,need=[r.call?"":"call sign",r.id?"":"DMR ID"].filter(Boolean).join(" and ");
+  put($("hotline"),[el("span","",[r.freq+" MHz","color code "+r.cc,r.call,r.id?r.id+"-"+r.suffix:""].filter(Boolean).join(", ")),el("span","warn",need?", needs your "+need:"")]);
+}
 function saveNames(){$("rsave").textContent=saved.installed?"Save and restart hotspot":"Save";}
 const tgText=(t,net)=>saved&&net===saved.ysf&&t!=="4000"?"Room "+t.padStart(5,"0"):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
 const placeText=(p)=>p&&p.tg?tgText(p.tg,p.net)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
@@ -9651,7 +9650,7 @@ function take(next,at,drop){
   for(const n of saved.nets){const r=drafts[n.name]=mine[n.name]||savedOn(n.name);while(r.length<10||r.length%10)r.push(blankRow());}
 }
 function editNote(){
-  const on=unsaved(),p=$("enote"),all=saved.favs.length,t=on?"Changes not saved yet.":count(saved.nets.length,"network")+", "+count(all,"favorite")+(all?": "+saved.nets.map((n)=>[savedOn(n.name).length,n.name]).filter(([c])=>c).map(([c,n])=>c+" on "+n).join(", "):"")+".";
+  const on=unsaved(),p=$("enote"),all=saved.favs.length,t=on?"Favorites not saved yet.":count(saved.nets.length,"network")+", "+count(all,"favorite")+(all?": "+saved.nets.map((n)=>[savedOn(n.name).length,n.name]).filter(([c])=>c).map(([c,n])=>c+" on "+n).join(", "):"")+".";
   $("savebar").classList.toggle("dirty",on);for(const b of [$("esave"),...document.querySelectorAll("[data-save]")])b.disabled=!on;p.className=on?"warn":"";if(p.textContent!==t)p.textContent=t;
   document.body.style.setProperty("--bar",$("savebar").offsetHeight+"px");
 }
@@ -9688,11 +9687,11 @@ function placeForm(){
 }
 function drawCards(){
   $("ncard").append($("nform"));$("rpark").append($("rfind"));
-  for(const n of saved.nets)if(_edCollapsed[sectionOf(n.name)]===undefined)_edCollapsed[sectionOf(n.name)]=!n.on;
+  for(const n of saved.nets)if(_edCollapsed[sectionOf(n.name)]===undefined)_edCollapsed[sectionOf(n.name)]=true;
   put($("nets"),saved.nets.length?saved.nets.map(netCard):[el("p","hint","No networks yet.")]);
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
-function showLists(){keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
+function showLists(){hotLine();keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
 async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
 function ysfSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
 async function findRooms(){
@@ -9937,7 +9936,7 @@ async function loadSettings(){
   fill($("cc"),Array.from({length:16},(_,i)=>[i,String(i)]));
   fill($("cwid"),saved.cwid.map((m)=>[m,m?"Every "+m+" minutes":"Off"]));
   fill($("limit"),saved.limits.map((s)=>[s,s/60+(s===60?" minute":" minutes")]));
-  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();drawName();drawServer();
+  $("fhere").hidden=!saved.node;showRadio();fold("rform",!!(saved.radio.call&&saved.radio.id));showLists();saveNames();closeNet();drawName();drawServer();
 }
 async function act(button,work){
   if(busy)return false;let ok=false;busy=true;button.disabled=true;
@@ -9985,7 +9984,10 @@ function drawPath(s){
 let favShown=["",""];
 const listTells=CSS.supports("selector(:open)");
 let listOpen=false,listTimer=0;
-function drawOff(){$("toff").disabled=listOpen||keying||$("tgo").disabled;}
+function drawOff(){
+  const s=status;$("toff").disabled=listOpen||keying||$("tgo").disabled;
+  $("tstart").disabled=listOpen||keying||!s||!s.install.complete||!s.host.on||!s.tune.tg;$("txoff").disabled=listOpen||!s||!s.install.complete;
+}
 function netList(open){
   clearTimeout(listTimer);const now=listTells?$("tnet").matches(":open"):open;
   if(now||!listOpen){listOpen=now;drawOff();if(now&&listTells)listTimer=setTimeout(netList,150);return;}
@@ -10042,7 +10044,7 @@ async function cycle(button,body,text){
 function showNet(net){const sel=$("tnet");if(sel.value!==net&&[...sel.options].some((o)=>o.value===net)){sel.value=net;if(status)drawFavs(status);}}
 const go=(button,net,tg)=>{if(!keying&&!busy)showNet(net);return cycle(button,{net:net,tg:tg},"Tuning "+tgText(tg,net)+" on "+net+": disconnect, switch, key up. This takes a few seconds.");};
 let keying=false;
-function drawStart(s){const b=$("tstart");b.textContent=keying?"Starting\u2026":"Start";b.disabled=keying||!s.install.complete||!s.host.on||!s.tune.tg;drawOff();}
+function drawStart(s){const b=$("tstart");b.textContent=keying?"Starting\u2026":"Start";drawOff();}
 async function startPick(){
   if(keying||!status)return;keying=true;drawStart(status);
   try{toast((await api("/api/start",{})).message);}catch(e){toast(e.message,true);}
@@ -10050,7 +10052,7 @@ async function startPick(){
 }
 function drawGate(s){
   drawStart(s);drawAir(s);drawPath(s);drawFavs(s);drawCalls(s);drawNets(s);
-  $("txoff").textContent=s.host.on?"Transmit off":"Transmit on";$("txoff").className="btn "+(s.host.on?"amber":"green");$("txoff").disabled=!s.install.complete;
+  $("txoff").textContent=s.host.on?"Transmit off":"Transmit on";$("txoff").className="btn "+(s.host.on?"amber":"green");
   liftToast();
 }
 function trouble(s){
@@ -10073,8 +10075,9 @@ function drawStatus(s){
   rows.push(["Sent today",talk(s.today.sent),""],["Longest call sent",talk(s.today.longest),""]);
   rows.push(["Handheld error rate",s.today.ber===null?"No call yet today":s.today.ber+"%",s.today.ber===null?"off":s.today.ber<3?"ok":"warn"]);
   facts($("facts"),rows);
+  put($("dmline"),[el("span",s.radio?s.host.tone:"bad",s.radio?"Connected by USB, "+s.host.text.charAt(0).toLowerCase()+s.host.text.slice(1):"Not plugged in")]);
   drawInstall(s.install);drawGate(s);
-  if(first){first=false;$("p-radio")[s.install.complete&&!s.install.update?"append":"prepend"]($("incard"));if(!s.install.complete&&tab==="gateway")show("radio");}
+  if(first){first=false;$("p-edit")[s.install.complete&&!s.install.update?"append":"prepend"]($("incard"));if(!s.install.complete&&tab==="gateway")show("edit");}
   if(saved&&saved.installed!==s.install.complete){saved.installed=s.install.complete;saveNames();}
 }
 const cards={},outs={};
@@ -10102,11 +10105,11 @@ function drawInstall(j){
     const n=cards[x.key]||stepCard(x,i),st=STEP[x.state]||STEP[""],live=j.running&&x.state==="run"&&j.progress;
     n.pill.textContent=st[0];n.pill.className="step-pill "+st[1];n.note.textContent=x.note;
     const draw=()=>{const text=out(x.key).text;box(n.pre,text.trimEnd()+(live?(text?"\n":"")+j.progress:""));n.copy.disabled=!text;n.cmd.disabled=!commands(text);};
-    if(tab==="radio")loadOut(x.key,x.log,draw);
+    if(tab==="edit")loadOut(x.key,x.log,draw);
     draw();
   });
   const r=$("resetout"),show_=()=>{$("resetbox").hidden=!out("reset").text;box(r,out("reset").text.trimEnd());};
-  if(tab==="radio")loadOut("reset",j.output,show_);
+  if(tab==="edit")loadOut("reset",j.output,show_);
   show_();
   const at=j.steps.findIndex((x)=>x.state==="run"),m=$("inmsg"),t=j.running?(j.action==="reset"?"Resetting.":"Running for "+span(Date.now()/1000+skew-j.started)+"."+(at<0?"":" Step "+(at+1)+" of "+j.steps.length+".")):j.message;
   m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
@@ -10219,13 +10222,12 @@ async function tick(){
   }
   clearTimeout(timer);timer=setTimeout(tick,tab==="system"?(upBusy?1500:5000):tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
-const TABS=phone?["gateway","heard","edit"]:["gateway","heard","radio","system","edit"];
+const TABS=phone?["gateway","heard","edit"]:["gateway","heard","system","edit"];
 function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 if(phone){
   document.documentElement.classList.add("phone");
-  for(const n of["radio","system"])$("tab-"+n).hidden=true;
-  $("air").append($("txoff"));
+  $("tab-system").hidden=true;
   const tall={},typing=()=>{const w=innerWidth;tall[w]=Math.max(tall[w]||0,innerHeight);document.documentElement.classList.toggle("typing",innerHeight<tall[w]-140);};
   typing();addEventListener("resize",typing);
   let warned=0;
@@ -10242,7 +10244,7 @@ if(phone){
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 digits("tnum");
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
-fold("fbody",true);fold("uplib",true);
+for(const id of ["dmbody","cpbody","idbody","fbody","uplib"])fold(id,true);
 $("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
 $("uf-find-inp").addEventListener("input",()=>findStart("uf"));$("uf-find-inp").addEventListener("keydown",(e)=>findKey(e,"uf"));
 const ufStep=(way)=>{findStep("uf",way);if(matchMedia("(hover:hover)").matches)$("uf-textarea").focus({preventScroll:true});};
@@ -10255,7 +10257,7 @@ $("uf-undo").addEventListener("click",()=>sendFile($("uf-undo"),{undo:true},"Und
 $("uf-reload").addEventListener("click",async()=>{if(!ufDirty()||await ask("Reload the file?","Your changes in "+ufName+" are lost.","Reload","red"))act($("uf-reload"),()=>openFile(ufName));});
 addEventListener("resize",()=>{if(saved)editNote();});
 $("tnet").addEventListener("change",()=>{if(status)drawFavs(status);});
-$("idget").addEventListener("click",()=>idAct({action:"get"}));
+$("idget").addEventListener("click",()=>{fold("idbody",false);idAct({action:"get"});});
 $("iddrop").addEventListener("click",async()=>{if(await ask("Remove both lists?","This page shows DMR IDs as numbers again, and the Server box offers only a few servers. Your networks stay. Daily updates stop until you press Download.","Remove","red"))idAct({action:"remove"});});
 watchList();
 $("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=$("tnum").value;if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});

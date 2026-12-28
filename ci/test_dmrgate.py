@@ -1341,13 +1341,12 @@ class Status(Base):
 
     def test_steps_from_nothing_to_running(self):
         s = self.m.status_view()
-        self.assertEqual((s["host"]["text"], s["nets"][0]["text"], s["next"]), ("Not installed", "Needs its password", "Press Install on the Radio tab to build the hotspot programs."))
+        self.assertEqual((s["host"]["text"], s["nets"][0]["text"], s["next"]), ("Not installed", "Needs its password", "Press Install on the Edit tab to build the hotspot programs."))
         self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "", "", "", ""])
         self.assertFalse(s["install"]["reset"])
         self.installed()
         s = self.m.status_view()
-        self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password to go on the air. "
-                                    "The network's password goes on the Edit tab.")
+        self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password on the Edit tab to go on the air.")
         self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "ok", "ok", "ok", "wait"])
         self.fill()
         self.assertIn("Plug the DM-1701 into the Pi", self.m.status_view()["next"])
@@ -1586,7 +1585,7 @@ class Status(Base):
             return {n["name"]: n["text"] for n in self.m.status_view()["nets"]}["TGIF"]
         self.assertTrue(text().endswith("It is tried again every 10 seconds. The other networks go on without it."), text())
         self.m.job_save(dict(self.m._job_blank(), commits={"net": self.m.PROGRAMS["net"]["commit"]}))
-        self.assertIn("The other networks cannot stay signed in until it is found. Update on the Radio tab", text())
+        self.assertIn("The other networks cannot stay signed in until it is found. Update on the Install card, on the Edit tab", text())
         self.net("BrandMeister", on=False)
         self.assertTrue(text().endswith("It is tried again every 10 seconds."), text())
 
@@ -2633,7 +2632,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 (async () => {
   let browser;
   try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
-  const out = { errors: [], spill: {}, wide: {}, dialog: {}, toast: null };
+  const out = { errors: [], spill: {}, wide: {}, dialog: {}, folds: [], row: {}, toast: null };
   const spill = () => [...document.querySelectorAll("button")].filter((b) => b.offsetParent && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent)
     .concat([...document.querySelectorAll(".card")].filter((c) => c.offsetParent && c.scrollWidth > c.clientWidth + 1).map((c) => "card " + c.querySelector("h2").textContent))
     .concat([...document.querySelectorAll(".slot")].filter((x) => x.offsetParent && x.scrollWidth > x.clientWidth + 1).map(() => "row"));
@@ -2646,12 +2645,22 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.goto(input.url);
     await page.waitForSelector("#favs .fav");
     out.first = await page.evaluate(() => document.querySelector("nav [aria-selected=true]").id);
-    for (const tab of ["gateway", "heard", "radio", "edit", "system"]) {
+    for (const tab of ["gateway", "heard", "edit", "system"]) {
       await page.click("#tab-" + tab);
-      if (tab === "edit") await page.click("[data-net=TGIF]");
+      if (tab === "edit") {
+        const folds = () => page.$$eval("#p-edit [data-fold]", (x) => x.map((b) => [b.textContent, b.getAttribute("aria-expanded"), document.getElementById(b.dataset.fold).getBoundingClientRect().height > 0]));
+        out.folds.push(await folds());
+        for (const b of await page.$$("#p-edit [data-fold]")) await b.click();
+        await page.waitForSelector("[data-file]");
+        out.folds.push(await folds());
+        out.lines = [await page.textContent("#hotline"), await page.textContent("#dmline")];
+        await page.click("#insteps summary");
+        await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent));
+        await page.click("[data-net=TGIF]");
+      }
       if (tab === "system") await page.waitForSelector(".svc");
       if (tab === "heard") await page.waitForSelector("#heard .tgb");
-      if (tab === "radio") { out.shut = [await page.isVisible("#inbody"), await page.textContent("[data-fold=inbody]")]; await page.click("[data-fold=inbody]"); await page.click("#insteps summary"); await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent)); }
+      if (tab === "gateway") out.row[w] = await page.$$eval("#trow button", (x) => { const wide = x.map((b) => b.getBoundingClientRect().width); return [x.map((b) => b.textContent), Math.max(...wide) - Math.min(...wide) < 1, x.every((b) => b.scrollWidth <= b.clientWidth)]; });
       out.spill[w + tab] = await page.evaluate(spill);
       out.wide[w + tab] = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     }
@@ -2659,7 +2668,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.dialog[w] = await page.evaluate(box, "#ask");
     await page.click("#askno");
     if (w === 320) {
-      await page.click("#tab-radio");
+      await page.click("#tab-edit");
       await page.fill("#freq", "145.900");
       out.sat = await page.textContent("#freqnote");
       await page.fill("#freq", "146.550");
@@ -2678,7 +2687,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.over = await page.evaluate(box, "#toast");
       out.gap = await page.evaluate(() => { const bar = document.getElementById("savebar").getBoundingClientRect(); return [bar.bottom <= innerHeight, bar.top - document.getElementById("toast").getBoundingClientRect().bottom]; });
       await page.click("[aria-label='Clear BrandMeister favorite 5']");
-      await page.click("#tab-radio");
+      await page.click("#tab-edit");
       await page.click("#rundo");
       out.undone = await page.inputValue("#freq");
       await page.click("#power button:nth-child(1)");
@@ -2693,6 +2702,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       const field = (what) => page.getByLabel(what, { exact: true });
       await page.click("#tab-gateway");
       out.air = await page.textContent("#air");
+      out.under = await page.evaluate(() => [...document.querySelectorAll("#picks > .card")].every((n) => n.getBoundingClientRect().bottom < document.getElementById("path").getBoundingClientRect().top) && document.getElementById("pend").compareDocumentPosition(document.getElementById("picks")) === 4);
       out.path = await page.$$eval(".stop", (x) => x.map((n) => n.textContent));
       const list = async () => [await page.inputValue("#tnet"), ...await page.$$eval("#favs > :not(.blank)", (x) => x.map((n) => n.className === "fav" ? n.textContent : "(" + n.textContent + ")"))];
       out.lists = [await list()];
@@ -2721,12 +2731,12 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await said(() => page.click("#tstart"));
       out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toast"), b = at("tstart"); return [b.top > 0 && b.bottom < innerHeight, t.bottom <= b.top && t.top >= 8, innerHeight - b.bottom < 60]; });
       await page.setViewportSize(size);
-      out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); const off = at("toff"), net = at("tnet"); return [off.top >= net.bottom && off.top - net.bottom < 12, Math.abs(off.left - net.left) < 1 && Math.abs(off.width - net.width) < 1, off.bottom <= at("favs").top]; });
+      out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); const row = ["tstart", "toff", "txoff"].map(at), net = at("tnet"), end = at("tsave"); return [row.every((b) => b.top >= net.bottom && b.top - net.bottom < 12 && b.bottom <= at("favs").top), row[0].right < row[1].left && row[1].right < row[2].left, Math.abs(row[0].left - net.left) < 1 && Math.abs(row[2].right - end.right) < 1]; });
       const off = (is) => page.waitForFunction((want) => document.getElementById("toff").disabled === want, is);
       await page.click("#tnet");
       await off(true);
       await page.waitForTimeout(1200);
-      out.listopen = await page.isDisabled("#toff");
+      out.listopen = await page.$$eval("#trow button", (x) => x.every((b) => b.disabled));
       await page.keyboard.press("Escape");
       await off(false);
       await page.focus("#tnet");
@@ -2860,7 +2870,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await drawn();
       await page.click("#tab-gateway");
       out.shown.push(await page.inputValue("#tnet"));
-      await page.click("#tab-radio");
+      await page.click("#tab-edit");
       out.nothing = await said(() => page.click("#in-reset"));
     }
     await page.close();
@@ -2887,7 +2897,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.goto(input.url);
   await page.waitForFunction(() => /There is a fix/.test(document.getElementById("next").textContent));
   out.next = await page.textContent("#next");
-  await page.click("#tab-radio");
+  await page.click("#tab-edit");
   out.name = await page.textContent("#in-go");
   out.top = await page.evaluate(() => document.getElementById("incard").previousElementSibling === null);
   await page.click("#in-go");
@@ -3092,9 +3102,11 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const field = "#nets .card:nth-child(1) .slot:nth-child(1) .n", second = "#nets .card:nth-child(1) .slot:nth-child(2) .n";
   out.before = [await first(one), await first(two)];
   await three.click("#tab-edit");
+  await three.click("[data-fold=eds-TGS-TGIF]");
   await three.fill("#nets .card:nth-child(2) .slot:nth-child(1) .n", "Mine");
   await three.focus("#nets .card:nth-child(2) .slot:nth-child(1) .t");
   await one.click("#tab-edit");
+  await one.click("[data-fold=eds-TGS-BrandMeister]");
   await one.fill(field, "Renamed");
   await one.click("#esave");
   await one.waitForFunction(() => document.querySelector("#favs .fav b").textContent === "Renamed");
@@ -3137,7 +3149,9 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.goto(input.url);
   await page.waitForFunction(() => document.querySelector("#airwho").textContent === "3112345");
   await page.click("#tab-edit");
-  await page.waitForSelector("#idfacts dd");
+  await page.waitForSelector("#idfacts dd", { state: "attached" });
+  const card = async () => [await page.isVisible("#idbody"), await page.getAttribute("[data-fold=idbody]", "aria-expanded"), await page.$$eval("#idcard .cardhead button", (x) => x.map((n) => n.textContent))];
+  out.fold = [await card()];
   const facts = () => page.$$eval("#idfacts div", (x) => x.map((n) => n.children[0].textContent + ": " + n.children[1].textContent));
   const saidIs = (text) => page.waitForFunction((t) => document.querySelector("#idsaid").textContent.includes(t), text);
   out.start = [await facts(), await page.textContent("#idget"), await page.isDisabled("#iddrop")];
@@ -3151,6 +3165,11 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.setViewportSize({ width, height: 800 });
     out.spill[width] = await page.evaluate(() => { const c = document.querySelector("#idcard").getBoundingClientRect(); return [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#idcard *")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.right > c.right + 1 || b.left < c.left - 1); }).length]; });
   }
+  out.fold.push(await card());
+  await page.click("[data-fold=idbody]");
+  out.fold.push(await card());
+  await page.click("[data-fold=idbody]");
+  out.fold.push(await card());
   await page.click("#iddaily button:nth-child(2)");
   await page.waitForSelector("#iddaily button:nth-child(2)[aria-pressed=true]");
   out.daily = await page.textContent("#toast");
@@ -3191,6 +3210,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.goto(input.url);
   await page.click("#tab-edit");
   await page.waitForSelector("#nets .card, #nets h2");
+  out.need = [await page.isVisible("#rform"), await page.textContent("[data-fold=rform]"), await page.textContent("#hotline"), await page.isVisible("#dmbody")];
   out.start = await page.$$eval("#nets h2", (x) => x.map((n) => n.textContent + ": " + n.nextElementSibling.textContent));
   await page.click("#nadd");
   await note("Type the name and the address");
@@ -3242,6 +3262,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.typed = [await form(), await pick("#nsrv", "31051.amcomm.network")];
   await saved();
   out.nets = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).nets.map((n) => [n.name, n.address, n.password, n.prefix, n.on]));
+  await page.click("[data-fold=eds-TGS-DMR2YSF]");
   await page.focus("#rq");
   await page.waitForFunction(() => /^[0-9]+ rooms/.test(document.querySelector("#rnote").textContent));
   console.log(JSON.stringify(out));
@@ -3273,7 +3294,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const note = (text) => page.waitForFunction((x) => document.querySelector("#rnote").textContent.includes(x), text).then(() => page.textContent("#rnote"));
   const logs = () => page.$$eval("#logpick button", (x) => x.map((n) => n.textContent));
   await page.click("#tab-edit");
-  await page.waitForSelector("#idfacts dd");
+  await page.waitForSelector("#idfacts dd", { state: "attached" });
   out.before = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible("#eds-TGS-DMR2YSF"), await page.isVisible("#rfind"), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
   await card.getByRole("button", { name: "Turn on" }).click();
   out.on = await said("DMR2YSF is on.");
@@ -3315,7 +3336,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.refused = await said("not in the room list").catch(() => page.textContent("#toast"));
   await page.selectOption("#tnet", "TGIF");
   out.hold += "/" + await page.getAttribute("#tnum", "placeholder");
-  await page.click("#tab-radio");
+  await page.click("#tab-edit");
   await page.click("[data-fold=inbody]");
   await page.waitForSelector("#steps > *", { state: "attached" });
   out.steps = await page.$$eval("#steps .step-title", (x) => x.map((n) => n.textContent));
@@ -3379,34 +3400,40 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const plain = async () => {
     const page = await open(390, 844, false);
     out.plain = await shown(page);
-    out.plainBack = await page.evaluate(() => [typeof window.gatewayBack, document.querySelector("#air #txoff") === null, document.documentElement.className]);
+    out.plainBack = await page.evaluate(() => [typeof window.gatewayBack, document.documentElement.className]);
   };
   const size = async (width, height, state) => {
     const page = await open(width, height, true, state), got = [];
-    for (const tab of ["gateway", "heard", "edit"]) { await page.click("#tab-" + tab); await page.waitForTimeout(120); got.push(await fits(page)); }
+    for (const tab of ["gateway", "heard", "edit"]) { await page.click("#tab-" + tab); if (tab === "edit") for (const b of await page.$$("#p-edit [data-fold]")) await b.click(); await page.waitForTimeout(120); got.push(await fits(page)); }
     await page.click("#tab-gateway");
     const last = page.locator("#favs .fav").nth(9);
     await last.scrollIntoViewIfNeeded();
     got.push(await last.evaluate((n) => { const b = n.getBoundingClientRect(), nav = document.querySelector("nav").getBoundingClientRect(); return b.top >= 0 && b.bottom <= nav.top + 1; }));
     await page.click("#toff", { trial: true });
     await page.click("#txoff", { trial: true });
+    got.push(await page.evaluate(() => {
+      const at = (q) => document.querySelector(q).getBoundingClientRect(), row = [...document.querySelectorAll("#trow button")].filter((b) => b.getClientRects().length), wide = row.map((b) => b.getBoundingClientRect().width), air = at("#air");
+      const over = ["#pend", "#lost"].map(at).some((n) => n.height && n.top < air.bottom && n.bottom > air.top && n.left < air.right && n.right > air.left);
+      return [row.length, Math.abs(wide[0] - wide[1]) < 1, row.every((b) => b.scrollWidth <= b.clientWidth), over];
+    }));
     out.sizes[width + "x" + height + (state ? " with a warning" : "")] = got;
   };
   const phone = async () => {
     const page = await open(390, 844, true);
     out.gateway = await shown(page);
-    out.off = await page.evaluate(() => document.querySelector("#air #txoff").textContent);
+    out.off = await page.evaluate(() => document.querySelector("#trow #txoff").textContent);
     out.back.push(await back(page));
     await page.click("#tab-heard");
     out.heard = await shown(page);
     out.back.push(await back(page), await page.getAttribute("#tab-gateway", "aria-selected"));
     await page.click("#tab-edit");
-    await page.waitForSelector("#idfacts dd");
+    await page.waitForSelector("#idfacts dd", { state: "attached" });
     out.edit = (await shown(page)).cards;
     await page.setViewportSize({ width: 390, height: 500 });
     await page.waitForSelector("nav", { state: "hidden" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForSelector("nav", { state: "visible" });
+    await page.locator("#nets [data-fold]").first().click();
     await page.locator("#nets .slot .n").nth(1).fill("Not saved");
     await page.click("#ereload");
     await page.waitForSelector("#ask[open]");
@@ -3424,7 +3451,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.words[i] = await page.evaluate(() => [document.querySelector("#next").textContent, document.querySelector("#pend").textContent, document.querySelector("#lost").hidden]);
   };
   out.words = [];
-  await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), ...input.states.map(words)]);
+  await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), size(667, 375, input.states[3]), ...input.states.map(words)]);
   console.log(JSON.stringify(out));
   await browser.close();
 })();
@@ -3526,7 +3553,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.goto(input.url);
     await page.waitForSelector("#favs .fav");
     await page.click("#tab-edit");
-    const last = await page.evaluate(() => [...document.querySelectorAll("#p-edit .card")].pop().id);
+    const last = await page.evaluate(() => [...document.querySelectorAll("#p-edit .card")].slice(-2).map((x) => x.id).join());
     const shut = await page.isVisible("#files");
     await page.click("[data-fold=fbody]");
     await page.waitForSelector("[data-file]");
@@ -3936,7 +3963,9 @@ class Page(Web):
         out = self.browse(IDS_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["start"], [["User IDs: No list yet", "Servers: No list yet", "Updated: Never"], "Download", True])
-        self.assertEqual(out["order"][-2:], ["User IDs and servers", "Config files"])
+        self.assertEqual(out["order"][:2] + out["order"][-3:], ["Hotspot settings", "DM-1701", "User IDs and servers", "Config files", "Install"])
+        self.assertEqual(out["fold"], [[False, "false", ["Show", "Download", "Remove"]], [True, "true", ["Hide", "Update", "Remove"]],
+                                       [False, "false", ["Show", "Update", "Remove"]], [True, "true", ["Hide", "Update", "Remove"]]])
         self.assertRegex(out["bar"][0], r"^[0-9.]+ MB of 16\.2 MB")
         self.assertEqual((out["bar"][1], out["have"]), (True, ["User IDs: 4; Servers: 7; Networks: BrandMeister 2, AmComm 1, DMR+ 1, FreeDMR 1, TGIF 1, Others 1", "Update", False]))
         self.assertEqual({width: got for width, got in out["spill"].items() if got[0] > 0 or got[1]}, {})
@@ -3960,6 +3989,7 @@ class Page(Web):
         out = self.browse(NET_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual([row.split(",")[0] for row in out["start"]], ["BrandMeister: Needs its password", "TGIF: Needs its password", "DMR2YSF: Not installed yet"])
+        self.assertEqual(out["need"], [True, "Hide", "438.800 MHz, color code 1, needs your call sign and DMR ID", False])
         self.assertIn("pistar.uk: no answer", out["failed"][0])
         main = ["BrandMeister", "TGIF", "FreeDMR", "FreeSTAR", "ADN", "AmComm", "Ham United", "QuadNet", "DMR+"]
         self.assertEqual(out["failed"][1:], [["", None, "", None, "", "8", ""], ["Pick a network", *main, "Type my own\u2026"], True])
@@ -4042,26 +4072,26 @@ class Page(Web):
         self.assertEqual([bool(state["next"]) for state in (bad, missing, empty, picked, off)], [False, True, True, False, False])
         self.assertEqual([state["tune"]["pending"] for state in (picked, off)], [True, True])
         lost = dict(fine, lost={"at": time.time() - 9, "secs": 1.1})
-        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost])
+        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=self.m.DVS_AGAIN)])
         self.assertEqual(out["errors"], [])
-        self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "Radio", "System", "Edit"])
+        self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Through this gateway"])
-        self.assertEqual(out["plain"]["buttons"], ["Disconnect", "Connect", "Save", "Start", "Transmit off"])
-        self.assertEqual(out["plainBack"], ["undefined", True, ""])
-        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites"], "buttons": ["Transmit off", "Disconnect", "Connect"]})
+        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off"])
+        self.assertEqual(out["plainBack"], ["undefined", ""])
+        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites"], "buttons": ["Connect", "Disconnect", "Transmit off"]})
         self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
-        self.assertEqual(out["edit"], ["BrandMeister", "TGIF", "DMR2YSF", "Copy from your node", "User IDs and servers", "Config files"])
+        self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "Copy from your node", "User IDs and servers", "Config files", "Install"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
-            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True], size)
-        desk = " That is on the dashboard, in a web browser."
-        self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS + desk)
-        self.assertEqual(out["words"][1][0], "Add your call sign to go on the air. The call sign and DMR ID are set on the dashboard, in a web browser.")
-        self.assertEqual(out["words"][2][0], "Press Install on the Radio tab to build the hotspot programs." + desk)
+            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]], size)
+        self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS)
+        self.assertEqual(out["words"][1][0], "Add your call sign on the Edit tab to go on the air.")
+        self.assertEqual(out["words"][2][0], "Press Install on the Edit tab to build the hotspot programs.")
+        self.assertEqual(out["words"][6][0], self.m.DVS_AGAIN + " That is on the dashboard, in a web browser.")
         self.assertEqual(out["words"][3][1], "TG 9050 on TGIF is picked. Connect again, or key up once on TG 9, to start it.")
         self.assertRegex(out["words"][4][1], r"Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect")
         self.assertRegex(out["words"][5][0], r"^The DM-1701 lost your handheld's signal at [0-9: APM]+, after 1\.1 seconds\. If it is near the DM-1701, use its lowest power or move it farther away\.$")
-        self.assertEqual((out["words"][5][1:], len(out["sizes"])), (["", True], 7))
+        self.assertEqual((out["words"][5][1:], len(out["sizes"])), (["", True], 8))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_updates_card(self):
@@ -4150,7 +4180,7 @@ class Page(Web):
         self.m._run = lambda cmd, timeout=0: ""
         out = self.browse(FILES_JS)
         self.assertEqual(out["errors"], [("Failed to load resource: the server responded with a status of 401 (Unauthorized)")] * len(out["errors"]))
-        self.assertEqual(out["list"], ["fcard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
+        self.assertEqual(out["list"], ["fcard,incard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
         for size, got in out["sizes"].items():
             self.assertEqual((got["box"], got["wide"], got["page"], got["spill"]), ([0, 0, 0, 0], 0, 0, []), size)
             self.assertGreaterEqual(got["high"], 220, size)
@@ -4194,7 +4224,7 @@ class Page(Web):
         self.m.job_stop, self.m.job_spawn = stop, spawn
         out = self.browse(INSTALL_JS)
         self.assertEqual(out["errors"], [])
-        self.assertEqual(out["tab"], "tab-radio")
+        self.assertEqual(out["tab"], "tab-edit")
         self.assertTrue(out["top"])
         self.assertEqual(out["pills"], ["Waiting", "OK", "Running\u2026", "Not run", "Not run"])
         self.assertRegex(out["bar"], "File59.cpp\n\u25b6 Building \u2588+\u2591+ 35%  file 31 of 85$")
@@ -4365,20 +4395,23 @@ class Page(Web):
         self.assertEqual((out["favrows"], out["favstay"]), ([10, 1, True, True, True, True], 60))
         self.assertEqual(out["clear"], [True, True, True])
         self.assertEqual((out["start"], out["above"], out["listopen"]), (["Keyed up.", "Start", True], [True, True, True], True))
-        self.assertEqual(out["shut"], [False, "Show"])
         self.assertEqual(out["name"], ["Give it a name, then press Save.", "BrandMeister favorite 5, name"])
-        self.assertEqual(out["dirty"], ["Changes not saved yet.", False, "sticky"])
+        self.assertEqual(out["dirty"], ["Favorites not saved yet.", False, "sticky"])
         self.assertEqual(out["moved"], "Move BrandMeister favorite 4 up")
         self.assertEqual((out["nonum"], out["spot"]), ("No number on TGIF needs its talkgroup number.", "TGIF favorite 3, talkgroup number"))
         bm = ["North America 93", "Worldwide 91", "Texas 3148", "Parrot (echo test) 9990#"]
         self.assertEqual(out["kept"], [bm, ["Mothership 31665", " 5009050"]])
+        self.assertTrue(out["under"])
+        self.assertEqual(out["row"], {width: [["Start", "Disconnect", "Transmit off"], True, True] for width in ("320", "390", "768", "1280")})
+        self.assertEqual(out["folds"], [[["Show", "false", False]] * 9, [["Hide", "true", True]] * 9] * 4)
+        self.assertEqual(out["lines"], ["433.550 MHz, color code 3, N0CALL, 1234567-07", "Not plugged in"])
         self.assertEqual(out["held"], ["Save your favorites first, or press Reload to drop the changes."] * 2)
         self.assertEqual(out["saves"], [[[name, done, True] for name in ("BrandMeister", "TGIF", "DMR2YSF")] for done in (False, True)])
         self.assertEqual(out["esaid"], "Saved as TG 9050. 5009050 is its number on the handheld.")
         self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "3 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
         self.assertEqual(out["flat"], ["BrandMeister North America", "BrandMeister Worldwide", "BrandMeister Texas", "BrandMeister Parrot (echo test)", "TGIF Mothership", "TGIF TG 9050"])
         self.assertEqual((out["stays"], out["open"]), ("Mothership now", True))
-        self.assertEqual(out["renamed"], [["Mothership now 31665", "TG 9050 9050"], "Changes not saved yet.", True])
+        self.assertEqual(out["renamed"], [["Mothership now 31665", "TG 9050 9050"], "Favorites not saved yet.", True])
         self.assertEqual(out["reloaded"], ["Mothership 31665", "TG 9050 9050"])
         self.assertEqual(out["hid"], [False, "false", "Show"])
         self.assertEqual(out["rows"], [20, "TGIF favorite 11, name", 10])
