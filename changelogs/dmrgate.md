@@ -1,6 +1,19 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_18_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_19_0_20261228.py`. Newest entries first.
+
+## 0.19.0 (2026-12-28)
+
+**Six more prefixes: 10 to 15.** One digit ran out quickly, because TGIF, DMR2YSF, DMR2NXDN and DMR2P25 have their own.
+
+- Pick one under "Prefix on the handheld" when you add or edit a network. On a network with prefix 12, TG 9050 is 12009050 on
+  the handheld. Calls from it show the same way.
+- To dial such a number, the handheld has to take talkgroups of 8 digits. Connect and the favorites on this page work
+  with any handheld, because it stays on TG 9.
+- A new network gets a free single digit first, then 10 to 15, and last the 9 or 1 of a mode that is off.
+- 15 is the last full one: a DMR talkgroup number ends at 16777215.
+- Your networks keep the prefixes they have. If you go back to 0.18.0 or older, a network with a prefix from 10 up is left
+  out there, so give it a single digit first.
 
 ## 0.18.0 (2026-12-28)
 

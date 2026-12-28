@@ -182,7 +182,7 @@ class Settings(Base):
     def test_bad_values_are_refused_and_nothing_is_written(self):
         for body in ({"address": "x y"}, {"address": "host\nPassword=x"}, {"address": "-bad.example"}, {"address": "a.example:99999"},
                      {"password": "abc"}, {"password": "abc\ndef"}, {"password": " spaced "}, {"password": 12345}, {"password": "x" * 65},
-                     {"password": "with|bar"}, {"name": ""}, {"name": "x" * 25}, {"name": "a|b"}, {"name": "[x]"}, {"prefix": 10}, {"prefix": "x"}):
+                     {"password": "with|bar"}, {"name": ""}, {"name": "x" * 25}, {"name": "a|b"}, {"name": "[x]"}, {"prefix": 16}, {"prefix": "x"}):
             with self.subTest(body=body):
                 with self.assertRaises(self.m.SettingsError):
                     self.net(body.pop("name", "BrandMeister"), was="BrandMeister", **body)
@@ -270,9 +270,10 @@ class Networks(Base):
         with self.assertRaisesRegex(self.m.SettingsError, "tgif is already in the list"):
             self.net("tgif", was="", password="word", prefix=8)
         self.assertEqual(self.m.settings_view()["prefix"], 8)
-        for n, name in enumerate(("ADN", "A", "B", "C", "D", "E", "F")):
+        for prefix in (8, 4, 6, 2, 3, 10, 11, 12, 13, 14, 15, 1, 9):
+            name = "Net%d" % prefix
             self.net(name, password="word", prefix=self.m.settings_view()["prefix"])
-            self.assertEqual(self.prefixes()[name], (8, 4, 6, 2, 3, 1, 9)[n])
+            self.assertEqual((self.prefixes()[name], self.rules()[name]), (prefix, ["TGRewrite=2,%d000001,2,1,999999" % prefix]))
         with self.assertRaisesRegex(self.m.SettingsError, "Every prefix is in use.*Prefix 5 is kept for TGIF and 7 is kept for DMR2YSF"):
             self.net("H", password="word")
 
@@ -326,11 +327,11 @@ class Networks(Base):
     def test_every_prefix_and_twenty_networks_fit(self):
         self.fill()
         self.net("TGIF", password="word", prefix=5)
-        for n, prefix in enumerate((1, 2, 3, 4, 6, 8, 9)):
+        for n, prefix in enumerate((1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15)):
             self.net("Net %d" % n, password="word", prefix=prefix)
         with self.assertRaisesRegex(self.m.SettingsError, "Every prefix is in use"):
             self.net("One more", password="word", prefix=0)
-        for n in range(11):
+        for n in range(5):
             self.net("Copy %d" % n, was="", address="net%d.example" % (n % 6), password="word", prefix=0)
         self.assertEqual(self.prefixes()["Copy 3"], 4)
         with self.assertRaisesRegex(self.m.SettingsError, "holds 20 networks"):
@@ -403,6 +404,17 @@ class Networks(Base):
                                 ("TGIF", "5050001#", "Private 5050001"), ("BrandMeister", "5009050", "TG 5009050"), ("BrandMeister", "509050", "TG 509050")):
             self.assertEqual(self.m.tune({"net": net, "tg": tg}), (200, picked + " is picked. Press Start, or key up once on TG 9, to start it."))
             self.assertEqual(self.m.tune_now(self.m.load_settings())["tg"], tg)
+
+    def test_a_pick_on_a_two_digit_prefix(self):
+        self.two()
+        self.net("ADN", password="word", prefix=12)
+        self.installed()
+        said = " Press Start, or key up once on TG 9, to start it."
+        for typed, tg, more in (("12009050", "9050", "12009050 is its number on the handheld."), ("1209050", "1209050", "If you meant TG 9050, type 9050."), ("1209", "1209", ""), ("12000000", "12000000", ""), ("9050", "9050", "")):
+            self.assertEqual(self.m.tune({"net": "ADN", "tg": typed}), (200, "TG %s is picked.%s%s" % (tg, more and " " + more, said)))
+            self.assertEqual(self.rules()["ADN"], ["TGRewrite=2,9,2,%s,1" % tg, "TGRewrite=2,12000001,2,1,999999"])
+        at = lambda to: [self.m.place(self.m.settings_now(), to, time.time())[key] for key in ("net", "tg")]
+        self.assertEqual((at("TG 12031665"), at("TG 2031665"), at("TG 9")), (["ADN", "31665"], ["BrandMeister", "2031665"], ["ADN", "9050"]))
 
     def test_a_typed_favorite_gets_the_talkgroup_s_own_number(self):
         self.two()
@@ -844,7 +856,7 @@ class NodeController(Base):
     def test_the_networks_stop_when_every_prefix_is_used(self):
         self.conf(("TGIF|tgif-word", "".join("Net %d|word-%d|n%d.example.org:62031|\n" % (n, n, n) for n in range(14)) + "TGIF|tgif-word"))
         self.m.node_sync()
-        self.assertEqual((len(self.nets()), len({row[3] for row in self.nets()} | {7})), (9, 10))
+        self.assertEqual((len(self.nets()), len({row[3] for row in self.nets()} | {7})), (15, 16))
         self.assertFalse(self.m.node_sync(force=True))
 
 
@@ -3694,6 +3706,8 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.number = await said(input.dialled);
   await page.click("#nadd");
   out.pre = await page.$$eval("#npre option", (x) => x.map((n) => n.value).join(""));
+  await page.selectOption("#npre", "12");
+  out.long = (await page.textContent("#prenote")).replace(/ \d+ is kept for [^.]*\./, "");
   await page.click("#nclose");
   for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
     await page.setViewportSize({ width, height });
@@ -4593,10 +4607,10 @@ class Nxdn(Rooms):
         self.assertEqual(self.m.service_action("dmrgate-ysf.service", "start"), (409, "Turn DMR2YSF on first, on the Edit tab."))
         self.assertEqual(self.m.service_action("dmrgate-nxdn.service", "restart"), (200, "Restarting."))
 
-    def full(self):
+    def full(self, *more):
         self.fill()
         self.net("TGIF", password="word", prefix=5)
-        for n, prefix in enumerate((1, 2, 3, 4, 6, 8)):
+        for n, prefix in enumerate((1, 2, 3, 4, 6, 8, *more)):
             self.net("Net %d" % n, password="word", prefix=prefix)
         raw = json.loads(read(self.m.CONF_PATH))
         raw["nets"] = [net for net in raw["nets"] if net["name"] != "DMR2NXDN"]
@@ -4613,7 +4627,7 @@ class Nxdn(Rooms):
         self.assertEqual((prefix(), view["prefix"], view["kept"], view["lent"]), (9, 8, [(5, "TGIF"), (7, "DMR2YSF")], [(9, "DMR2NXDN"), (1, "DMR2P25")]))
         self.assertIn("DMR2NXDN is on. Net 5 was moved to prefix 8, so dial that first on the handheld now.", self.switch(name="DMR2NXDN")[1])
         view = self.m.settings_view()
-        self.assertEqual((prefix(), view["prefix"], view["kept"], view["lent"]), (8, 1, [(5, "TGIF"), (7, "DMR2YSF"), (9, "DMR2NXDN")], [(1, "DMR2P25")]))
+        self.assertEqual((prefix(), view["prefix"], view["kept"], view["lent"]), (8, 10, [(5, "TGIF"), (7, "DMR2YSF"), (9, "DMR2NXDN")], [(1, "DMR2P25")]))
         self.assertIn("Net 5 was moved to prefix 8: prefix 9 is kept for DMR2NXDN", self.m.log_view("page"))
         self.switch(False, "DMR2NXDN")
         self.assertEqual(prefix(), 8)
@@ -4622,7 +4636,7 @@ class Nxdn(Rooms):
         self.assertEqual(self.m.find_net(self.m.load_settings()["nets"], "Net 5")["prefix"], 8)
 
     def test_with_every_prefix_in_use_no_network_is_lost(self):
-        raw = self.full()
+        raw = self.full(10, 11, 12, 13, 14, 15)
         raw["nets"].insert(2, {"name": "Last", "address": "last.example:62031", "password": "word", "prefix": 9})
         raw["favs"] = [{"num": "77", "net": "Last", "label": "Mine"}]
         write(self.m.CONF_PATH, json.dumps(raw))
@@ -4840,7 +4854,9 @@ class Page(Web):
         out = self.browse(ROOMS_JS, name=bridge.name, mode=bridge.mode, **more)
         self.assertEqual(out["errors"], ["Failed to load resource: the server responded with a status of 400 (Bad Request)"])
         self.assertEqual({size: got for size, got in out["sizes"].items() if got[0] > 0 or got[1]}, {})
-        self.assertEqual((len(out["sizes"]), out["notes"], out["hold"], out["pre"]), (8, ["No room matches.", "2 rooms. Press one to add it."], "Room number/TG number", pre))
+        self.assertEqual((len(out["sizes"]), out["notes"], out["hold"], out["pre"]), (8, ["No room matches.", "2 rooms. Press one to add it."], "Room number/TG number", pre + "101112131415"))
+        self.assertEqual(out["long"], "On the handheld, 12 goes in front: 12031665 reaches TG 31665 on this network. Calls from it show the same way. On this page you type the plain number."
+                         " To dial it, the handheld has to take talkgroup numbers of 8 digits. Tuning on this page works with any handheld.")
         return out
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -5288,7 +5304,7 @@ class Page(Web):
         self.assertEqual(out["hid"], [False, "false", "Show"])
         self.assertEqual(out["rows"], [20, "TGIF favorite 11, name", 10])
         shared = " %s is on the same server, so they share this prefix and one sign-in."
-        self.assertEqual(out["same"], [["5", "5", shared % "TGIF"], ["0", "0"], ["1234689", "8", " 5 is kept for TGIF and 7 for DMR2YSF."], "Saved.", ["12345689", "8", shared % "TGIF 2"]])
+        self.assertEqual(out["same"], [["5", "5", shared % "TGIF"], ["0", "0"], ["1234689101112131415", "8", " 5 is kept for TGIF and 7 for DMR2YSF."], "Saved.", ["12345689101112131415", "8", shared % "TGIF 2"]])
         self.assertEqual(out["twin"], "Signing in, prefix 5, 0 favorites, shares TGIF's sign-in")
         self.assertEqual((out["prefix"], out["most"], out["nopass"]), ("8", "passw0rd", "Type the hotspot password for FreeDMR."))
         self.assertEqual(out["pw"], ["secret-word", "text", "off", 0, "Type the password, or press Forget password."])
@@ -5677,7 +5693,7 @@ class RealGateway(Base):
         self.addCleanup(setattr, master, "on", False)
         return master
 
-    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin="", typed=None):
+    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin="", typed=None, more=()):
         self.two()
         self.master, self.second = self.server(word), self.server("key-of-tgif")
         host = None
@@ -5694,6 +5710,7 @@ class RealGateway(Base):
             net["address"] = "localhost:%d" % master.port
         if twin:
             s["nets"].append(dict(s["nets"][1], name=twin))
+        s["nets"][2:2] = [dict(s["nets"][1], name="Net %d" % prefix, address="localhost:%d" % master.port, prefix=prefix) for prefix, master in more]
         if lost:
             s["nets"][1]["address"] = "not-there.invalid:62031"
         if pick:
@@ -5767,6 +5784,17 @@ class RealGateway(Base):
         self.assertEqual((self.master.seen, self.second.seen), ([], []))
         self.assertEqual(self.arrives(host, dmrd(3112345, 31665), self.second), (3112345, 9, False))
         self.assertEqual(self.arrives(host, dmrd(3112345, 777), self.second), (3112345, 5000777, False))
+
+    def test_the_two_digit_prefixes(self):
+        more = [(prefix, self.server("key-of-tgif")) for prefix in self.m.PREFIXES if prefix > 9]
+        host, gate = self.gateway(WORD, more=more)
+        self.until(lambda: sum("Logged into the master successfully" in line for line in self.lines) == 8)
+        for prefix, master in more:
+            host.sendto(dmrd(1234567, prefix * 1000000 + 31665), gate)
+            self.assertEqual(self.heard(master), 31665, prefix)
+            time.sleep(1.3)
+        self.assertEqual([master.seen for master in (self.master, self.second, *[master for _prefix, master in more])], [[]] * 8)
+        self.assertEqual(self.arrives(host, dmrd(3112345, 777), more[-1][1]), (3112345, 15000777, False))
 
     def changed(self):
         for name, edits in self.m.PROGRAMS["net"]["edits"]:

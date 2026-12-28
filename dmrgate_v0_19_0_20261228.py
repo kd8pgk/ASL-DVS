@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -124,7 +124,7 @@ NET_HINTS = ((BM_NAME, BM_SERVERS[::-1]), ("TGIF", ("tgif.network",)), ("FreeDMR
              ("Ham United", ()), ("QuadNet", ()), ("DMR+", ()))
 MAIN_NETS = tuple(name for name, _servers in NET_HINTS)
 MOST_USE = "passw0rd"
-PREFIXES = (0, 5, 8, 4, 7, 6, 2, 1, 9, 3)
+PREFIXES = (0, 5, 8, 4, 7, 6, 2, 1, 9, 3, 10, 11, 12, 13, 14, 15)
 FAV_MAX = 120
 DMR_NET_MAX = 10
 NET_MAX = 20
@@ -2245,8 +2245,9 @@ def tg_note(net, typed, tg):
     bridge = bridge_of(net)
     if bridge:
         return "" if tg == OFF_TG or room_find(bridge, tg) or not rooms_now(bridge) else "It is not in the room list."
-    if net["prefix"] and re.match(r"^%d0[0-9]{4}$" % net["prefix"], tg) and int(tg[1:]):
-        return "If you meant %s, type %d." % (tg_text(tg[1:].lstrip("0")), int(tg[1:]))
+    short = re.match(r"^%d0([0-9]{4})$" % net["prefix"], tg)
+    if net["prefix"] and short and int(short.group(1)):
+        return "If you meant %s, type %d." % (tg_text(short.group(1).lstrip("0")), int(short.group(1)))
     return ""
 
 
@@ -2355,7 +2356,7 @@ def put_net(nets, raw, was="", saved=False):
     free = free_prefix(others, net)
     if not mates and free is None and not stays and not saved:
         raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %s." % _spell(["%d is kept for %s" % row for row in kept_prefixes(others).items()]))
-    prefix = mates[0]["prefix"] if mates and not stays else _choice(raw.get("prefix", 0), range(10), "the prefix")
+    prefix = mates[0]["prefix"] if mates and not stays else _choice(raw.get("prefix", 0), PREFIXES, "the prefix")
     same = next((n for n in others if n["prefix"] == prefix and n not in mates and not bridge_of(n)), None)
     fits = any(prefix_fits(n, prefix, others) for n in [net] + mates) or saved or (free is None and stays)
     if (same or not fits) and old and prefix == old["prefix"] and free is not None:
@@ -5046,7 +5047,7 @@ def settings_view():
             "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), rooms=rooms_about(settings, bridge_of(net)),
                           ready=not bridge_of(net) or bridge_ready(bridge_of(net))) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [[name, list(servers)] for name, servers in NET_HINTS], "most": MOST_USE, "prefix": free_prefix(settings["nets"]),
-            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "tgif": TGIF_PREFIX, "kept": list(kept_prefixes(settings["nets"]).items()), "lent": list(lent_prefixes(settings["nets"]).items()),
+            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "tgif": TGIF_PREFIX, "prefixes": sorted(PREFIXES), "kept": list(kept_prefixes(settings["nets"]).items()), "lent": list(lent_prefixes(settings["nets"]).items()),
             "installed": hotspot_complete(), "lists": lists_mark(settings)}
 
 
@@ -10706,7 +10707,7 @@ const mates=()=>{const at=serverOf($("naddr").value);return saved.nets.filter((x
 const forTgif=(with_)=>[$("nname").value].concat(with_.map((x)=>x.name)).some((x)=>/^\s*tgif/i.test(x))||/(^|\.)tgif\.network(:|$)/i.test($("naddr").value.trim());
 function fillPre(open){
   const n=saved.nets.find((x)=>x.name===editing),with_=mates(),stays=n&&serverOf(n.address)===serverOf($("naddr").value),was=Number($("npre").value);
-  const used=saved.nets.filter((x)=>!x.rooms&&x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),kept=saved.kept.filter(([p])=>p!==saved.tgif).map(([p])=>p),tgif=forTgif(with_),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>n&&p===n.prefix&&p!==saved.tgif||!used.includes(p)&&!kept.includes(p)&&(p!==saved.tgif||tgif));
+  const used=saved.nets.filter((x)=>!x.rooms&&x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),kept=saved.kept.filter(([p])=>p!==saved.tgif).map(([p])=>p),tgif=forTgif(with_),free=with_.length&&!stays?[with_[0].prefix]:saved.prefixes.filter((p)=>n&&p===n.prefix&&p!==saved.tgif||!used.includes(p)&&!kept.includes(p)&&(p!==saved.tgif||tgif));
   fill($("npre"),free.map((p)=>[p,p?String(p):"None"]));
   $("npre").value=[open||!free.includes(was)||(tgif&&!n&&was&&was===saved.prefix)?null:was,n?n.prefix:null,tgif&&saved.prefix?saved.tgif:null,saved.prefix,free[0]].find((p)=>p!==null&&free.includes(p));
   preNote();
@@ -10714,7 +10715,7 @@ function fillPre(open){
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";
   const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";
   else if(!forTgif([]))$("prenote").textContent+=" "+saved.kept.map(([p,who],i)=>p+(i?" for ":" is kept for ")+who).join(", ").replace(/, ([^,]*)$/," and $1")+".";
-  const lent=saved.lent.find((x)=>String(x[0])===p);if(lent)$("prenote").textContent+=" "+lent[1]+" uses "+p+" when it is on. If you turn it on, this network gets another prefix.";}
+  const lent=saved.lent.find((x)=>String(x[0])===p);if(lent)$("prenote").textContent+=" "+lent[1]+" uses "+p+" when it is on. If you turn it on, this network gets another prefix.";if(p.length>1)$("prenote").textContent+=" To dial it, the handheld has to take talkgroup numbers of 8 digits. Tuning on this page works with any handheld.";}
 function wordNote(){const n=$("nname").value.trim().toLowerCase(),given=givenWord&&$("nword").value===givenWord,from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(given?(inList($("naddr").value)?"This password came with the server list.":"Most networks use this password.")+" If the network gave you your own, type that one.":n.startsWith("brandmeister")||isBm($("naddr").value)?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":forTgif([])?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
 let givenWord="";
 const OWN="|";
