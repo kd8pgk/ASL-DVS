@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.17.0"
+VERSION = "0.17.1"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -4463,6 +4463,10 @@ def _spell(items):
 BRIDGE_BUILD = "Its two programs are not built yet. Press Update on the Install card, on the Edit tab."
 
 
+PLUG_SAYS = "Plug the DM-1701 into the Pi with its USB cable and switch it on."
+OFF_SAYS = "Transmit is off. Press Transmit on on the Gateway tab to go back on the air."
+
+
 def next_step(settings, job, complete, radio, units, blocked):
     if blocked and not complete:
         return blocked
@@ -4474,9 +4478,9 @@ def next_step(settings, job, complete, radio, units, blocked):
     if missing:
         return "Add %s on the Edit tab to go on the air." % _spell(missing)
     if not radio:
-        return "Plug the DM-1701 into the Pi with its USB cable and switch it on."
+        return PLUG_SAYS
     if units.get(HOST_UNIT, {}).get("active") == "inactive":
-        return "Transmit is off. Press Transmit on on the Gateway tab to go back on the air."
+        return OFF_SAYS
     return ""
 
 
@@ -4597,6 +4601,7 @@ def status_view():
     note = dvs_note(running)
     old = old_programs(job) if complete else []
     update = "" if job["running"] else UPDATE_SAYS % _spell(old) if old else " ".join("%s: %s" % (name, BRIDGE_BUILD) for name in bridges_missing(settings)[:1])
+    upnext = next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else update)
     tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
@@ -4610,7 +4615,7 @@ def status_view():
     return {
         "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()), "lists": lists_mark(settings),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
-        "next": next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else update),
+        "next": upnext, "onpath": upnext in (PLUG_SAYS, OFF_SAYS),
         "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
         "nets": net_states(settings, units, seen, bool(old)), "tune": tune, "main": main_net(settings), "open": open_net(settings),
         "lost": lost_call(seen["calls"]) if running else None, "now": seen["now"], "last": seen["last"], "calls": seen["calls"][::-1], "today": seen["today"],
@@ -9838,7 +9843,6 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b><small id="airname"></small></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
-<div class="say" id="lost" role="status" hidden></div>
 <div class="say" id="pend" role="status" hidden></div>
 <div id="picks">
 <section class="card col" style="gap:0"><h2>Favorites</h2>
@@ -10474,18 +10478,16 @@ function stop(name,dot,line,sub){const d=el("div","stop"),b=el("b"),o=el("span",
 function drawPath(s){
   const t=s.tune,picked=t.tg&&!t.off,astray=picked&&t.pending&&t.dial,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used&&!n.shares),still=used.filter((n)=>n.quiet&&n.state==="ok"),up=used.filter((n)=>n.state==="ok").length,c=s.now;
   const hops=[
-    stop("Your handheld",astray?"warn":c?"ok":s.lost?"warn":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":s.lost?"Signal lost":t.dial?"Last keyed there":"Leave it on this talkgroup"),
+    stop("Your handheld",astray?"warn":c?"ok":s.lost?"warn":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":s.lost?"Signal lost":t.dial?"Last keyed there":t.pending?t.keyed&&t.keyed.on!=="TG 9"?"Change it to TG 9":t.off?"Press Start to tell "+t.net+" to disconnect":"Press Start, or key up once":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
     stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(roomsOf(t.net)?"room "+t.tg.padStart(roomsOf(t.net).digits,"0"):t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
     stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1||t.silent?up+" of "+used.length+" networks signed in"+(t.silent?", silent until you pick a talkgroup":still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
   const names=[saved.radio.freq,"USB","Internet"];
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
-  const w=$("lost"),cut=s.lost&&!phone?"The DM-1701 lost your handheld's signal at "+clock(s.lost.at+s.lost.secs)+". Only the first "+s.lost.secs.toFixed(1)+" seconds of that call went out. If the handheld is near the DM-1701, its signal may be too strong: set it to its lowest power, move it farther away, or update RadioFoundry (a fix came on December 26, 2026). If it is far away, its signal may be too weak.":"";
-  if(w.textContent!==cut)w.textContent=cut;w.hidden=!cut;
   const p=$("pend");let text="",soft=true;
-  if(t.pending&&t.off){text=(t.silent?"This Pi is silent now. ":"")+"Press Start, or key up once on TG 9, to tell "+t.net+" to disconnect"+(t.silent?" too.":". Until then it may keep sending the last talkgroup.");soft=false;}
-  else if(astray){text="Your handheld keyed up on "+t.keyed.on+", not on TG 9. "+(t.dial.net===t.net&&t.dial.tg===t.tg?placeText(t)+" now comes out on TG 9, so the handheld may stay silent.":placeText(t)+" has not started.")+" Change the handheld to TG 9, then press Start or key up once.";soft=false;}
-  else if(t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9, then press Start or key up once.":"Press Start, or key up once on TG 9, to start it.");soft=false;}
+  if(phone&&t.pending&&t.off){text=(t.silent?"This Pi is silent now. ":"")+"Press Start, or key up once on TG 9, to tell "+t.net+" to disconnect"+(t.silent?" too.":". Until then it may keep sending the last talkgroup.");soft=false;}
+  else if(phone&&astray){text="Your handheld keyed up on "+t.keyed.on+", not on TG 9. "+(t.dial.net===t.net&&t.dial.tg===t.tg?placeText(t)+" now comes out on TG 9, so the handheld may stay silent.":placeText(t)+" has not started.")+" Change the handheld to TG 9, then press Start or key up once.";soft=false;}
+  else if(phone&&t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9, then press Start or key up once.":"Press Start, or key up once on TG 9, to start it.");soft=false;}
   else if(t.silent)text="Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.";
   else if(t.dial)text="The handheld last keyed "+placeText(t.dial)+"."+(picked?" Go back to TG 9 for "+placeText(t)+".":"");
   p.textContent=say(text);p.hidden=!text;p.className=soft?"say soft":"say";
@@ -10573,13 +10575,14 @@ function drawStatus(s){
   status=s;skew=s.time-Date.now()/1000;
   $("who").textContent=s.call?s.call+(s.id?" · "+s.id.slice(0,7)+"-"+s.id.slice(7):""):"";
   $("up").textContent="Up "+span(s.up);
-  const next=say(s.next)||(phone?trouble(s):"");$("next").textContent=next;$("next").hidden=!next;
+  const next=s.onpath&&!phone&&tab==="gateway"?"":say(s.next)||(phone?trouble(s):"");$("next").textContent=next;$("next").hidden=!next;
   const rows=[["State",s.host.text,s.host.tone]];
   if(s.host.note)rows.push(["Last message",s.host.note,"bad"]);
   rows.push(["Connection",s.radio?"USB serial, "+s.radio.dev:"Not plugged in",s.radio?"":"bad"]);
   rows.push(["Firmware",s.firmware||"Not known yet",s.firmware?"":"off"]);
   const n=nowText(s);rows.push(["Now",n[0],n[1]]);
   if(s.last)rows.push(["Last call",[(s.last.way==="in"?"From ":"Sent ")+(s.last.from||"unknown"),placeText(s.last.place)].filter(Boolean).join(", ")+", "+talk(s.last.secs)+", "+clock(s.last.at)+(s.last.cut?", signal lost":""),s.last.cut?"warn":""]);
+  if(s.lost)rows.push(["Signal lost","If the handheld is near the DM-1701, its signal may be too strong: set it to its lowest power, move it farther away, or update RadioFoundry (a fix came on December 26, 2026). If it is far away, its signal may be too weak.","warn"]);
   for(const x of s.nets)if(x.state!=="off"||x.used)rows.push([x.name,x.text+(x.state==="ok"&&x.since?" since "+clock(x.since):"")+(x.state==="ok"&&x.quiet?s.tune.silent?", silent until you pick a talkgroup":", quiet while "+s.open+" is in use":""),tone(x)]);
   rows.push(["Sent today",talk(s.today.sent),""],["Longest call sent",talk(s.today.longest),""]);
   rows.push(["Handheld error rate",s.today.ber===null?"No call yet today":s.today.ber+"%",s.today.ber===null?"off":s.today.ber<3?"ok":"warn"]);

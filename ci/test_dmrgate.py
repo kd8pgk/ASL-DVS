@@ -1348,12 +1348,16 @@ class Status(Base):
         self.installed()
         s = self.m.status_view()
         self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password on the Edit tab to go on the air.")
+        self.assertFalse(s["onpath"])
         self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "ok", "ok", "ok", "wait"])
         self.fill()
-        self.assertIn("Plug the DM-1701 into the Pi", self.m.status_view()["next"])
+        s = self.m.status_view()
+        self.assertIn("Plug the DM-1701 into the Pi", s["next"])
+        self.assertTrue(s["onpath"])
         self.plug_in()
         self.up()
         s = self.m.status_view()
+        self.assertFalse(s["onpath"])
         self.assertEqual((s["next"], s["host"]["text"], s["host"]["tone"], s["call"], s["id"]), ("", "Hotspot running", "ok", "N0CALL", "123456707"))
 
     def test_calls(self):
@@ -1447,8 +1451,8 @@ class Status(Base):
         self.assertEqual(self.m.service_action("mmdvmhost.service", "stop"), (200, "Stopped."))
         self.up(host="inactive")
         s = self.m.status_view()
-        self.assertEqual((s["host"]["on"], s["nets"][0]["text"], s["next"]),
-                         (False, "Signing in", "Transmit is off. Press Transmit on on the Gateway tab to go back on the air."))
+        self.assertEqual((s["host"]["on"], s["nets"][0]["text"], s["next"], s["onpath"]),
+                         (False, "Signing in", "Transmit is off. Press Transmit on on the Gateway tab to go back on the air.", True))
 
     def test_a_call_with_no_end_does_not_stay(self):
         self.up()
@@ -2979,7 +2983,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.lists.push(await list());
       out.tuned = await said(() => page.click("#favs .fav:nth-child(1)"));
       await page.waitForSelector("#favs .fav:nth-child(1)[aria-pressed=true]");
-      out.pend = await page.textContent("#pend");
+      out.pend = await page.isHidden("#pend");
       out.quiet = await page.textContent("#path");
       await page.selectOption("#tnet", "BrandMeister");
       await page.evaluate(() => { document.getElementById("favs").scrollTop = 40; document.getElementById("favs").firstChild.id = "olddrawing"; });
@@ -3185,18 +3189,25 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 (async () => {
   let browser;
   try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
-  const out = { errors: [], seen: [], list: [] };
+  const out = { errors: [], seen: [], list: [], phone: [] };
   await Promise.all(input.states.map(async (state, i) => {
-    const page = await (await browser.newContext({ viewport: { width: 320, height: 420 } })).newPage();
-    page.setDefaultTimeout(8000);
-    page.on("pageerror", (e) => out.errors.push(String(e)));
-    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
-    await page.route("**/api/status", (r) => r.fulfill({ json: state }));
-    await page.goto(input.url);
-    await page.waitForSelector("#pend:not([hidden])");
+    const open = async (more) => {
+      const page = await (await browser.newContext({ viewport: { width: 320, height: 420 }, ...more })).newPage();
+      page.setDefaultTimeout(8000);
+      page.on("pageerror", (e) => out.errors.push(String(e)));
+      page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+      await page.route("**/api/status", (r) => r.fulfill({ json: state }));
+      await page.goto(input.url);
+      return page;
+    };
+    const app = await open({ userAgent: "Mozilla/5.0 (Linux; Android 15) GatewayApp/0.1.0" });
+    await app.waitForSelector("#pend:not([hidden])");
+    out.phone[i] = await app.evaluate(() => { const p = document.getElementById("pend"); return [p.textContent, p.className]; });
+    const page = await open({});
+    await page.waitForSelector(".stop");
     out.list[i] = [await page.inputValue("#tnet"), await page.textContent("#favs")];
     out.seen[i] = await page.evaluate(() => { const p = document.getElementById("pend"), h = document.querySelector(".stop");
-      return [p.textContent, p.className, h.querySelector("div").textContent, h.querySelector("small").textContent, h.querySelector(".dot").className, document.documentElement.scrollWidth - innerWidth]; });
+      return [p.hidden ? "" : p.className + ": " + p.textContent, h.querySelector("div").textContent, h.querySelector("small").textContent, h.querySelector(".dot").className, document.documentElement.scrollWidth - innerWidth]; });
   }));
   console.log(JSON.stringify(out));
   await browser.close();
@@ -3211,7 +3222,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 (async () => {
   let browser;
   try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
-  const out = { errors: [], seen: [] };
+  const out = { errors: [], seen: [], next: [] };
   await Promise.all(input.states.map(async (state, i) => {
     const page = await (await browser.newContext({ viewport: { width: 320, height: 420 } })).newPage();
     page.setDefaultTimeout(8000);
@@ -3220,8 +3231,12 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.route("**/api/status", (r) => r.fulfill({ json: state }));
     await page.goto(input.url);
     await page.waitForSelector(".stop");
-    out.seen[i] = await page.evaluate(() => { const w = document.getElementById("lost"), h = document.querySelector(".stop"), row = [...document.querySelectorAll("#facts > div")].find((d) => d.textContent.startsWith("Last call"));
-      return [w.textContent.replace(/ at \d.*?\. Only/, " at TIME. Only"), w.hidden, h.querySelector("small").textContent, h.querySelector(".dot").className, !!row && row.textContent.endsWith("signal lost"), document.documentElement.scrollWidth - innerWidth]; });
+    out.seen[i] = await page.evaluate(() => { const h = document.querySelector(".stop"), rows = [...document.querySelectorAll("#facts > div")], row = rows.find((d) => d.textContent.startsWith("Last call"));
+      const told = [...document.querySelectorAll("#next, #p-gateway .say")].filter((n) => n.getClientRects().length).map((n) => n.textContent);
+      return [rows.filter((d) => d.textContent.startsWith("Signal lost")).map((d) => d.querySelector("dd").textContent).join(), told, h.querySelector("small").textContent, h.querySelector(".dot").className, !!row && row.textContent.endsWith("signal lost"), document.documentElement.scrollWidth - innerWidth]; });
+    await page.click("#tab-system");
+    await page.waitForSelector("#next:not([hidden])");
+    out.next[i] = await page.textContent("#next");
   }));
   console.log(JSON.stringify(out));
   await browser.close();
@@ -3700,7 +3715,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.click("#txoff", { trial: true });
     got.push(await page.evaluate(() => {
       const at = (q) => document.querySelector(q).getBoundingClientRect(), row = [...document.querySelectorAll("#trow button")].filter((b) => b.getClientRects().length), wide = row.map((b) => b.getBoundingClientRect().width), air = at("#air");
-      const over = ["#pend", "#lost"].map(at).some((n) => n.height && n.top < air.bottom && n.bottom > air.top && n.left < air.right && n.right > air.left);
+      const over = ["#pend"].map(at).some((n) => n.height && n.top < air.bottom && n.bottom > air.top && n.left < air.right && n.right > air.left);
       return [row.length, Math.abs(wide[0] - wide[1]) < 1, row.every((b) => b.scrollWidth <= b.clientWidth), over];
     }));
     out.sizes[width + "x" + height + (state ? " with a warning" : "")] = got;
@@ -3735,7 +3750,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const words = async (state, i) => {
     const page = await open(390, 844, true, state);
     await page.waitForFunction(() => document.querySelector("#next").textContent || document.querySelector("#pend").textContent);
-    out.words[i] = await page.evaluate(() => [document.querySelector("#next").textContent, document.querySelector("#pend").textContent, document.querySelector("#lost").hidden]);
+    out.words[i] = await page.evaluate(() => [document.querySelector("#next").textContent, document.querySelector("#pend").textContent]);
   };
   out.words = [];
   await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), size(667, 375, input.states[3]), ...input.states.map(words)]);
@@ -4677,7 +4692,7 @@ class Page(Web):
         self.assertEqual(out["words"][3][1], "TG 9050 on TGIF is picked. Connect again, or key up once on TG 9, to start it.")
         self.assertRegex(out["words"][4][1], r"Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect")
         self.assertRegex(out["words"][5][0], r"^The DM-1701 lost your handheld's signal at [0-9: APM]+, after 1\.1 seconds\. If it is near the DM-1701, use its lowest power or move it farther away\.$")
-        self.assertEqual((out["words"][5][1:], len(out["sizes"])), (["", True], 8))
+        self.assertEqual((out["words"][5][1:], len(out["sizes"])), ([""], 8))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_updates_card(self):
@@ -4901,18 +4916,28 @@ class Page(Web):
         key("TG 9")
         key("TG 5000777")
         states.append(self.m.status_view())
+        key("TG 9")
+        for pick in ({"net": "TGIF", "tg": "23426"}, {"off": True}):
+            self.m.tune(pick)
+            states.append(self.m.status_view())
         out = self.browse(ASTRAY_JS, states=states)
         self.assertEqual(out["errors"], [])
-        self.assertEqual(out["list"], [["TGIF", "9050ECR"]] * 5)
-        first = "Your handheld was last on TG 5009050. Change it to TG 9, then press Start or key up once."
-        again = "Your handheld keyed up on TG 5009050, not on TG 9. %s Change the handheld to TG 9, then press Start or key up once."
-        ready, stray = ["TG 9, slot 2", "Leave it on this talkgroup", "dot ", 0], ["TG 5009050", "Change it to TG 9", "dot warn", 0]
+        self.assertEqual(out["list"], [["TGIF", "9050ECR"]] * 7)
+        first = "Your handheld was last on TG 5009050. Change it to TG 9, then connect again or key up once."
+        again = "Your handheld keyed up on TG 5009050, not on TG 9. %s Change the handheld to TG 9, then connect again or key up once."
+        ready, stray = ["TG 9, slot 2", "Change it to TG 9", "dot ", 0], ["TG 5009050", "Change it to TG 9", "dot warn", 0]
+        dialed = "say soft: The handheld last keyed TG 9050 ECR on TGIF. Go back to TG 9 for %s."
         self.assertEqual(out["seen"], [
-            ["TG 23426 on TGIF is picked. " + first, "say", *ready],
-            [again % "TG 23426 on TGIF has not started.", "say", *stray],
-            ["TG 9050 ECR on TGIF is picked. " + first, "say", *ready],
-            [again % "TG 9050 ECR on TGIF now comes out on TG 9, so the handheld may stay silent.", "say", *stray],
-            ["The handheld last keyed TG 777 on TGIF. Go back to TG 9 for TG 9050 ECR on TGIF.", "say soft", "TG 5000777", "Last keyed there", "dot ", 0]])
+            ["", *ready], [dialed % "TG 23426 on TGIF", *stray], ["", *ready], [dialed % "TG 9050 ECR on TGIF", *stray],
+            ["say soft: The handheld last keyed TG 777 on TGIF. Go back to TG 9 for TG 9050 ECR on TGIF.", "TG 5000777", "Last keyed there", "dot ", 0],
+            ["", "TG 9, slot 2", "Press Start, or key up once", "dot ", 0],
+            ["say soft: Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.", "TG 9, slot 2", "Press Start to tell TGIF to disconnect", "dot ", 0]])
+        self.assertEqual(out["phone"], [
+            ["TG 23426 on TGIF is picked. " + first, "say"], [again % "TG 23426 on TGIF has not started.", "say"], ["TG 9050 ECR on TGIF is picked. " + first, "say"],
+            [again % "TG 9050 ECR on TGIF now comes out on TG 9, so the handheld may stay silent.", "say"],
+            ["The handheld last keyed TG 777 on TGIF. Go back to TG 9 for TG 9050 ECR on TGIF.", "say soft"],
+            ["TG 23426 on TGIF is picked. Connect again, or key up once on TG 9, to start it.", "say"],
+            ["This Pi is silent now. Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect too.", "say"]])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_a_lost_handheld_shows_on_the_page(self):
@@ -4934,15 +4959,16 @@ class Page(Web):
         say("received RF voice header from 1234567 to TG 9")
         say("received RF end of voice transmission from 1234567 to TG 9, 4.6 seconds, BER: 0.1%")
         out = self.browse(LOST_JS, states=states)
-        text = ("The DM-1701 lost your handheld's signal at TIME. Only the first 1.1 seconds of that call went out. If the handheld is near the DM-1701, its signal may be too strong: "
-                "set it to its lowest power, move it farther away, or update RadioFoundry (a fix came on December 26, 2026). If it is far away, its signal may be too weak.")
+        text = ("If the handheld is near the DM-1701, its signal may be too strong: set it to its lowest power, move it farther away, or update RadioFoundry "
+                "(a fix came on December 26, 2026). If it is far away, its signal may be too weak.")
         self.assertEqual((out["errors"], out["seen"]), ([], [
-            ["", True, "Talking", "dot ok", False, 0],
-            [text, False, "Signal lost", "dot warn", True, 0],
-            [text, False, "Hears this call", "dot ok", True, 0],
-            [text, False, "Signal lost", "dot warn", False, 0],
-            [text, False, "Talking", "dot ok", False, 0],
-            ["", True, "Leave it on this talkgroup", "dot ", False, 0]]))
+            ["", [], "Talking", "dot ok", False, 0],
+            [text, [], "Signal lost", "dot warn", True, 0],
+            [text, [], "Hears this call", "dot ok", True, 0],
+            [text, [], "Signal lost", "dot warn", False, 0],
+            [text, [], "Talking", "dot ok", False, 0],
+            ["", [], "Leave it on this talkgroup", "dot ", False, 0]]))
+        self.assertEqual(out["next"], [self.m.PLUG_SAYS] * 6)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_in_a_browser(self):
@@ -4977,7 +5003,7 @@ class Page(Web):
         self.assertIn("3112345", out["air"])
         self.assertEqual([text.split("TG 9")[0] for text in out["path"][:1]], ["Your handheld"])
         self.assertEqual((out["tuned"], out["typedtg"], sent), ("Nothing was sent: TGIF is not signed in yet.", "Keyed up.", []))
-        self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Press Start, or key up once on TG 9, to start it.")
+        self.assertTrue(out["pend"])
         self.assertEqual(out["off"][0], "Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.")
         self.assertIn("1 of 2 networks signed in, silent until you pick a talkgroup", out["off"][1])
         self.assertIn("Transmit is off", out["tx"])

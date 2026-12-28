@@ -1,6 +1,22 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_17_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_17_1_20261228.py`. Newest entries first.
+
+## 0.17.1 (2026-12-28)
+
+**The amber notices are gone from the Gateway tab.** The boxes of the signal path say it instead:
+
+- A pick that has not started yet: "Press Start, or key up once" on the handheld's box, or "Change it to TG 9" when
+  the handheld was last on another talkgroup.
+- A handheld that is not on TG 9, and a lost signal, are marked there as before. What to do about a lost signal is
+  on the DM-1701 card on the Edit tab.
+- "Plug the DM-1701 into the Pi" and "Transmit is off" no longer show above the Gateway tab. The DM-1701 box says
+  it there; the other tabs still have the line.
+
+A line above the tabs stays for what only it can say: something is missing in the settings, a program has to be
+installed or updated, DVSwitch is running again, or the Pi does not answer.
+
+Gateway Mobile keeps its notices, because it has no signal path.
 
 ## 0.17.0 (2026-12-28)
 
