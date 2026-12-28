@@ -1,6 +1,12 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_4_3_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_4_4_20261228.py`. Newest entries first.
+
+## 0.4.4 (2026-12-28)
+
+- The function that sets up a network's Last Heard list, shared with Last Heard,
+  now leaves the time zone empty itself, except for Ham United (Last Heard 0.84.1).
+  Nothing changes on the page: the Gateway already emptied it.
 
 ## 0.4.3 (2026-12-28)
 

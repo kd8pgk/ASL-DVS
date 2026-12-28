@@ -3057,6 +3057,95 @@ class DmrTabs(unittest.TestCase):
         self.assertEqual(lh.group_feed({"id": "quadnet", "servers": []}), None)
         self.assertEqual(lh.group_feed({"id": "myclub", "servers": []}), None)
 
+    STAR = {"lists": {"DMR_SYSTEM-X": ["91"], "DMR_FREEDMR": ["235"], "DMR_CLUB": ["1"]},
+            "servers": [{"name": "System-X", "address": "usa.freestar.network:62031",
+                         "url": "https://dmr.freestar.network/dashboard"},
+                        {"name": "FreeDMR", "address": "dmr.freedmr.test:62031", "url": ""},
+                        {"name": "Club", "address": "dmr.myclub.org:62031", "url": ""}]}
+    HU_ZONE = "America/Chicago"
+
+    def heard_on_a_utc_site(self, nd):
+        feed = lh.FdmrFeed("dmr-freestar", nd)
+        out = []
+        feed.emit_many = out.extend
+        feed.offset, feed.seen, feed.live, feed.done, feed.first, feed.last_active = None, set(), {}, [], True, None
+        day, clock = site_clock(0, 60)
+        now = time.time()
+        feed.handle(fdmr_classic([(day, clock, "K2HZE", "3136665", "Tom", "31777", "DX-LINK", "3")]), now)
+        return [(r["call"], abs(r["t"] - (now - 60)) <= 2) for r in out]
+
+    def test_a_new_network_learns_its_site_clock(self):
+        s = lh.default_settings()
+        lh.nc_fill(s, self.STAR)
+        n = s["networks"]
+        self.assertEqual([(k, n[k]["type"], n[k]["tz"]) for k in n if k.startswith("dmr-")],
+                         [("dmr-freestar", "fdmr", ""), ("dmr-freedmr", "html", ""), ("dmr-myclub", "json", "")])
+        self.assertEqual(self.heard_on_a_utc_site(n["dmr-freestar"]), [("K2HZE", True)])
+        for gid in ("quadnet", "amcomm", "adn"):
+            nd = lh.nc_network({"id": gid, "label": gid, "servers": [{"address": "dmr.example.org:62031"}]},
+                               lh.DEFAULT_NETWORKS["hamsunited"])
+            self.assertEqual((nd["type"], nd["tz"]), ("fdmr", ""), gid)
+        bm = lh.nc_network({"id": "brandmeister", "label": "BrandMeister"}, lh.DEFAULT_NETWORKS["brandmeister"])
+        self.assertNotIn("tz", bm)
+
+    def test_ham_united_keeps_its_zone(self):
+        for gid in ("hamunited", "hamsunited"):
+            nd = lh.nc_network({"id": gid, "label": "Ham United", "url": ""}, lh.DEFAULT_NETWORKS["hamsunited"])
+            self.assertEqual(nd["tz"], self.HU_ZONE)
+            nd["auto"] = True
+            self.assertFalse(lh.clear_old_zones({"networks": {"x": nd}}))
+            self.assertEqual(nd["tz"], self.HU_ZONE)
+        s = lh.default_settings()
+        lh.nc_fill(s, {"lists": {}, "servers": [{"name": "Ham United", "address": "hamunited.com:62031", "url": ""}]})
+        self.assertEqual(s["networks"]["hamsunited"]["tz"], self.HU_ZONE)
+        self.assertEqual([k for k in s["networks"] if k.startswith("dmr-")], [])
+
+    def saved(self, **change):
+        s = lh.default_settings()
+        lh.nc_fill(s, self.STAR)
+        for nid in ("dmr-freestar", "dmr-freedmr", "dmr-myclub"):
+            s["networks"][nid]["tz"] = self.HU_ZONE
+        s["networks"]["dmr-freestar"].update(change)
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump(s, fh)
+        try:
+            return lh.load_settings()
+        finally:
+            os.remove(lh.CONF_PATH)
+
+    def test_a_saved_network_loses_the_zone_it_was_given(self):
+        for fav in (self.STAR, None):
+            s = self.saved()
+            n = s["networks"]
+            self.assertEqual(self.heard_on_a_utc_site(n["dmr-freestar"]), [])
+            with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
+                self.assertTrue(lh.nc_fill(s, fav))
+                self.assertFalse(lh.nc_fill(s, fav))
+            self.assertEqual([n[k]["tz"] for k in ("dmr-freestar", "dmr-freedmr", "dmr-myclub")], ["", "", ""])
+            self.assertEqual([n[k]["auto"] for k in ("dmr-freestar", "dmr-freedmr", "dmr-myclub")], [True] * 3)
+            self.assertEqual(n["hamsunited"]["tz"], self.HU_ZONE)
+            self.assertEqual(self.heard_on_a_utc_site(n["dmr-freestar"]), [("K2HZE", True)])
+
+    def test_a_saved_network_with_no_feed_yet_gets_one_that_learns(self):
+        s = self.saved(type="json", url="")
+        self.assertTrue(lh.nc_fill(s, self.STAR))
+        nd = s["networks"]["dmr-freestar"]
+        self.assertEqual((nd["type"], nd["tz"]), ("fdmr", ""))
+
+    def test_a_zone_the_user_picked_stays(self):
+        for zone, auto in (("America/New_York", False), ("UTC", False), (self.HU_ZONE, False), ("UTC", True)):
+            s = self.saved(tz=zone, auto=auto)
+            lh.nc_fill(s, self.STAR)
+            self.assertEqual(s["networks"]["dmr-freestar"]["tz"], zone, (zone, auto))
+        cur = lh.default_settings()
+        lh.nc_fill(cur, self.STAR)
+        body = lh.public_settings(cur)
+        body["networks"]["dmr-freestar"]["tz"] = self.HU_ZONE
+        new = lh.check_settings(body, cur)
+        lh.nc_fill(new, self.STAR)
+        nd = new["networks"]["dmr-freestar"]
+        self.assertEqual((nd["tz"], nd["auto"]), (self.HU_ZONE, False))
+
     def test_a_tab_for_each_network(self):
         s = lh.default_settings()
         p = unittest.mock.patch.object(lh, "NC_CONF", self.path)

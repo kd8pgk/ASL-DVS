@@ -31,7 +31,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -5717,6 +5717,8 @@ def nc_network(g, base):
                "nc_lists": ["NET_" + g["id"].upper()], "tgs": ""})
     if g["id"] != "brandmeister":
         nd.update({"type": "json", "url": "", "tg_names_url": ""})
+        if g["id"] not in HU_WORDS:
+            nd["tz"] = ""
         feed = group_feed(g)
         if feed:
             nd.update({"type": feed[0], "url": feed[1]})

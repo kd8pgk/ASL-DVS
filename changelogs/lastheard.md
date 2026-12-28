@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_84_0_20261226.py`. Newest entries first.
+Current file: `lastheard_v0_84_1_20261228.py`. Newest entries first.
+
+## 0.84.1 (2026-12-28)
+
+- **FreeSTAR, QuadNet, AmComm and ADN calls show at the right time.** Networks added from Node Controller were given Ham United's time zone (America/Chicago). On a dashboard with another clock, such as UTC, the calls landed hours in the future and were left out. These networks now start with no time zone, so Last Heard works out the site's clock by itself. Ham United keeps its zone.
+- **Networks already on the node are corrected at the first start,** when they are still as Node Controller added them. FreeDMR and networks without a feed address lose the unused zone too.
+- **A network you changed yourself keeps its time zone,** because Last Heard cannot tell whether you picked it. That includes adding a favorite to it. If its calls are missing, empty **Site time zone** on its card in Settings and press **Save**.
 
 ## 0.84.0 (2026-12-26)
 
