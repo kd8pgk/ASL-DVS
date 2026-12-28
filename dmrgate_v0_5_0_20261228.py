@@ -5753,6 +5753,8 @@ def nc_network(g, base):
                "nc_lists": ["NET_" + g["id"].upper()], "tgs": ""})
     if g["id"] != "brandmeister":
         nd.update({"type": "json", "url": "", "tg_names_url": ""})
+        if g["id"] not in HU_WORDS:
+            nd["tz"] = ""
         feed = group_feed(g)
         if feed:
             nd.update({"type": feed[0], "url": feed[1]})

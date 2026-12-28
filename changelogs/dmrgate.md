@@ -35,11 +35,9 @@ The Edit tab works like Node Controller's Edit page, in this page's own look.
   the box above them. It opens on the network in use.
 - **Save** on the Gateway tab puts the number in the next empty row of its network on
   the Edit tab, ready for a name.
-- Saved favorites are kept. No new build of the hotspot programs is needed.
+- Saved favorites are kept.
 
-## 0.4.4 (2026-12-28)
-
-A pick that does nothing now says why.
+A pick that does nothing now says why:
 
 - **A clear warning when the handheld is not on TG 9.** A pick only works on TG 9.
   When the handheld keys up on another talkgroup after a pick, the Gateway tab says
@@ -62,7 +60,14 @@ A pick that does nothing now says why.
   BrandMeister: No answer from the feed address", so it is not taken for the hotspot's
   own sign-in.
 - **Copy all** says which talkgroup the handheld last keyed up on.
-- No new build of the hotspot programs is needed.
+
+No new build of the hotspot programs is needed.
+
+## 0.4.4 (2026-12-28)
+
+- The function that sets up a network's Last Heard list, shared with Last Heard,
+  now leaves the time zone empty itself, except for Ham United (Last Heard 0.84.1).
+  Nothing changes on the page: the Gateway already emptied it.
 
 ## 0.4.3 (2026-12-28)
 
