@@ -267,7 +267,7 @@ class Networks(Base):
         self.two()
         self.assertEqual(self.m.tune({"net": "TGIF", "tg": "31665"})[0], 409)
         self.installed()
-        self.assertEqual(self.m.tune({"net": "tgif", "tg": "031665"}), (200, "TG 31665 is picked. Key up once on TG 9 to start it."))
+        self.assertEqual(self.m.tune({"net": "tgif", "tg": "031665"}), (200, "TG 31665 is picked. Press Start, or key up once on TG 9, to start it."))
         self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
         self.assertIn("TGRewrite=2,9,2,31665,1", read(self.m.CONFIG_DIR, "DMRGateway.ini"))
         self.assertEqual(self.rules(), {"BrandMeister": [QUIET, "PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,9,2,31665,1", "TGRewrite=2,5000001,2,1,999999"]})
@@ -276,7 +276,7 @@ class Networks(Base):
         self.m.tune({"net": "BrandMeister", "tg": "9990#"})
         self.assertEqual(self.rules(), {"BrandMeister": ["TypeRewrite=2,9,2,9990,1", "SrcRewrite=2,9990,2,9,1", "PassAllTG=2", "PassAllPC=2"],
                                         "TGIF": [QUIET, "TGRewrite=2,5000001,2,1,999999"]})
-        self.assertEqual(self.m.tune({"off": True}), (200, "Key up once on TG 9 to finish disconnecting."))
+        self.assertEqual(self.m.tune({"off": True}), (200, "Press Start, or key up once on TG 9, to finish disconnecting."))
         self.assertEqual(self.rules()["BrandMeister"][0], "TGRewrite=2,9,2,4000,1")
         self.assertEqual({c[0] for c in self.calls}, {"restart"})
         self.assertEqual({c[1:] for c in self.calls}, {("dmrgateway.service",)})
@@ -286,14 +286,14 @@ class Networks(Base):
         self.two()
         self.installed()
         self.assertEqual(self.m.tune({"net": "TGIF", "tg": "5009050"}),
-                         (200, "TG 9050 is picked. 5009050 is its number on the handheld. Key up once on TG 9 to start it."))
+                         (200, "TG 9050 is picked. 5009050 is its number on the handheld. Press Start, or key up once on TG 9, to start it."))
         self.assertEqual(self.rules()["TGIF"][0], "TGRewrite=2,9,2,9050,1")
         self.assertEqual(self.m.tune({"net": "TGIF", "tg": "509050"}),
-                         (200, "TG 509050 is picked. If you meant TG 9050, type 9050. Key up once on TG 9 to start it."))
+                         (200, "TG 509050 is picked. If you meant TG 9050, type 9050. Press Start, or key up once on TG 9, to start it."))
         self.assertEqual(self.rules()["TGIF"][0], "TGRewrite=2,9,2,509050,1")
         for net, tg, picked in (("TGIF", "9050", "TG 9050"), ("TGIF", "505", "TG 505"), ("TGIF", "500000", "TG 500000"), ("TGIF", "5000000", "TG 5000000"), ("TGIF", "8009050", "TG 8009050"),
                                 ("TGIF", "5050001#", "Private 5050001"), ("BrandMeister", "5009050", "TG 5009050"), ("BrandMeister", "509050", "TG 509050")):
-            self.assertEqual(self.m.tune({"net": net, "tg": tg}), (200, picked + " is picked. Key up once on TG 9 to start it."))
+            self.assertEqual(self.m.tune({"net": net, "tg": tg}), (200, picked + " is picked. Press Start, or key up once on TG 9, to start it."))
             self.assertEqual(self.m.tune_now(self.m.load_settings())["tg"], tg)
 
     def test_a_typed_favorite_gets_the_talkgroup_s_own_number(self):
@@ -1894,6 +1894,14 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.selectOption("#tnet", "BrandMeister");
       await page.type("#tnum", "31x48");
       out.typedtg = await said(() => page.press("#tnum", "Enter"));
+      out.start = [await said(() => page.click("#tstart")), await page.textContent("#tstart"), await page.isHidden("#pend")];
+      const size = page.viewportSize();
+      await page.setViewportSize({ width: size.width, height: await page.evaluate(() => Math.ceil(document.getElementById("tstart").getBoundingClientRect().bottom + scrollY) + 20) });
+      await page.evaluate(() => scrollTo(0, 0));
+      await said(() => page.click("#tstart"));
+      out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toast"), b = at("tstart"); return [b.top > 0 && b.bottom < innerHeight, t.bottom <= b.top && t.top >= 8, innerHeight - b.bottom < 60]; });
+      await page.setViewportSize(size);
+      out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); return at("tstart").bottom <= at("toff").top; });
       out.off = await said(() => page.click("#toff"));
       out.tx = await said(() => page.click("#txoff"));
       await page.fill("#tnum", "3148");
@@ -2219,8 +2227,8 @@ class Page(Web):
         out = self.browse(ASTRAY_JS, states=states)
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["list"], [["TGIF", "9050ECR"]] * 5)
-        first = "Your handheld was last on TG 5009050. Change it to TG 9 and key up once."
-        again = "Your handheld keyed up on TG 5009050, not on TG 9. %s Change the handheld to TG 9 and key up once."
+        first = "Your handheld was last on TG 5009050. Change it to TG 9, then press Start or key up once."
+        again = "Your handheld keyed up on TG 5009050, not on TG 9. %s Change the handheld to TG 9, then press Start or key up once."
         ready, stray = ["TG 9, slot 2", "Leave it on this talkgroup", "dot ", 0], ["TG 5009050", "Change it to TG 9", "dot warn", 0]
         self.assertEqual(out["seen"], [
             ["TG 23426 on TGIF is picked. " + first, "say", *ready],
@@ -2244,6 +2252,7 @@ class Page(Web):
         self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
         self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 BrandMeister, Logged into the master successfully")
         self.m.reach_state = lambda host: {"text": "Reachable, 38 ms", "tone": "ok"}
+        self.m.start = lambda body: self.m.KEYED.update(at=time.time()) or (200, "Keyed up.")
         out = self.browse(PAGE_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual({k: v for k, v in out["spill"].items() if v}, {})
@@ -2256,13 +2265,15 @@ class Page(Web):
         self.assertEqual(out["first"], "tab-gateway")
         self.assertIn("3112345", out["air"])
         self.assertEqual([text.split("TG 9")[0] for text in out["path"][:1]], ["Your handheld"])
-        self.assertEqual((out["tuned"], out["typedtg"]), tuple("TG %s is picked. Key up once on TG 9 to start it." % tg for tg in (31665, 3148)))
-        self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Key up once on TG 9 to start it.")
-        self.assertEqual(out["off"], "Key up once on TG 9 to finish disconnecting.")
+        self.assertEqual((out["tuned"], out["typedtg"]), tuple("TG %s is picked. Press Start, or key up once on TG 9, to start it." % tg for tg in (31665, 3148)))
+        self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Press Start, or key up once on TG 9, to start it.")
+        self.assertEqual(out["off"], "Press Start, or key up once on TG 9, to finish disconnecting.")
         self.assertIn("Transmit is off", out["tx"])
         self.assertIn("1 of 2 networks signed in, BrandMeister is quiet", out["quiet"])
         self.assertTrue(out["gap"][0] and out["gap"][1] >= 0, out["gap"])
         self.assertEqual(out["lists"], [["BrandMeister", "3100USA", "93North America", "91Worldwide", "9990Parrot (echo test)"], ["TGIF", "31665Mothership"], ["TGIF", "31665Mothership"]])
+        self.assertEqual(out["clear"], [True, True, True])
+        self.assertEqual((out["start"], out["above"]), (["Keyed up.", "Start", True], True))
         self.assertEqual(out["shut"], [False, "Show"])
         self.assertEqual(out["name"], ["Give it a name, then press Save.", "BrandMeister favorite 5, name"])
         self.assertEqual(out["dirty"], ["Changes not saved yet.", False, "sticky"])
@@ -2289,7 +2300,7 @@ class Page(Web):
         self.assertEqual(len(out["all"]), 6)
         self.assertIn("DL9XYZ Pat | TG 26229 BrandMeister | 0:05", out["all"])
         self.assertIn("Connect to TG 91?", out["asked"])
-        self.assertEqual(out["connected"], "TG 91 is picked. Key up once on TG 9 to start it.")
+        self.assertEqual(out["connected"], "TG 91 is picked. Press Start, or key up once on TG 9, to start it.")
         self.assertEqual(out["nothing"], self.m.NO_RESET)
 
 
@@ -2328,6 +2339,126 @@ class Master(threading.Thread):
                 self.sock.sendto(b"MSTPONG" + data[7:11], peer)
             elif data.startswith(b"DMRD"):
                 self.seen.append(data)
+
+
+class Start(Base):
+    def setUp(self):
+        super().setUp()
+        self.two()
+        self.m.Watch.read = lambda watch, args: None
+        self.m.time = unittest.mock.Mock(wraps=time, sleep=lambda secs: None)
+        self.m.KEY_WAIT = -1
+        self.sent = []
+        self.on = "active"
+        self.m.units_state = lambda: {name: {"active": self.on} for name in ("mmdvmhost.service", "dmrgateway.service")}
+
+    def pick(self, net="TGIF", tg="9050"):
+        self.installed()
+        self.m.tune({"net": net, "tg": tg})
+        self.m.key_up = self.sent.append
+
+    def says(self, unit, words):
+        self.m.WATCH.feed(unit, time.time(), "M: 2026-12-28 12:00:00.000 " + words)
+
+    def signed_in(self):
+        for net in ("BrandMeister", "TGIF"):
+            self.says("dmrgateway.service", net + ", Logged into the master successfully")
+
+    def key(self, to, kind="received RF", end=True):
+        for words in ("voice header from 1234567 to " + to, "end of voice transmission from 1234567 to %s, 0.1 seconds" % to)[:1 + end]:
+            self.says("mmdvmhost.service", "DMR Slot 2, %s %s" % (kind, words))
+
+    def refused(self, why, code=409):
+        got = self.m.start({})
+        self.assertEqual(got[0], code, got)
+        self.assertIn(why, got[1])
+        self.assertEqual(self.sent, [])
+
+    def test_it_says_why_it_does_not_send(self):
+        self.refused("Install the hotspot programs first")
+        self.installed()
+        self.refused("Pick a talkgroup first.")
+        self.pick(tg="9")
+        self.refused("TG 9 itself")
+        self.pick()
+        self.refused("TGIF is not signed in yet")
+        self.signed_in()
+        self.on = "inactive"
+        self.refused("Transmit is off")
+        self.on = "active"
+        with self.m.KEY_LOCK:
+            self.refused("already on its way")
+        self.key("TG 9050", "received network", end=False)
+        self.refused("Someone is talking")
+        self.assertTrue(self.m.status_view()["tune"]["pending"])
+
+    def test_a_pick_is_started(self):
+        self.pick()
+        self.signed_in()
+        self.calls.clear()
+        self.assertTrue(self.m.status_view()["tune"]["pending"])
+        self.assertEqual(self.m.start({}), (200, "Keyed up on TG 9050 on TGIF for you. Leave the handheld on TG 9 to hear it."))
+        self.assertEqual((len(self.sent), self.calls, self.m.status_view()["tune"]["pending"]), (1, [], False))
+        self.pick(tg="31665")
+        self.assertTrue(self.m.status_view()["tune"]["pending"])
+        self.m.tune({"off": True})
+        self.assertEqual(self.m.start({}), (200, "The disconnect is sent to TGIF."))
+
+    def test_the_pick_s_network_is_brought_back_first(self):
+        self.pick()
+        self.signed_in()
+        self.key("TG 91")
+        self.assertTrue(self.m.keep_net())
+        self.assertEqual(self.m.open_net(self.m.settings_now()), "BrandMeister")
+        self.calls.clear()
+        self.assertEqual(self.m.start({})[0], 200)
+        self.assertEqual((self.m.open_net(self.m.settings_now()), self.calls), ("TGIF", [("restart", "dmrgateway.service")]))
+        self.assertFalse(self.m.keep_net())
+        self.assertEqual([call["tg"] for call in (self.m.status_view()["tune"],)], ["9050"])
+
+    def test_it_waits_for_the_sign_in_and_drops_an_old_pick(self):
+        self.pick()
+        self.m.KEY_WAIT = 20
+        naps = []
+
+        def nap(_secs):
+            naps.append(1)
+            if len(naps) == 3:
+                self.signed_in()
+        self.m.time.sleep = nap
+        self.assertEqual(self.m.start({})[0], 200)
+        self.assertEqual((len(naps), len(self.sent)), (3, 1))
+        self.sent.clear()
+        self.pick(tg="31665")
+        self.m.WATCH.nets.clear()
+        self.m.time.sleep = lambda _secs: self.m.tune({"net": "BrandMeister", "tg": "91"})
+        self.refused("The pick changed")
+
+    def test_a_send_that_fails_is_told(self):
+        self.pick()
+        self.signed_in()
+
+        def no(_settings):
+            raise PermissionError(1, "Operation not permitted")
+        self.m.key_up = no
+        self.refused("could not be sent", 500)
+        self.assertTrue(self.m.status_view()["tune"]["pending"])
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_the_key_up_comes_from_the_hotspot_s_own_port(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as gate, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as host:
+            for sock in (gate, host):
+                sock.bind(("127.0.0.1", 0))
+                sock.settimeout(3)
+            self.m.HOST_UDP, self.m.GATE_UDP = host.getsockname()[1], gate.getsockname()[1]
+            self.m.key_up(self.m.settings_now())
+            got = [gate.recvfrom(2048) for _ in range(20)]
+        self.assertEqual({peer for _data, peer in got}, {("127.0.0.1", self.m.HOST_UDP)})
+        self.assertEqual({(len(data), data[:4], data[5:15]) for data, _peer in got},
+                         {(55, b"DMRD", (1234567).to_bytes(3, "big") + (9).to_bytes(3, "big") + (123456707).to_bytes(4, "big"))})
+        self.assertEqual([data[4] for data, _peer in got], list(range(20)))
+        self.assertEqual([data[15] for data, _peer in got], [0xA1] + [0x90, 0x81, 0x82, 0x83, 0x84, 0x85] * 3 + [0xA2])
+        self.assertEqual(len({data[16:20] for data, _peer in got}), 1)
 
 
 def dmrd(src, dst, slot=2, kind=0x21, count=0, voice=bytes(33)):
@@ -2579,6 +2710,20 @@ class RealGateway(Base):
         time.sleep(1.3)
         self.assertEqual(self.arrives(host, dmrd(3112345, 3100), self.master), (3112345, 9, False))
         self.assertEqual(self.arrives(host, dmrd(3112345, 3101), self.master), (3112345, 3101, False))
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_start_is_a_whole_call_on_the_picked_talkgroup(self):
+        host, _gate = self.gateway(WORD, pick=("TGIF", "9050"))
+        self.wait_net("ok")
+        self.m.key_up(self.m.settings_now())
+        self.until(lambda: len(self.second.seen) == 20, 3)
+        if os.environ.get("ASL_TEST_FRAMES"):
+            write(os.environ["ASL_TEST_FRAMES"], "".join("%02x %s\n" % (data[15], data[20:53].hex()) for data in self.second.seen))
+        self.assertEqual({(int.from_bytes(data[5:8], "big"), int.from_bytes(data[8:11], "big")) for data in self.second.seen}, {(1234567, 9050)})
+        self.assertEqual([data[15] for data in self.second.seen], [0xA1] + [0x90, 0x81, 0x82, 0x83, 0x84, 0x85] * 3 + [0xA2])
+        self.assertEqual(self.master.seen, [])
+        time.sleep(1.3)
+        self.assertEqual(self.arrives(host, dmrd(3222222, 9050), self.second), (3222222, 9, False))
 
     def test_signs_in_and_passes_calls_both_ways(self):
         host, gate = self.gateway(WORD)

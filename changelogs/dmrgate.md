@@ -1,6 +1,25 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_5_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_6_0_20261228.py`. Newest entries first.
+
+## 0.6.0 (2026-12-28)
+
+A **Start** button on the Gateway tab, just above Disconnect.
+
+- **Start keys up for you.** After a pick, press Start instead of keying up once on
+  TG 9. The page sends the network about one second of silence under your DMR ID, on
+  the talkgroup you picked. After Disconnect it sends the disconnect the same way.
+- It goes from this page to DMRGateway on the Pi and out to the network, as if the
+  hotspot had heard your handheld. The DM-1701 does not transmit for it.
+- **It waits for the network to sign in**, up to 20 seconds, so it can be pressed right
+  after a pick. If the handheld keyed up on another network since, the picked network
+  is brought back first.
+- **It sends nothing, and says why,** when no talkgroup is picked, transmit is off,
+  someone is talking, the network is not signed in, or the pick changed meanwhile.
+- Keying up on TG 9 by hand works as before. The messages name both ways.
+- The handheld still has to be on TG 9 to hear the calls.
+- Start is a block of its own. Picking and Disconnect do not depend on it.
+- No new build of the hotspot programs is needed.
 
 ## 0.5.0 (2026-12-28)
 
