@@ -3995,7 +3995,7 @@ class InstmonDmrgateTests(unittest.TestCase):
         self.assertTrue(self_uninstall)
 
     def test_nothing_else_claims_its_files(self):
-        for name in ("sysmon_v1_0_0_20261101.py", "lastheard_v0_84_0_20261226.py", "nodetalker_v0_1_0_20261101.py"):
+        for name in ("sysmon_v1_0_0_20261101.py", "lastheard_v0_84_1_20261228.py", "nodetalker_v0_1_0_20261101.py"):
             self.assertNotEqual(self.m._gh_kind_for_name(name)[0], "dmrgate")
 
     def test_home_scan_and_unit_logs(self):

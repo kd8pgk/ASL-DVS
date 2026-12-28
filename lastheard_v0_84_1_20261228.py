@@ -28,7 +28,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.84.0"
+VERSION = "0.84.1"
 DATE_STR = "2026-12-26"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5825,6 +5825,8 @@ def nc_network(g, base):
                "nc_lists": ["NET_" + g["id"].upper()], "tgs": ""})
     if g["id"] != "brandmeister":
         nd.update({"type": "json", "url": "", "tg_names_url": ""})
+        if g["id"] not in HU_WORDS:
+            nd["tz"] = ""
         feed = group_feed(g)
         if feed:
             nd.update({"type": feed[0], "url": feed[1]})
@@ -5878,12 +5880,23 @@ def seed_favs(settings, fav):
     return True
 
 
+def clear_old_zones(settings):
+    changed = False
+    for nid, nd in settings["networks"].items():
+        if nd.get("auto") and nd.get("nc_group") not in HU_WORDS and nd.get("tz") == DEFAULT_NETWORKS["hamsunited"]["tz"]:
+            nd["tz"] = ""
+            log_event("Settings: %s had Ham United's time zone; cleared" % (nd.get("name") or nid))
+            changed = True
+    return changed
+
+
 def nc_fill(settings, fav=None):
+    changed = clear_old_zones(settings)
     fav = fav if fav is not None else fav_nc(settings)
     if fav is None:
-        changed = seed_favs(settings, None)
+        changed = seed_favs(settings, None) or changed
         return tidy_all(settings) or changed
-    changed = nc_networks(settings, fav)
+    changed = nc_networks(settings, fav) or changed
     if fill_favs_once(settings, fav):
         changed = True
     if seed_favs(settings, fav):
