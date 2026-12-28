@@ -18,6 +18,7 @@ import signal
 import socket
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -31,7 +32,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -1873,6 +1874,77 @@ def main_net(settings):
     return next((net["name"] for net in used_nets(settings) if not net["prefix"]), "")
 
 
+KEY_WAIT = 20
+KEY_LOCK = threading.Lock()
+KEYED = {"at": -1.0}
+KEY_HEAD = "00200808023815002ca01460846d5d7f77fd757e30300110014003c013c11e806f"
+KEY_TAIL = "004f08dc028815782cd014c084ad5d7f77fd75796524022806200f801bc107805c"
+KEY_VOICE = ["b9e881526173002a6bb9e881526%s173002a6bb9e881526173002a6b" % mid for mid in
+             ("7f7d5dd57dfd", "130000090091", "170009000074", "170003140074", "150a171d1707", "1100000000e2")]
+KEY_FRAMES = [(kind, bytes.fromhex(frame)) for kind, frame in [(0x21, KEY_HEAD)] + list(zip((0x10, 1, 2, 3, 4, 5), KEY_VOICE)) * 3 + [(0x22, KEY_TAIL)]]
+
+
+def key_up(settings):
+    top = int(settings["radio"]["id"]).to_bytes(3, "big") + (9).to_bytes(3, "big") + int(hotspot_id(settings)).to_bytes(4, "big")
+    stream = os.urandom(4)
+    with HOTSPOT_LOCK, socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP) as sock:
+        for count, (kind, frame) in enumerate(KEY_FRAMES):
+            data = b"DMRD" + bytes([count]) + top + bytes([0x80 | kind]) + stream + frame + bytes(2)
+            sock.sendto(struct.pack("!4H", HOST_UDP, GATE_UDP, 8 + len(data), 0) + data, ("127.0.0.1", 0))
+            time.sleep(0.06)
+
+
+def key_pick(pick):
+    settings, net = settings_now(), pick["net"]
+    limit = settings["radio"]["limit"]
+    if open_net(settings) != net or keyed_net(settings, WATCH.refresh(limit)["calls"]) not in ("", net):
+        code, said = tune({"net": net, "tg": pick["tg"]})
+        if code != 200:
+            return code, said
+        time.sleep(1)
+    end = time.time() + KEY_WAIT
+    while True:
+        settings, seen = settings_now(), WATCH.refresh(limit)
+        now = tune_now(settings)
+        if (now["net"], now["tg"]) != (net, pick["tg"]):
+            return 409, "The pick changed, so nothing was sent. Press Start again."
+        state = next(row for row in net_states(settings, units_state(), seen) if row["name"] == net)
+        if state["state"] == "ok":
+            break
+        if time.time() > end:
+            return 409, "Nothing was sent: %s is not signed in yet. Try again when its dot is green." % net
+        WATCH.hurry()
+        time.sleep(1)
+    if seen["now"]:
+        return 409, "Someone is talking. Press Start again when they stop."
+    try:
+        key_up(settings)
+    except OSError as exc:
+        log_event("Start: the key-up could not be sent: %s" % exc, "err")
+        return 500, "The key-up could not be sent: %s" % exc
+    KEYED["at"] = time.time()
+    log_event("Start: keyed up on %s on %s from this page" % (tg_text(pick["tg"]), net))
+    return 200, "The disconnect is sent to %s." % net if pick["tg"] == OFF_TG else "Keyed up on %s on %s for you. Leave the handheld on TG 9 to hear it." % (tg_text(pick["tg"]), net)
+
+
+def start(_body):
+    pick = tune_now(settings_now())
+    if not hotspot_complete():
+        return 409, "Install the hotspot programs first, on the Radio tab."
+    if not pick["tg"]:
+        return 409, "Pick a talkgroup first."
+    if pick["tg"] == "9":
+        return 409, "Start can't be used for TG 9 itself. Key up once on the handheld."
+    if units_state()[HOST_UNIT]["active"] != "active":
+        return 409, "Transmit is off. Press Transmit on first."
+    if not KEY_LOCK.acquire(blocking=False):
+        return 409, "A start is already on its way."
+    try:
+        return key_pick(pick)
+    finally:
+        KEY_LOCK.release()
+
+
 def tune_now(settings):
     if settings["tunes"] and find_net(used_nets(settings), settings["tunes"][-1]["net"]):
         return settings["tunes"][-1]
@@ -3365,7 +3437,7 @@ def place(settings, to, at):
 def tune_view(settings, calls):
     tune = tune_now(settings)
     since = [call for call in calls if call["at"] >= tune["at"]]
-    out = dict(spot(settings, tune["net"], tune["tg"]), pending=bool(tune["tg"]) and not any(call["to"] == "TG 9" for call in since))
+    out = dict(spot(settings, tune["net"], tune["tg"]), pending=bool(tune["tg"]) and KEYED["at"] < tune["at"] and not any(call["to"] == "TG 9" for call in since))
     out["off"] = tune["tg"] == OFF_TG
     dialed = [call for call in since if call["way"] == "in"]
     out["dial"] = place(settings, dialed[-1]["to"], dialed[-1]["at"]) if dialed and dialed[-1]["to"] not in ("TG 9", "") else None
@@ -3729,7 +3801,7 @@ def tune(body):
         new["open"] = net["name"]
     old = change_settings(edit)
     log_event("Talkgroup: %s on %s" % (tg_text(tg), name))
-    return hotspot_apply(old, "Key up once on TG 9 to finish disconnecting." if off else "%s is picked. %sKey up once on TG 9 to start it." % (tg_text(tg), note and note + " "))
+    return hotspot_apply(old, "Press Start, or key up once on TG 9, to finish disconnecting." if off else "%s is picked. %sPress Start, or key up once on TG 9, to start it." % (tg_text(tg), note and note + " "))
 
 
 def keep_port():
@@ -6002,7 +6074,7 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/install/plan": ("auth", "get_install_plan"), "/api/heard": ("auth", "get_heard")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
-               "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/install": ("auth", "post_install"),
+               "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/start": ("auth", "post_start"), "/api/install": ("auth", "post_install"),
                "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"),
                "/api/sdtest": ("auth", "post_sdtest")}
 
@@ -6253,6 +6325,9 @@ class Handler(BaseHTTPRequestHandler):
     def post_tune(self, body):
         self._save(tune, body)
 
+    def post_start(self, body):
+        self._save(start, body)
+
     def post_install(self, body):
         action = body.get("action")
         if action == "stop":
@@ -6341,6 +6416,7 @@ nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue);backgr
 .row{display:flex;flex-wrap:wrap;gap:14px}
 .row>*{flex:1 1 190px}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
+#keyrow{align-items:center}
 .acts .btn{flex:1 1 130px}
 label,.lab{display:block;margin-bottom:4px;font-size:14px}
 input,select{width:100%;font-size:16px;color:var(--text);background:var(--bg);border:1px solid var(--border2);border-radius:4px;min-height:44px;padding:0 12px}
@@ -6504,6 +6580,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card col side" style="gap:0"><h2>Through this gateway</h2><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table>
 <p class="hint" style="padding:12px 16px;color:var(--text)">Leave the handheld on TG 9 to use this page's pick. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p></section>
 </div>
+<div class="acts" id="keyrow"><button class="btn green" type="button" id="tstart">Start</button><p class="hint">Keys up on the picked talkgroup for you: one second of silence, sent to the network only.</p></div>
 <div class="acts"><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 </div>
 <div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
@@ -6664,7 +6741,8 @@ function pasteCmd(cmd) {
   if (c.indexOf('sudo ') === 0 && !/[;&|!<>(){}#\n]/.test(c)) return c;
   return 'sudo sh -c ' + "'" + c.split("'").join("'" + '"' + "'" + '"' + "'") + "'";
 }
-function toast(text,bad){const t=$("toast");t.textContent=text;t.className=bad?"bad":"";t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},bad?9000:5000);}
+function liftToast(){const t=$("toast"),go=$("tstart").getBoundingClientRect();t.style.bottom="";const at=t.getBoundingClientRect();if(at.height&&go.height&&go.top<at.bottom&&go.bottom>at.top)t.style.bottom=innerHeight-go.top+8+"px";}
+function toast(text,bad){const t=$("toast");t.textContent=text;t.className=bad?"bad":"";t.hidden=false;liftToast();clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},bad?9000:5000);}
 async function api(path,body){
   const opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},body:JSON.stringify(body)};
   let r,d;
@@ -6849,9 +6927,9 @@ function drawPath(s){
   const names=[saved.radio.freq,"USB","Internet"];
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
   const p=$("pend");let text="",soft=true;
-  if(t.pending&&t.off){text="Key up once on TG 9 to finish disconnecting. Until then, "+t.net+" may keep sending the last talkgroup.";soft=false;}
-  else if(astray){text="Your handheld keyed up on "+t.keyed.on+", not on TG 9. "+(t.dial.net===t.net&&t.dial.tg===t.tg?placeText(t)+" now comes out on TG 9, so the handheld may stay silent.":placeText(t)+" has not started.")+" Change the handheld to TG 9 and key up once.";soft=false;}
-  else if(t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9 and key up once.":"Key up once on TG 9 to start it.");soft=false;}
+  if(t.pending&&t.off){text="Press Start, or key up once on TG 9, to finish disconnecting. Until then, "+t.net+" may keep sending the last talkgroup.";soft=false;}
+  else if(astray){text="Your handheld keyed up on "+t.keyed.on+", not on TG 9. "+(t.dial.net===t.net&&t.dial.tg===t.tg?placeText(t)+" now comes out on TG 9, so the handheld may stay silent.":placeText(t)+" has not started.")+" Change the handheld to TG 9, then press Start or key up once.";soft=false;}
+  else if(t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9, then press Start or key up once.":"Press Start, or key up once on TG 9, to start it.");soft=false;}
   else if(t.dial)text="The handheld last keyed "+placeText(t.dial)+"."+(picked?" Go back to TG 9 for "+placeText(t)+".":"");
   p.textContent=text;p.hidden=!text;p.className=soft?"say soft":"say";
 }
@@ -6884,9 +6962,17 @@ function drawNets(s){
   }
 }
 function go(button,net,tg){return act(button,()=>api("/api/tune",{net:net,tg:tg}));}
+let keying=false;
+function drawStart(s){const b=$("tstart");b.textContent=keying?"Starting\u2026":"Start";b.disabled=keying||!s.install.complete||!s.host.on||!s.tune.tg;}
+async function startPick(){
+  if(keying||!status)return;keying=true;drawStart(status);
+  try{toast((await api("/api/start",{})).message);}catch(e){toast(e.message,true);}
+  keying=false;drawStart(status);tick();
+}
 function drawGate(s){
-  drawAir(s);drawPath(s);drawFavs(s);drawCalls(s);drawNets(s);
+  drawStart(s);drawAir(s);drawPath(s);drawFavs(s);drawCalls(s);drawNets(s);
   $("txoff").textContent=s.host.on?"Transmit off":"Transmit on";$("txoff").className="btn "+(s.host.on?"amber":"green");$("txoff").disabled=!s.install.complete;
+  liftToast();
 }
 const STEP={"":["Not run","not_started"],run:["Running\u2026","attempted_unconfirmed"],ok:["OK","done"],fail:["Failed","danger"],stop:["Stopped","attempted_unconfirmed"],wait:["Waiting","attempted_unconfirmed"]};
 function drawStatus(s){
@@ -7009,6 +7095,7 @@ $("tnet").addEventListener("change",()=>{if(status)drawFavs(status);});
 $("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=$("tnum").value;if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});
 $("tsave").addEventListener("click",()=>{const t=status&&(status.tune.dial||status.tune),typed=$("tnum").value,num=typed||(t&&!t.off?t.tg:""),net=typed?$("tnet").value:t?t.net:"";
   if(!num){toast("Type a talkgroup number first.",true);$("tnum").focus();return;}if(!drafts[net]){toast("Pick a network first.",true);return;}rowOn(net,num);});
+$("tstart").addEventListener("click",startPick);
 $("toff").addEventListener("click",()=>act($("toff"),()=>api("/api/tune",{off:true})));
 $("txoff").addEventListener("click",()=>act($("txoff"),async()=>{const on=status&&status.host.on;await api("/api/service",{unit:"mmdvmhost.service",action:on?"stop":"start"});return{message:on?"Transmit is off. It comes back when you turn it on, or when the Pi restarts.":"Transmit is on."};}));
 $("esave").addEventListener("click",async()=>{
