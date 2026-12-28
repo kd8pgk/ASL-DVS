@@ -40,10 +40,10 @@ from collections import OrderedDict, deque
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import zip_longest
+from itertools import takewhile, zip_longest
 from pathlib import Path
 
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -105,8 +105,10 @@ ROOM_MAX = 99999
 ROOMY_MB = 900
 BM_NAME = "BrandMeister"
 BM_SERVERS = ("3102.master.brandmeister.network", "3103.master.brandmeister.network", "3104.master.brandmeister.network")
-NET_HINTS = ((BM_NAME, BM_SERVERS[2]), ("TGIF", "tgif.network"), ("FreeDMR", ""), ("FreeSTAR", ""), ("ADN", ""), ("QuadNet", ""),
-             ("AmComm", ""), ("Ham United", ""))
+NET_HINTS = ((BM_NAME, BM_SERVERS[::-1]), ("TGIF", ("tgif.network",)), ("FreeDMR", ()), ("FreeSTAR", ()), ("ADN", ()), ("AmComm", ()),
+             ("Ham United", ()), ("QuadNet", ()), ("DMR+", ()))
+MAIN_NETS = tuple(name for name, _servers in NET_HINTS)
+MOST_USE = "passw0rd"
 PREFIXES = (0, 5, 8, 4, 7, 6, 2, 1, 9, 3)
 FAV_MAX = 60
 DMR_NET_MAX = 10
@@ -1735,14 +1737,18 @@ def parse_fav_conf(text, fav_limit=FAV_MAX, net_limit=DMR_NET_MAX):
     return {"favs": favs, "nets": nets, "cfg": cfg, "bad": bad, "more": more}
 
 
+def blank_net(name, server, prefix):
+    return {"name": name, "password": "", "address": "%s:%d" % (server, NET_PORT), "url": "", "prefix": prefix, "on": True, "node": ""}
+
+
 def bm_net():
-    return {"name": BM_NAME, "password": "", "address": "%s:%d" % (BM_SERVERS[2], NET_PORT), "url": "", "prefix": 0, "on": True, "node": ""}
+    return blank_net(BM_NAME, BM_SERVERS[2], 0)
 
 
 def default_settings():
     return {"server": {"https": True, "allow_wan": False},
             "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "cwid": 10, "limit": 180},
-            "nets": [bm_net(), ysf_net(False)],
+            "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), ysf_net()],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
             "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True}
@@ -4283,8 +4289,8 @@ def settings_view():
     settings = settings_now()
     return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
             "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), ysf=is_ysf(net), ready=not is_ysf(net) or ysf_ready()) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
-            "favs": settings["favs"], "known": [list(row) for row in NET_HINTS], "prefix": free_prefix(settings["nets"]),
-            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS), "hosts": hosts_now(), "ysf": YSF_NAME, "rooms": len(rooms_now()), "kept": {"tgif": TGIF_PREFIX, "ysf": YSF_PREFIX},
+            "favs": settings["favs"], "known": [[name, list(servers)] for name, servers in NET_HINTS], "most": MOST_USE, "prefix": free_prefix(settings["nets"]),
+            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "ysf": YSF_NAME, "rooms": len(rooms_now()), "kept": {"tgif": TGIF_PREFIX, "ysf": YSF_PREFIX},
             "installed": hotspot_complete(), "lists": lists_mark(settings)}
 
 
@@ -4450,6 +4456,10 @@ def node_nets(text):
     return out
 
 
+def stands_in(net, source):
+    return server_of(net) == server_of(source) and (is_bm(net) or not net["password"])
+
+
 def merge_node(new, text):
     skip = [name.lower() for name in new["node_skip"]]
     added, changed, left, taken = [], [], [], []
@@ -4461,7 +4471,7 @@ def merge_node(new, text):
             continue
         mine = next((net for net in new["nets"] if net["node"].lower() == name.lower()), None)
         if mine is None:
-            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if is_bm(net) and is_bm(source) and not net["node"] and net["name"] not in taken), None)
+            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if stands_in(net, source) and not net["node"] and net["name"] not in taken), None)
             if mine:
                 taken.append(mine["name"])
             if mine and (mine["node"] or mine["password"]):
@@ -4517,7 +4527,7 @@ def node_sync(force=False):
 
 def import_net(nets, source, taken):
     mine = next((net for net in nets if net["node"].lower() == source["name"].lower()), None) or find_net(nets, source["name"]) or \
-        next((net for net in nets if is_bm(net) and is_bm(source) and net["name"] not in taken and net["node"] not in taken), None)
+        next((net for net in nets if stands_in(net, source) and net["name"] not in taken and net["node"] not in taken), None)
     if mine is None:
         before, nets = nets, put_net(nets, dict(source, prefix=free_prefix(nets, source)))
         return nets, fresh_net(before, nets)["name"], True
@@ -8427,6 +8437,8 @@ HOSTS_URL = os.environ.get("DMRGATE_HOSTS_URL", "https://www.pistar.uk/downloads
 HOSTS_PATH = os.path.join(STATE_DIR, "DMR_Hosts.txt")
 HOSTS_MAX_BYTES = 1024 * 1024
 HOSTS_LEAST = 50
+HOST_LAND = re.compile(r"^[A-Z]{2} (?:(?:IT|UK) )?(?=\S)")
+HOST_TAIL = re.compile(r"(?i)DMO|DUP|RPT|DUPLEX|SIMPLEX|MASTER|HOTSPOT|(?:DMO|DUP)?\d+")
 HOST_KINDS = (("BM_", BM_NAME), ("TGIF_", "TGIF"), ("FreeDMR_", "FreeDMR"), ("FreeSTAR_", "FreeSTAR"), ("FD_ADN_", "ADN"), ("FD_AmComm_", "AmComm"),
               ("FD_US_Hamunited_", "Ham United"), ("HB_US_Quadnet_", "QuadNet"), ("DMR+_IPSC2-", "DMR+"), ("FD_", ""), ("HB_", ""))
 ROOMS_URL = os.environ.get("DMRGATE_ROOMS_URL", "https://www.pistar.uk/downloads/YSF_Hosts.txt")
@@ -8514,8 +8526,24 @@ def ids_name(call):
         call.update({"id": call["from"], "from": found[0], "name": found[1], "where": found[2]})
 
 
+def host_groups(labels):
+    words = [re.sub(r"-(DM|DU)", r" \1", HOST_LAND.sub("", label)).split() for label in labels]
+    alike = collections.defaultdict(list)
+    for row in words:
+        alike[row[0].lower()].append(row)
+    out = []
+    for row in words:
+        mates = alike[row[0].lower()]
+        same = [col[0] for col in takewhile(lambda col: len(set(col)) == 1, zip(*mates))] or row[:1]
+        while len(same) > 1 and HOST_TAIL.fullmatch(same[-1]):
+            same.pop()
+        name = re.sub(r"[|\[\]#;=]", "", " ".join(same))[:24].strip()
+        out.append(next((known for known in MAIN_NETS if known.lower() in (name.lower(), row[0].lower())), name or "Others"))
+    return out
+
+
 def hosts_read(text):
-    rows = []
+    rows = OrderedDict()
     for line in text.splitlines():
         part = line.split()
         head, net = next(((head, net) for head, net in HOST_KINDS if line.startswith(head)), ("", ""))
@@ -8526,8 +8554,11 @@ def hosts_read(text):
         except ValueError:
             continue
         own = net in (BM_NAME, "TGIF") or not 4 <= len(part[3]) <= 64 or not part[3].isascii() or not part[3].isprintable()
-        rows.append([address, net, part[0][len(head):].replace("_", " ")[:60], "" if own else part[3]])
-    return rows
+        rows.setdefault(address, [address, net, part[0][len(head):].replace("_", " ").strip()[:60] or address, "" if own else part[3]])
+    small = [row for row in rows.values() if not row[1]]
+    for row, name in zip(small, host_groups([row[2] for row in small])):
+        row[1] = name
+    return list(rows.values())
 
 
 @functools.lru_cache(maxsize=1)
@@ -8689,7 +8720,7 @@ def ids_keep():
 def ids_view():
     with IDS_LOCK:
         now = dict(IDS)
-    at, count, bar, nets = ids_at(), ids_find(0), _xfer_snapshot().get("ids"), collections.Counter(row[1] or "Others" for row in hosts_now())
+    at, count, bar, nets = ids_at(), ids_find(0), _xfer_snapshot().get("ids"), collections.Counter(row[1] if row[1] in MAIN_NETS else "Others" for row in hosts_now())
     return {"ok": True, "busy": now["busy"], "said": now["said"], "tone": now["tone"], "at": at, "count": int(count[0]) if count else 0,
             "hosts": sum(nets.values()), "nets": sorted(nets.items(), key=lambda row: (row[0] == "Others", -row[1], row[0])),
             "rooms": len(rooms_now()), "daily": settings_now()["ids_daily"], "bar": bar if now["busy"] and bar and bar["phase"] == "downloading" else None}
@@ -8699,6 +8730,8 @@ def ids_do(body):
     action = body.get("action")
     if action == "get":
         return ids_start()
+    if action == "want" and body.get("name") in ("hosts", "rooms"):
+        return 200, "The list is here." if body["name"] in lists_here() else ids_start((body["name"],))[1]
     if action == "daily" and isinstance(body.get("on"), bool):
         change_settings(lambda new: new.update(ids_daily=body["on"]))
         return 200, "The lists are renewed once a day, at night." if body["on"] else "The lists stay as they are until you press Update."
@@ -9115,6 +9148,7 @@ nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue);backgr
 .body{padding:16px;display:flex;flex-direction:column;gap:14px}
 .row{display:flex;flex-wrap:wrap;gap:14px}
 .row>*{flex:1 1 190px}
+.either{min-width:0}.either select:not([hidden])+input{margin-top:8px}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 #keyrow{align-items:center}
 .acts .btn{flex:1 1 130px}
@@ -9408,8 +9442,9 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
 <div class="acts"><button class="btn" type="button" id="nadd" style="flex:0 1 220px">Add a network</button></div>
 <section class="card" id="ncard" hidden><h2>Add a network</h2><form class="body" id="nform" autocomplete="off">
-<div class="row"><div><label for="nname">Name</label><input id="nname" list="known" maxlength="24" autocapitalize="none" spellcheck="false"><datalist id="known"></datalist></div>
-<div style="flex:2 1 270px"><label for="naddr">Server</label><input id="naddr" list="servers" maxlength="260" inputmode="url" autocapitalize="none" spellcheck="false"><datalist id="servers"></datalist></div></div>
+<div class="row"><div class="either"><label for="nnet">Name</label><select id="nnet"></select><input id="nname" aria-label="The network's name on this page" placeholder="Type a name" maxlength="24" autocomplete="off" autocapitalize="none" spellcheck="false" hidden></div>
+<div class="either" style="flex:2 1 270px"><label for="nsrv">Server</label><select id="nsrv"></select><input id="naddr" aria-label="The server's address" placeholder="Address, or address:port" maxlength="260" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" hidden></div></div>
+<p class="hint" id="srvnote" role="status" hidden></p>
 <div class="row"><div><label for="nword">Hotspot password</label><input id="nword" type="text" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-bwignore data-lpignore="true" data-form-type="other"></div>
 <div><label for="npre">Prefix on the handheld</label><select id="npre" aria-describedby="prenote"></select></div>
 <div><label for="non">This network is</label><select id="non"><option value="1">On</option><option value="">Off</option></select></div></div>
@@ -9419,7 +9454,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </form></section>
 <section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 <section class="card" id="idcard"><div class="cardhead"><h2>User IDs and servers</h2><div class="step-actions"><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><dl id="idfacts"></dl>
-<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): pick one in the Server box when you add a network. YSF rooms come from the same site while DMR2YSF is on. The daily update runs at night, while nobody talks.</p></div></section>
+<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF rooms come from the same site while DMR2YSF is on. The daily update runs at night, while nobody talks.</p></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
 </div>
 </main>
@@ -9441,7 +9476,7 @@ function say(t){
   t=t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
   return/\b(Radio|System) tab\b/.test(t)?t+DESK:/^Add .*(call sign|DMR ID).* to go on the air\./.test(t)?t+" The call sign and DMR ID are set on the dashboard, in a web browser.":t;
 }
-let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet=false,drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
+let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
 let toastTimer=0,_copyCmdOnly=false;
@@ -9638,7 +9673,7 @@ function netCard(n){
   hide.type=set.type=b.type=keepIt.type="button";keepIt.dataset.save=n.name;hide.dataset.fold=id;hide.setAttribute("aria-controls",id);if(!n.ysf)set.dataset.net=n.name;t.id=id+"-name";box.id=id;
   for(const x of [hide,set,b,keepIt])x.setAttribute("aria-describedby",t.id);
   keepIt.addEventListener("click",()=>saveFavs(keepIt));
-  set.addEventListener("click",()=>{if(n.ysf){ysfSwitch(set,n);return;}if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$("naddr").focus();});
+  set.addEventListener("click",()=>{if(n.ysf){ysfSwitch(set,n);return;}if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$(n.has_password?"nnet":"nword").focus();});
   b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
   g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.ysf&&n.on)box.append($("rfind"));box.append(g);
@@ -9658,11 +9693,11 @@ function drawCards(){
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
 function showLists(){keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
-async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();serverList();findRooms();}
+async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
 function ysfSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
 async function findRooms(){
   const q=$("rq").value.trim(),note=(t)=>{$("rnote").textContent=t;};
-  if(!saved.rooms||!q){put($("rlist"),[]);note(saved.rooms?saved.rooms.toLocaleString("en-US")+" rooms. Type a name, a number, or a country such as US.":"The room list is not here yet. Press Update on the User IDs and servers card.");return;}
+  if(!saved.rooms||!q){put($("rlist"),[]);note(saved.rooms?saved.rooms.toLocaleString("en-US")+" rooms. Type a name, a number, or a country such as US.":"The room list comes when you press in the box.");return;}
   let d;try{d=await api("/api/rooms?q="+encodeURIComponent(q));}catch(e){note(e.message);return;}
   if(q!==$("rq").value.trim())return;
   note(!d.found?"No room matches.":d.found>d.rooms.length?"The first "+d.rooms.length+" of "+d.found+". Type more to narrow it down.":count(d.found,"room")+". Press one to add it.");
@@ -9689,26 +9724,78 @@ function fillPre(open){
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";
   const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";
   else if(!forTgif([]))$("prenote").textContent+=" "+saved.kept.tgif+" is kept for TGIF and "+saved.kept.ysf+" for "+saved.ysf+".";}
-function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(givenWord&&$("nword").value===givenWord?"This password came with the server list. If the network gave you your own, type that one.":n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n.startsWith("tgif")?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
+function wordNote(){const n=$("nname").value.trim().toLowerCase(),given=givenWord&&$("nword").value===givenWord,from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(given?(inList($("naddr").value)?"This password came with the server list.":"Most networks use this password.")+" If the network gave you your own, type that one.":n.startsWith("brandmeister")||isBm($("naddr").value)?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":forTgif([])?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
 let givenWord="",roomTimer=0;
-function serverList(){
-  const typed=$("nname").value.trim().toLowerCase(),rows=saved.hosts.map(([a,net,label])=>[host(a),net,label]),mine=typed?rows.filter(([,net])=>net&&typed.startsWith(net.toLowerCase())):[],shown=mine.length?mine:rows,have=new Set(shown.map(([a])=>a));
-  const plain=mine.length?[]:saved.servers.concat(saved.known.map(([,a])=>a)).filter((a,i,all)=>a&&!have.has(a)&&all.indexOf(a)===i);
-  put($("servers"),plain.map((a)=>[a,"",""]).concat(shown).map(([a,net,label])=>{const o=el("option");o.value=a;if(label)o.label=(net?net+", ":"")+label;return o;}));
+const OWN="|";
+let netPick="",srvOwn=false,wanted="";
+const isBm=(a)=>serverOf(a)==="brandmeister.network";
+const inList=(a)=>{a=serverOf(a);return a&&saved.hosts.find((r)=>serverOf(r[0])===a);};
+const mainNets=()=>saved.known.map(([n])=>n);
+const smallNets=()=>[...new Set(saved.hosts.map((r)=>r[1]))].filter((n)=>!mainNets().includes(n)).sort((a,b)=>a.localeCompare(b,"en",{sensitivity:"base"}));
+function serversOf(net){const here=saved.hosts.filter((r)=>r[1]===net).map((r)=>[host(r[0]),(r[2]==="Network"?"":r[2]+", ")+host(r[0])]),k=saved.known.find(([n])=>n===net);return here.length?here:k?k[1].map((a)=>[a,a]):[];}
+function netOf(name,addr){
+  if(isBm(addr))return mainNets()[0];if(/(^|\.)tgif\.network(:|$)/i.test(addr.trim()))return"TGIF";
+  const hit=inList(addr);if(hit)return hit[1];
+  name=name.trim().toLowerCase();return mainNets().concat(smallNets()).find((n)=>{n=n.toLowerCase();return name.startsWith(n)&&!/^[a-z]/.test(name.slice(n.length));})||"";
 }
-function serverPicked(){
-  const at=$("naddr").value.trim().toLowerCase(),hit=at&&saved.hosts.find(([a])=>host(a)===at),word=$("nword");
-  if(hit&&!$("nname").value){$("nname").value=(hit[1]||hit[2]).slice(0,24).trim();serverList();}
-  if(hit&&(!word.value||word.value===givenWord)){word.value=givenWord=hit[3];}
-  else if(!hit&&givenWord&&word.value===givenWord)word.value=givenWord="";
-  wordNote();
+function choices(sel,first,groups,now){
+  const opt=([v,t])=>{const o=el("option","",t);o.value=v;return o;};
+  put(sel,[opt(["",first])].concat(groups.filter(([,rows])=>rows.length).flatMap(([label,rows])=>{if(!label)return rows.map(opt);const g=el("optgroup");g.label=label;g.append(...rows.map(opt));return[g];}),opt([OWN,"Type my own\u2026"])));
+  sel.value=now;
+}
+function drawName(){
+  const small=smallNets();if(netPick&&netPick!==OWN&&!mainNets().concat(small).includes(netPick))netPick=OWN;
+  choices($("nnet"),"Pick a network",[["",mainNets().map((n)=>[n,n])],["Smaller networks",small.map((n)=>[n,n])]],netPick);
+  $("nname").hidden=!netPick||netPick!==OWN&&$("nname").value===netPick;
+}
+function drawServer(){
+  const net=netPick===OWN?netOf($("nname").value,$("naddr").value):netPick,rows=net?serversOf(net):[],at=host($("naddr").value.trim().toLowerCase()),listed=rows.some(([a])=>a===at),typed=srvOwn||!!at&&!listed;
+  choices($("nsrv"),netPick?"Pick a server":"Pick the network first",[["",rows]],typed?OWN:listed?at:"");
+  $("nsrv").disabled=!netPick;$("nsrv").hidden=!!netPick&&!rows.length;$("naddr").hidden=!netPick||!!rows.length&&!typed;
+}
+function giveWord(){
+  const a=$("naddr").value.trim(),hit=inList(a),word=$("nword");
+  if(!word.value||word.value===givenWord)word.value=givenWord=!a||isBm(a)||forTgif([])?"":hit&&hit[3]||saved.most;
+}
+function netForm(){drawName();drawServer();fillPre();wordNote();}
+function pickNet(){
+  const v=netPick=$("nnet").value,name=$("nname"),addr=$("naddr");srvOwn=false;
+  if(v!==OWN){
+    const taken=(n)=>saved.nets.some((x)=>x.name!==editing&&x.name.toLowerCase()===n.toLowerCase());
+    let n=v,i=2;while(v&&taken(n))n=v.slice(0,21)+" "+i++;name.value=n;
+    if(!v||netOf("",addr.value)!==v){const rows=v?serversOf(v):[],first=((saved.known.find(([k])=>k===v)||["",[]])[1])[0];addr.value=rows.length===1?rows[0][0]:first&&rows.some(([a])=>a===first)?first:"";}
+  }
+  giveWord();netForm();if(v===OWN){name.focus();name.select();}
+}
+function pickServer(){
+  const v=$("nsrv").value,addr=$("naddr");srvOwn=v===OWN;addr.value=srvOwn?"":v;
+  giveWord();netForm();if(srvOwn)addr.focus();
+}
+const listHere=(name)=>name==="hosts"?!!saved.hosts.length:!!saved.rooms;
+function listSays(name,text,bad){
+  if(name==="hosts"){const p=$("srvnote");p.textContent=text;p.className="hint"+(bad?" bad":"");p.hidden=!text;}
+  else if(text)$("rnote").textContent=text;
+}
+async function want(name){
+  if(listHere(name)){listSays(name,"");return;}
+  wanted=name;listSays(name,name==="hosts"?"Getting the list of networks and servers. You can type meanwhile.":"Getting the room list.");
+  try{await api("/api/ids",{action:"want",name:name});}catch(e){wanted="";listSays(name,e.message,true);return;}
+  loadIds();
+}
+async function listCame(d){
+  const name=wanted;if(!name||d.busy)return;
+  if(d.tone==="bad"){wanted="";listSays(name,d.said+(name==="hosts"?" Type the name and the address, or open this again to try once more.":" Press in the box to try once more."),true);return;}
+  const s=await api("/api/settings");saved.hosts=s.hosts;saved.rooms=s.rooms;
+  if(!listHere(name)){want(name);return;}
+  wanted="";listSays(name,"");if(name==="rooms"){findRooms();return;}
+  const at=document.activeElement;if(editing&&netPick===OWN&&at!==$("nname"))netPick=netOf($("nname").value,$("naddr").value)||OWN;if(netPick===""||at!==$("nnet"))drawName();if(at!==$("naddr")&&at!==$("nsrv"))drawServer();
 }
 function openNet(n){
-  givenWord="";
-  editing=n?n.name:"";netOpen=true;
-  $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value=n?n.password:"";
-  fillPre(true);$("non").value=!n||n.on?"1":"";
-  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;serverList();wordNote();placeForm();
+  editing=n?n.name:"";netOpen=true;srvOwn=false;givenWord="";
+  $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value="";giveWord();
+  if(!n||n.password!==givenWord){givenWord="";$("nword").value=n?n.password:"";}
+  netPick=n?netOf(n.name,n.address)||OWN:"";fillPre(true);$("non").value=!n||n.on?"1":"";
+  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;drawName();drawServer();wordNote();placeForm();want("hosts");
 }
 const closeNet=()=>{netOpen=false;editing="";placeForm();};
 const FIND_TEXTAREA={uf:"uf-textarea"},_findIdx={};
@@ -9813,7 +9900,7 @@ function drawIds(d){
   $("idsaid").textContent=d.busy&&!d.bar?"Reading the lists.":d.said;$("idsaid").className="hint "+d.tone;$("idsaid").hidden=!$("idsaid").textContent;
   if(d.busy&&tab==="edit")idTimer=setTimeout(loadIds,1500);
 }
-async function loadIds(){clearTimeout(idTimer);if($("app").hidden)return;try{drawIds(await api("/api/ids"));}catch(e){if(!$("app").hidden)idTimer=setTimeout(loadIds,5000);}}
+async function loadIds(){clearTimeout(idTimer);if($("app").hidden)return;try{const d=await api("/api/ids");drawIds(d);await listCame(d);}catch(e){if(!$("app").hidden)idTimer=setTimeout(loadIds,5000);}}
 async function idAct(body,button){
   try{const d=await api("/api/ids",body);toast(d.message);}catch(e){toast(e.message,true);}
   await loadIds();if(button&&!button.disabled)button.focus({preventScroll:true});
@@ -9850,8 +9937,7 @@ async function loadSettings(){
   fill($("cc"),Array.from({length:16},(_,i)=>[i,String(i)]));
   fill($("cwid"),saved.cwid.map((m)=>[m,m?"Every "+m+" minutes":"Off"]));
   fill($("limit"),saved.limits.map((s)=>[s,s/60+(s===60?" minute":" minutes")]));
-  put($("known"),saved.known.map(([n])=>{const o=el("option");o.value=n;return o;}));
-  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();serverList();
+  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();drawName();drawServer();
 }
 async function act(button,work){
   if(busy)return false;let ok=false;busy=true;button.disabled=true;
@@ -9915,7 +10001,8 @@ function watchList(){
 }
 function drawFavs(s){
   const sel=$("tnet");
-  if(!favNet&&sel.length){if([...sel.options].some((o)=>o.value===s.open))sel.value=s.open;favNet=true;}
+  const used=s.open||s.tune.net,mark=[used,s.tune.net,s.tune.tg].join("|");
+  if(sel.length&&!keying&&mark!==favNet){if((!favNet||tab!=="gateway")&&[...sel.options].some((o)=>o.value===used))sel.value=used;favNet=mark;}
   const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
   $("tgo").disabled=!ready;drawOff();const rooms=name===saved.ysf,ask_=rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){$("tnum").placeholder=ask_;$("tnum").setAttribute("aria-label",rooms?ask_:"Talkgroup number");}
   if(key===favKey)return;favKey=key;
@@ -9952,7 +10039,8 @@ async function cycle(button,body,text){
   const ok=await act(button,()=>api("/api/tune",Object.assign({key:true},body)));
   keying=false;if(status)drawStart(status);drawOff();return ok;
 }
-const go=(button,net,tg)=>cycle(button,{net:net,tg:tg},"Tuning "+tgText(tg,net)+" on "+net+": disconnect, switch, key up. This takes a few seconds.");
+function showNet(net){const sel=$("tnet");if(sel.value!==net&&[...sel.options].some((o)=>o.value===net)){sel.value=net;if(status)drawFavs(status);}}
+const go=(button,net,tg)=>{if(!keying&&!busy)showNet(net);return cycle(button,{net:net,tg:tg},"Tuning "+tgText(tg,net)+" on "+net+": disconnect, switch, key up. This takes a few seconds.");};
 let keying=false;
 function drawStart(s){const b=$("tstart");b.textContent=keying?"Starting\u2026":"Start";b.disabled=keying||!s.install.complete||!s.host.on||!s.tune.tg;drawOff();}
 async function startPick(){
@@ -10181,11 +10269,13 @@ async function saveFavs(button){
   $("nets").inert=true;await act(button,async()=>{const d=await api("/api/favs",{favs:saved.nets.flatMap((n)=>typedOn(n.name))});await reload(-1,true);return d;});$("nets").inert=false;editNote();}
 $("esave").addEventListener("click",()=>saveFavs($("esave")));
 $("ereload").addEventListener("click",async()=>{if(!unsaved()||await ask("Drop your changes?","The favorites go back to what is saved on this Pi.","Reload"))act($("ereload"),async()=>{await reload(-1,true);return{message:"Loaded again."};});});
-$("nadd").addEventListener("click",()=>{openNet(null);$("nname").focus();});
+$("nadd").addEventListener("click",()=>{openNet(null);$("nnet").focus();});
 $("nclose").addEventListener("click",()=>{const n=editing;closeNet();(n?$(sectionOf(n)).previousElementSibling.querySelector("[data-net]"):$("nadd")).focus();});
-$("nname").addEventListener("input",()=>{const k=saved.known.find(([n])=>n.toLowerCase()===$("nname").value.trim().toLowerCase());if(!editing&&k&&k[1]&&!$("naddr").value)$("naddr").value=k[1];fillPre();serverList();wordNote();});
+$("nnet").addEventListener("change",pickNet);$("nsrv").addEventListener("change",pickServer);
+$("nname").addEventListener("input",()=>{if($("naddr").hidden||!$("naddr").value)drawServer();giveWord();fillPre();wordNote();});
+$("rq").addEventListener("focus",()=>want("rooms"));
 $("rq").addEventListener("input",()=>{clearTimeout(roomTimer);roomTimer=setTimeout(findRooms,300);});
-$("naddr").addEventListener("input",()=>{serverPicked();fillPre();});$("nword").addEventListener("input",()=>wordNote());
+$("naddr").addEventListener("input",()=>{srvOwn=true;giveWord();fillPre();wordNote();});$("nword").addEventListener("input",()=>wordNote());
 $("npre").addEventListener("change",preNote);
 $("nform").addEventListener("submit",(e)=>{e.preventDefault();act($("nsave"),async()=>{
   const at=saved.nets.findIndex((n)=>n.name===editing);if(at>=0&&saved.nets[at].has_password&&!$("nword").value)throw new Error("Type the password, or press Forget password.");const d=await api("/api/net",{action:"save",was:editing,net:{name:$("nname").value,address:$("naddr").value,password:$("nword").value,prefix:$("npre").value,on:$("non").value==="1"}});await reload(at);closeNet();return d;});});

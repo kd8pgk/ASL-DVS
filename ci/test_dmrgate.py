@@ -117,6 +117,10 @@ class Base(unittest.TestCase):
         for name, text in self.m.hotspot_units().items():
             write(self.path("units", name), text)
 
+    def older(self):
+        self.fresh = self.m.default_settings
+        self.m.default_settings = lambda: dict(self.fresh(), nets=[self.m.bm_net(), self.m.ysf_net(False)])
+
     def fill(self):
         self.m.save_settings({"radio": GOOD_RADIO})
         self.net("BrandMeister", password=WORD)
@@ -161,7 +165,8 @@ class Settings(Base):
         self.assertEqual(s["radio"], {"freq": "433.550", "cc": 3, "power": 2, "call": "N0CALL", "id": "1234567", "suffix": "07",
                                       "cwid": 15, "limit": 120})
         self.assertEqual(s["nets"], [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "url": "",
-                                      "prefix": 0, "on": True, "node": ""}, self.m.ysf_net(False)])
+                                      "prefix": 0, "on": True, "node": ""},
+                                     {"name": "TGIF", "address": "tgif.network:62031", "password": "", "url": "", "prefix": 5, "on": True, "node": ""}, self.m.ysf_net()])
         self.assertEqual(self.m.settings_missing(s), [])
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONF_PATH).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONFIG_DIR).st_mode), 0o700)
@@ -205,7 +210,7 @@ class Settings(Base):
         self.fill()
         self.assertNotIn(json.dumps(WORD)[1:-1], json.dumps(self.m.status_view()))
         rows = self.m.settings_view()["nets"]
-        self.assertEqual((rows[1]["name"], rows[1]["ysf"], rows[1]["ready"], rows[1]["on"]), ("DMR2YSF", True, False, False))
+        self.assertEqual([(row["name"], row["ysf"], row["ready"], row["on"], row["has_password"]) for row in rows[1:]], [("TGIF", False, True, True, False), ("DMR2YSF", True, False, True, True)])
         self.assertEqual(rows[:1], [{"name": "BrandMeister", "address": "3104.master.brandmeister.network:62031", "url": "",
                                                            "has_password": True, "password": WORD, "prefix": 0, "on": True, "node": False, "ysf": False, "ready": True}])
 
@@ -330,7 +335,7 @@ class Networks(Base):
         self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 TGIF, Logged into the master successfully")
         s = self.m.settings_now()
         rows = {net["name"]: (net["state"], net["quiet"], net["shares"]) for net in self.m.net_states(s, up, self.m.WATCH.refresh(180))}
-        self.assertEqual(rows, {"BrandMeister": ("wait", True, ""), "TGIF": ("ok", False, ""), "TGIF 2": ("ok", False, "TGIF"), "BM 2": ("wait", True, "BrandMeister"), "DMR2YSF": ("off", False, "")})
+        self.assertEqual(rows, {"BrandMeister": ("wait", True, ""), "TGIF": ("ok", False, ""), "TGIF 2": ("ok", False, "TGIF"), "BM 2": ("wait", True, "BrandMeister"), "DMR2YSF": ("wait", False, "")})
         self.assertEqual(self.m.place(s, "TG 5009050", time.time()), {"net": "TGIF 2", "tg": "9050", "name": "ECR"})
         self.assertEqual(self.m.place(s, "TG 91", time.time())["net"], "BrandMeister")
         self.m.tune({"net": "BM 2", "tg": "3100"})
@@ -616,11 +621,11 @@ class Networks(Base):
                           "[ASL]", "Hub|2000", "[STFU]", "Texas|3148", "[DMR_BM_USA]", "USA again|3100", "[DMR_TGIF]", "Mothership|31665|rx=3",
                           "[DMR_SYSTEM_X]", "Odd one|notanumber", "Test|7", "[YSF]", "America|1.example.com:42000", ""))
         said = self.m.load_conf({"text": text})
-        self.assertEqual(said, (200, "Added 3 favorites and 2 networks. 1 was already here. Left out 2 for other modes. 1 line could not be used. The log says why."))
+        self.assertEqual(said, (200, "Added 3 favorites and 1 network. 1 was already here. Left out 2 for other modes. 1 line could not be used. The log says why."))
         s = self.m.load_settings()
         self.assertEqual([(n["name"], n["address"], n["password"], n["prefix"], n["on"]) for n in s["nets"]],
                          [("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, True), ("TGIF", "tgif.network:62031", "tgif-word", 5, True),
-                          ("System X", "sysx.example.com:62031", "passw0rd", 8, True), ("DMR2YSF", "127.0.0.1:62053", "not-needed", 7, False)])
+                          ("System X", "sysx.example.com:62031", "passw0rd", 8, True), ("DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True)])
         self.assertEqual([(f["label"], f["num"], f["net"]) for f in s["favs"][4:]],
                          [("Texas", "3148", "BrandMeister"), ("Mothership", "31665", "TGIF"), ("Test", "7", "System X")])
         self.net("BrandMeister", password=WORD)
@@ -652,6 +657,36 @@ blank|000000
 """
 
 
+class NewInstall(Base):
+    def test_it_starts_with_three_networks_and_nothing_on_the_air(self):
+        s = self.m.load_settings()
+        self.assertEqual([(net["name"], net["address"], net["password"], net["prefix"], net["on"]) for net in s["nets"]],
+                         [("BrandMeister", "3104.master.brandmeister.network:62031", "", 0, True), ("TGIF", "tgif.network:62031", "", 5, True),
+                          ("DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True)])
+        self.assertEqual(self.m.settings_missing(s), ["your call sign", "your DMR ID", "your BrandMeister hotspot password"])
+        self.installed()
+        self.assertEqual(self.m.save_settings({"radio": GOOD_RADIO})[0], 200)
+        self.assertNotIn("restart", [call[0] for call in self.calls])
+        self.net("TGIF", password="key-of-tgif")
+        self.assertEqual(self.m.settings_missing(self.m.settings_now()), [])
+        self.assertEqual(self.calls[-1], ("restart", "dmrgateway.service", "mmdvmhost.service"))
+        for key in self.m.YSF_KEYS:
+            write(self.m.program_path(key), "x", 0o755)
+        for name, text in self.m.ysf_units().items():
+            write(self.path("units", name), text)
+        self.calls.clear()
+        self.net("BrandMeister", password=WORD)
+        self.assertEqual({name for call in self.calls if call[0] == "restart" for name in call[1:]} & set(self.m.YSF_UNITS), set(self.m.YSF_UNITS))
+
+    def test_a_node_that_is_set_up_keeps_its_own_list(self):
+        write(self.m.CONF_PATH, json.dumps({"radio": GOOD_RADIO, "nets": [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "prefix": 0}]}))
+        self.assertEqual([(net["name"], net["on"]) for net in self.m.load_settings()["nets"]], [("BrandMeister", True), ("DMR2YSF", False)])
+
+    def test_a_removed_network_stays_away(self):
+        self.net("TGIF", "remove")
+        self.assertEqual([net["name"] for net in self.m.load_settings()["nets"]], ["BrandMeister", "DMR2YSF"])
+
+
 class NodeController(Base):
     def conf(self, *swaps):
         text = NODE_CONF
@@ -662,7 +697,7 @@ class NodeController(Base):
 
     def nets(self):
         nets = self.m.load_settings()["nets"]
-        self.assertEqual(nets.pop(), self.m.ysf_net(False))
+        self.assertEqual(nets.pop(), self.m.ysf_net())
         return [(n["name"], n["address"], n["password"], n["prefix"], n["on"], n["node"]) for n in nets]
 
     def test_without_node_controller_nothing_changes(self):
@@ -684,6 +719,15 @@ class NodeController(Base):
         self.assertNotIn("tgif-word", json.dumps(self.m.status_view()))
         self.assertEqual(len(self.m.settings_now()["favs"]), 4)
         self.assertFalse(self.m.node_sync())
+        self.assertFalse(self.m.node_sync(force=True))
+
+    def test_a_tgif_network_with_another_name_fills_the_empty_one(self):
+        self.conf(("TGIF|tgif-word", "ECR|tgif-word"), ("[DMR_TGIF]", "[DMR_ECR]"))
+        self.m.node_sync()
+        self.assertEqual(self.nets()[1], ("TGIF", "tgif.network:62031", "tgif-word", 5, True, "ECR"))
+        self.assertEqual(len(self.nets()), 3)
+        self.m.load_conf({"node": True})
+        self.assertEqual([(f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]], [("3148", "BrandMeister"), ("31665", "TGIF")])
         self.assertFalse(self.m.node_sync(force=True))
 
     def test_a_change_there_is_followed(self):
@@ -727,7 +771,7 @@ class NodeController(Base):
     def test_two_brandmeister_networks_do_not_take_turns(self):
         self.conf(("TGIF|tgif-word", "BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word"))
         self.m.node_sync()
-        self.assertEqual([row[:4] + row[5:] for row in self.nets()[:2]], [
+        self.assertEqual([row[:4] + row[5:] for row in self.nets() if row[0].startswith("B")], [
             ("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, "BM USA"),
             ("BM UK", "2341.master.brandmeister.network:62031", "uk-word", 0, "BM UK")])
         self.assertFalse(self.m.node_sync(force=True))
@@ -737,15 +781,15 @@ class NodeController(Base):
         two = ("BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|tgif-word|tgif.network:62031|\n")
         self.conf(("TGIF|tgif-word|tgif.network:62031|\n", two), ("[DMR_DMRPLUS]", "[DMR_TGIF_2]\nECR|9050\n[DMR_BM_UK]\nUK calling|235\n[DMR_DMRPLUS]"))
         self.m.node_sync()
-        self.assertEqual([(row[0], row[3], row[4]) for row in self.nets()], [("BrandMeister", 0, True), ("BM UK", 0, True), ("TGIF", 5, True), ("TGIF 2", 5, True), ("DMR+", 8, False)])
+        self.assertEqual([(row[0], row[3], row[4]) for row in self.nets()], [("BrandMeister", 0, True), ("TGIF", 5, True), ("BM UK", 0, True), ("TGIF 2", 5, True), ("DMR+", 8, False)])
         self.assertFalse(self.m.node_sync(force=True))
         self.m.load_conf({"node": True})
         self.assertEqual([(f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]],
-                         [("3148", "BrandMeister"), ("235", "BM UK"), ("31665", "TGIF"), ("9050", "TGIF 2")])
+                         [("3148", "BrandMeister"), ("31665", "TGIF"), ("235", "BM UK"), ("9050", "TGIF 2")])
         text = read(self.path("asl_dvs.conf"))
         write(self.path("asl_dvs.conf"), text.replace("tgif.network", "prime.tgif.network"))
         self.assertTrue(self.m.node_sync(force=True))
-        self.assertEqual([row[:4] for row in self.nets()[2:4]], [("TGIF", "prime.tgif.network:62031", "tgif-word", 5), ("TGIF 2", "prime.tgif.network:62031", "tgif-word", 5)])
+        self.assertEqual([row[:4] for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "prime.tgif.network:62031", "tgif-word", 5), ("TGIF 2", "prime.tgif.network:62031", "tgif-word", 5)])
         self.assertFalse(self.m.node_sync(force=True))
 
     def test_its_talkgroups_are_copied_on_request(self):
@@ -790,6 +834,7 @@ class NodeController(Base):
 class Dvswitch(Base):
     def setUp(self):
         super().setUp()
+        self.older()
         self.live = {"analog_bridge.service": "active", "mmdvm_bridge.service": "active", "md380-emu.service": "active", "p25gateway.service": "inactive"}
         for name in self.live:
             write(self.path("units", name), "[Unit]\n")
@@ -951,6 +996,7 @@ class ConfigFiles(Base):
 
     def setUp(self):
         super().setUp()
+        self.older()
         self.two()
         self.installed()
         self.m.write_hotspot_files(self.m.settings_now())
@@ -1280,6 +1326,7 @@ STARTING = "I: 2026-12-27 12:00:00.000 MMDVM-Host-20261028 is starting"
 class Status(Base):
     def setUp(self):
         super().setUp()
+        self.older()
         self.units = {}
         self.m.units_state = lambda: self.units
         self.read_log, self.m.Watch.read = self.m.Watch.read, lambda watch, args: None
@@ -1621,6 +1668,7 @@ STUB_DPKG = "#!/bin/sh\nfor p in g++ make git ca-certificates libmosquitto-dev n
 class Install(Base):
     def setUp(self):
         super().setUp()
+        self.older()
         os.chmod(self.tmp, 0o755)
         for name, text in (("make", STUB_MAKE), ("dpkg-query", STUB_DPKG),
                            ("apt-get", "#!/bin/sh\necho \"$*\" >> \"$DG_TMP/apt\"\n[ ! -e \"$DG_TMP/apt-fails\" ]\n"),
@@ -1632,13 +1680,14 @@ class Install(Base):
         self.commits = {}
         for key, prog in self.m.PROGRAMS.items():
             src = self.path("origin", prog["name"])
-            os.makedirs(src)
+            home = os.path.join(src, prog.get("folder", ""))
+            os.makedirs(home)
             git = ["git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
             subprocess.run([*git, "init", "-q"], check=True)
-            write(os.path.join(src, "main.cpp"), "x")
+            write(os.path.join(home, "main.cpp"), "x")
             if "edits" in prog:
                 for name, edits in prog["edits"]:
-                    write(os.path.join(src, name), "/" + "/ one %s\n%s\n" % (name, "\n".join(old for old, _new in edits)))
+                    write(os.path.join(home, name), "/" + "/ one %s\n%s\n" % (name, "\n".join(old for old, _new in edits)))
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
             subprocess.run([*git, "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
@@ -1663,6 +1712,14 @@ class Install(Base):
 
     def steps(self):
         return {x["key"]: x["state"] for x in self.m.job_steps(self.m.job_now(), self.m.find_radio(), {})}
+
+    def test_a_new_install_builds_all_four_programs(self):
+        self.m.default_settings = self.fresh
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertEqual(self.m.job_now()["commits"], self.commits)
+        self.assertEqual(self.steps(), {"radio": "wait", "tools": "ok", "host": "ok", "net": "ok", "ysf": "ok", "link": "ok", "boot": "wait"})
+        self.assertTrue(self.m.hotspot_complete() and self.m.ysf_ready())
+        self.assertEqual(sorted(os.listdir(self.path("units"))), sorted(self.m.HOTSPOT_UNITS + self.m.YSF_UNITS))
 
     def test_builds_and_waits_for_settings(self):
         self.assertEqual(self.m.hotspot_job("install"), 0)
@@ -2166,12 +2223,13 @@ HOST_LIST = ("#\tDMR_Hosts.txt\n# Name\tDMR-ID\tIP/Hostname\tPassword\tPort #\n"
              "FD_BAD_PORT\t0\tx.example\tpassw0rd\t99999\nFD_BAD_HOST\t0\t<b>\tpassw0rd\t1\nFD_SHORT\t0\tx.example\n").encode()
 HOST_ROWS = [["3102.master.brandmeister.network:62031", "BrandMeister", "3102 United States", ""], ["2022.master.brandmeister.network:62031", "BrandMeister", "2022 Greece", ""],
              ["tgif.network:62031", "TGIF", "Network", ""], ["freedmreu.gb7fr.org.uk:62031", "FreeDMR", "EU", "passw0rd"], ["31051.amcomm.network:62031", "AmComm", "Arkansas", "Passw0rd"],
-             ["hblink.arifvg.it:55575", "", "IT ARI-RE FVG 75", "PASSWORD"], ["195.225.116.246:55555", "DMR+", "SWISS", ""]]
+             ["hblink.arifvg.it:55575", "ARI-RE FVG", "IT ARI-RE FVG 75", "PASSWORD"], ["195.225.116.246:55555", "DMR+", "SWISS", ""]]
 
 
 class Ids(Updated):
     def setUp(self):
         super().setUp()
+        self.older()
         self.m.IDS_LEAST = self.m.HOSTS_LEAST = 3
         self.data, self.hosts = ID_LIST, HOST_LIST
         self.m._gh_fetch_impl = lambda url, limit, head=None: self.asked.append(url) or (self.hosts if url == self.m.HOSTS_URL else self.data)
@@ -2213,6 +2271,26 @@ class Ids(Updated):
         self.ids(action="get")
         self.assertEqual(self.m.ids_view()["said"], "Not updated, pistar.uk: DMR_Hosts.txt was not found on pistar.uk (HTTP 404). Not updated, radioid.net: user.csv was not found on radioid.net (HTTP 404).")
         self.assertEqual(self.m.ids_find(1023007)[0], "VA3BOC")
+
+    def test_the_small_networks_get_their_name_from_their_servers(self):
+        names = {"IT SICILIA DMO 70": "SICILIA", "IT SICILIA AG 71": "SICILIA", "US NC4ES Simplex": "NC4ES", "US NC4ES Duplex": "NC4ES", "US NE DMR": "NE DMR",
+                 "CH IT ARAS SICILY": "ARAS SICILY", "CH IT ARAS SICILY 1": "ARAS SICILY", "GB UK CQ-NORTH": "CQ-NORTH", "RE LaReunion DMO70": "LaReunion",
+                 "RE LaReunion DUP80": "LaReunion", "IT RADIOSCOUT-DMO": "RADIOSCOUT", "IT RADIOSCOUT-DUP": "RADIOSCOUT", "US Black Swamp WA8SRV": "Black Swamp WA8SRV",
+                 "EA ADN DMR Hotspot": "ADN", "US FB Network": "FB Network", "DE A name[1]; that is=much|too long#": "A name1 that ismuchtoo l", "US": "US"}
+        self.assertEqual(dict(zip(names, self.m.host_groups(list(names)))), names)
+        line = "HB_XX_%s\t0\t%s\tpassw0rd\t62031\n"
+        self.assertEqual([row[1:3] for row in self.m.hosts_read(line % ("One", "a.example") + line % ("Two", "A.example") + line % ("Three", "b.example"))], [["One", "XX One"], ["Three", "XX Three"]])
+
+    def test_one_list_comes_when_it_is_wanted(self):
+        self.assertEqual(self.ids(action="want", name="hosts"), (200, "Getting the lists from pistar.uk."))
+        self.assertEqual((self.asked, self.m.lists_here()), ([self.m.HOSTS_URL], ["hosts"]))
+        self.assertEqual(self.ids(action="want", name="hosts"), (200, "The list is here."))
+        self.m.IDS["busy"] = True
+        self.assertEqual(self.m.ids_do({"action": "want", "name": "rooms"}), (200, "The lists are on their way already."))
+        self.m.IDS["busy"] = False
+        for name in ("ids", "x", None):
+            self.assertEqual(self.m.ids_do({"action": "want", "name": name})[0], 400)
+        self.assertEqual(len(self.asked), 1)
 
     def test_the_servers_of_each_network(self):
         self.fill()
@@ -2688,6 +2766,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.click("#askno");
       out.stays = await field("TGIF favorite 1, name").inputValue();
       out.open = await page.isVisible("#nform");
+      await page.selectOption("#nnet", "|");
       await page.fill("#nname", "TGIF two");
       await said(() => page.click("#nsave"));
       out.renamed = [await names("TGIF two"), await page.textContent("#enote"), await page.isHidden("#nform")];
@@ -2709,6 +2788,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.waitForFunction(() => !document.querySelector("#savebar.dirty"));
       await page.click("#nadd");
       out.prefix = await page.inputValue("#npre");
+      await page.selectOption("#nnet", "|");
       const offered = async () => [await page.$$eval("#npre option", (x) => x.map((o) => o.value).join("")), await page.inputValue("#npre"), (await page.textContent("#prenote")).split("plain number.")[1]];
       await page.fill("#naddr", "tgif.network");
       out.same = [await offered()];
@@ -2735,8 +2815,10 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.click("#askyes");
       await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 3);
       await page.click("#nadd");
-      await page.fill("#nname", "FreeDMR");
+      await page.selectOption("#nnet", "FreeDMR");
       await page.fill("#naddr", "freedmr.example.com");
+      out.most = await page.inputValue("#nword");
+      await page.fill("#nword", "");
       out.nopass = await said(() => page.click("#nsave"));
       await page.fill("#nword", "secret-word");
       await said(() => page.click("#nsave"));
@@ -2751,6 +2833,9 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.file = await said(() => page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from("[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\n[DMR_TGIF]\nNew one|77\n") }));
       await page.waitForFunction(() => document.querySelectorAll("#nets .slot:not(.blank)").length === 7);
       out.copied = await said(() => page.click("#fnode"));
+      await page.click("#tab-gateway");
+      await page.selectOption("#tnet", "BrandMeister");
+      out.shown = [await page.inputValue("#tnet")];
       await page.click("#tab-heard");
       const heard = () => page.$$eval("#heard tr", (x) => x.map((n) => [...n.children].slice(1).map((c) => c.innerText.replace(/\s+/g, " ").trim()).join(" | ")));
       await page.waitForSelector("#heard tr.on");
@@ -2761,6 +2846,20 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.click("#heard tr:nth-child(1) .tgb");
       out.asked = await page.textContent("#ask");
       out.connected = await said(() => page.click("#askyes"));
+      await page.click("#tab-gateway");
+      out.shown.push(await page.inputValue("#tnet"), await page.evaluate(async () => { const all = (await (await fetch("/api/settings")).json()).favs, name = document.querySelector("#favs .fav b").textContent; return all.find((f) => f.label === name).net; }));
+      const tune = (net) => page.evaluate(async (n) => (await fetch("/api/tune", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify({ net: n, tg: "91" }) })).status, net);
+      const drawn = async () => { for (let n = 0; n < 2; n++) await page.waitForResponse((r) => r.url().endsWith("/api/status")); await page.waitForTimeout(200); };
+      await tune("BrandMeister");
+      await drawn();
+      out.shown.push(await page.inputValue("#tnet"));
+      await page.click("#tab-heard");
+      await tune("TGIF");
+      await drawn();
+      await tune("BrandMeister");
+      await drawn();
+      await page.click("#tab-gateway");
+      out.shown.push(await page.inputValue("#tnet"));
       await page.click("#tab-radio");
       out.nothing = await said(() => page.click("#in-reset"));
     }
@@ -3052,25 +3151,6 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.setViewportSize({ width, height: 800 });
     out.spill[width] = await page.evaluate(() => { const c = document.querySelector("#idcard").getBoundingClientRect(); return [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#idcard *")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.right > c.right + 1 || b.left < c.left - 1); }).length]; });
   }
-  await page.waitForFunction(() => document.querySelectorAll("#servers option").length > 5);
-  const options = () => page.$$eval("#servers option", (x) => x.map((n) => n.value + " " + n.label));
-  const form = () => page.evaluate(() => [document.querySelector("#nname").value, document.querySelector("#nword").value, /came with the server list/.test(document.querySelector("#wordnote").textContent)]);
-  await page.click("#nadd");
-  out.all = (await options()).length;
-  await page.fill("#nname", "BrandMeister 2");
-  out.bm = await options();
-  await page.fill("#naddr", "2022.master.brandmeister.network");
-  out.form = [await form()];
-  await page.fill("#nname", "");
-  await page.fill("#naddr", "freedmreu.gb7fr.org.uk");
-  out.form.push(await form());
-  await page.fill("#nname", "");
-  await page.fill("#naddr", "hblink.arifvg.it:55575");
-  out.form.push(await form());
-  await page.fill("#nword", "my own word");
-  await page.fill("#naddr", "31051.amcomm.network");
-  out.form.push(await form());
-  await page.click("#nclose");
   await page.click("#iddaily button:nth-child(2)");
   await page.waitForSelector("#iddaily button:nth-child(2)[aria-pressed=true]");
   out.daily = await page.textContent("#toast");
@@ -3081,6 +3161,89 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.click("#iddrop");
   await page.click("#askyes");
   await page.waitForFunction(() => /No list yet/.test(document.querySelector("#idfacts").textContent));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+NET_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], forms: {}, wide: {} };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  const form = () => page.evaluate(() => {
+    const box = (id) => { const n = document.getElementById(id); return n.hidden ? null : n.value; }, note = document.getElementById("wordnote").textContent;
+    return [box("nnet"), box("nname"), box("nsrv"), box("naddr"), box("nword"), box("npre"), /came with the server list/.test(note) ? "list" : /Most networks/.test(note) ? "most" : /SelfCare/.test(note) ? "bm" : /tgif.network/.test(note) ? "tgif" : ""];
+  });
+  const at = () => page.evaluate(() => document.activeElement.id);
+  const options = (id) => page.$$eval(id + " option", (x) => x.map((o) => o.textContent));
+  const note = (text) => page.waitForFunction((x) => x ? document.querySelector("#srvnote").textContent.includes(x) : document.querySelector("#srvnote").hidden, text);
+  const saved = async () => { await page.click("#nsave"); await page.waitForSelector("#nform", { state: "hidden" }); };
+  const pick = async (id, value) => { await page.selectOption(id, value); return form(); };
+  await page.goto(input.url);
+  await page.click("#tab-edit");
+  await page.waitForSelector("#nets .card, #nets h2");
+  out.start = await page.$$eval("#nets h2", (x) => x.map((n) => n.textContent + ": " + n.nextElementSibling.textContent));
+  await page.click("#nadd");
+  await note("Type the name and the address");
+  out.failed = [await page.textContent("#srvnote"), await form(), await options("#nnet"), await page.isDisabled("#nsrv")];
+  out.nolist = [await pick("#nnet", "TGIF"), await pick("#nnet", "FreeDMR"), await pick("#nnet", "BrandMeister"), await options("#nsrv")];
+  await page.click("#nclose");
+  await page.click("[data-net=TGIF]");
+  out.tgif = [await at()];
+  await note("");
+  out.tgif.push(await form());
+  await page.fill("#nword", "key-of-tgif");
+  await saved();
+  await page.click("#nadd");
+  out.names = [await at(), await options("#nnet"), await page.$$eval("#nnet optgroup", (x) => x.map((g) => g.label + ": " + [...g.children].map((o) => o.value).join(", ")))];
+  for (const net of ["FreeDMR", "TGIF", "BrandMeister", "ARI-RE FVG", "DMR+"]) out.forms[net] = await pick("#nnet", net);
+  await pick("#nnet", "BrandMeister");
+  out.bm = [await options("#nsrv"), await pick("#nsrv", "2022.master.brandmeister.network")];
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    out.wide[width] = await page.evaluate(() => { const c = document.querySelector("#nform").getBoundingClientRect(); return [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#nform *")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && !n.closest("select option") && n.tagName !== "OPTION" && n.tagName !== "OPTGROUP" && (b.right > c.right + 1 || b.left < c.left - 1); }).length]; });
+  }
+  await pick("#nnet", "ARI-RE FVG");
+  await page.fill("#nword", "my own word");
+  out.kept = await pick("#nnet", "FreeDMR");
+  await page.fill("#nword", "");
+  await pick("#nnet", "|");
+  out.own = [await at(), await form()];
+  await page.fill("#nname", "DVSPh-M");
+  await pick("#nsrv", "|");
+  out.own.push(await at());
+  await page.fill("#naddr", "78.129.135.58:55555");
+  out.own.push(await form());
+  await page.fill("#nword", "PASSWORD");
+  await saved();
+  await page.click("[data-net='DVSPh-M']");
+  out.again = [await form()];
+  await page.click("#nclose");
+  await page.click("[data-net=TGIF]");
+  await pick("#nnet", "|");
+  await page.fill("#nname", "My key");
+  out.renamed = await form();
+  await saved();
+  await page.click("[data-net='My key']");
+  out.again.push(await form());
+  await page.click("#nclose");
+  await page.click("#nadd");
+  await pick("#nnet", "|");
+  await page.fill("#nname", "AmComm club");
+  out.typed = [await form(), await pick("#nsrv", "31051.amcomm.network")];
+  await saved();
+  out.nets = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).nets.map((n) => [n.name, n.address, n.password, n.prefix, n.on]));
+  await page.focus("#rq");
+  await page.waitForFunction(() => /^[0-9]+ rooms/.test(document.querySelector("#rnote").textContent));
   console.log(JSON.stringify(out));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -3436,6 +3599,7 @@ ROOM_LIST = b"""# YSF rooms
 class Ysf(Base):
     def setUp(self):
         super().setUp()
+        self.older()
         self.m.ROOMS_LEAST = 5
         run = self.m._run
         self.m._run = lambda cmd, *more: "" if cmd[0] == "systemctl" else run(cmd, *more)
@@ -3751,6 +3915,7 @@ class Page(Web):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_user_ids_card(self):
         self.m._check_session = lambda token, touch=True: True
+        self.older()
         self.installed()
         self.two()
         self.m.IDS_LEAST = self.m.HOSTS_LEAST = 3
@@ -3774,16 +3939,54 @@ class Page(Web):
         self.assertEqual(out["order"][-2:], ["User IDs and servers", "Config files"])
         self.assertRegex(out["bar"][0], r"^[0-9.]+ MB of 16\.2 MB")
         self.assertEqual((out["bar"][1], out["have"]), (True, ["User IDs: 4; Servers: 7; Networks: BrandMeister 2, AmComm 1, DMR+ 1, FreeDMR 1, TGIF 1, Others 1", "Update", False]))
-        self.assertGreaterEqual(out["all"], 7)
-        self.assertEqual(out["bm"], ["3102.master.brandmeister.network BrandMeister, 3102 United States", "2022.master.brandmeister.network BrandMeister, 2022 Greece"])
-        self.assertEqual(out["form"], [["BrandMeister 2", "", False], ["FreeDMR", "passw0rd", True], ["IT ARI-RE FVG 75", "PASSWORD", True], ["IT ARI-RE FVG 75", "my own word", False]])
         self.assertEqual({width: got for width, got in out["spill"].items() if got[0] > 0 or got[1]}, {})
         self.assertEqual(out["daily"], "The lists stay as they are until you press Update.")
         self.assertEqual(out["air"], ["Dana, Hartford, Connecticut", "KA1QRM"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_networks_of_a_new_install(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.m.HOSTS_LEAST, self.m.ROOMS_LEAST = 3, 5
+        self.m.Watch.read = lambda watch, args: None
+        asked = []
+
+        def fetch(url, _limit, head=None):
+            asked.append(url)
+            time.sleep(0.5)
+            if len(asked) == 1:
+                raise self.m.GhRejected("no answer")
+            return HOST_LIST if url == self.m.HOSTS_URL else ROOM_LIST
+        self.m._gh_fetch_impl = fetch
+        out = self.browse(NET_JS)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual([row.split(",")[0] for row in out["start"]], ["BrandMeister: Needs its password", "TGIF: Needs its password", "DMR2YSF: Not installed yet"])
+        self.assertIn("pistar.uk: no answer", out["failed"][0])
+        main = ["BrandMeister", "TGIF", "FreeDMR", "FreeSTAR", "ADN", "AmComm", "Ham United", "QuadNet", "DMR+"]
+        self.assertEqual(out["failed"][1:], [["", None, "", None, "", "8", ""], ["Pick a network", *main, "Type my own\u2026"], True])
+        self.assertEqual(out["nolist"], [["TGIF", "TGIF 2", "tgif.network", None, "", "5", "tgif"], ["FreeDMR", None, None, "", "", "8", ""],
+                                         ["BrandMeister", "BrandMeister 2", "3104.master.brandmeister.network", None, "", "0", "bm"],
+                                         ["Pick a server", *["%d.master.brandmeister.network" % n for n in (3104, 3103, 3102)], "Type my own\u2026"]])
+        self.assertEqual(out["tgif"], ["nword", ["TGIF", None, "tgif.network", None, "", "5", "tgif"]])
+        self.assertEqual(out["names"], ["nnet", ["Pick a network", *main, "ARI-RE FVG", "Type my own\u2026"], ["Smaller networks: ARI-RE FVG"]])
+        self.assertEqual(out["forms"], {"FreeDMR": ["FreeDMR", None, "freedmreu.gb7fr.org.uk", None, "passw0rd", "8", "list"], "TGIF": ["TGIF", "TGIF 2", "tgif.network", None, "", "5", "tgif"],
+                                        "BrandMeister": ["BrandMeister", "BrandMeister 2", "", None, "", "8", "bm"],
+                                        "ARI-RE FVG": ["ARI-RE FVG", None, "hblink.arifvg.it:55575", None, "PASSWORD", "8", "list"], "DMR+": ["DMR+", None, "195.225.116.246:55555", None, "passw0rd", "8", "list"]})
+        self.assertEqual(out["bm"], [["Pick a server", "3102 United States, 3102.master.brandmeister.network", "2022 Greece, 2022.master.brandmeister.network", "Type my own\u2026"],
+                                     ["BrandMeister", "BrandMeister 2", "2022.master.brandmeister.network", None, "", "0", "bm"]])
+        self.assertEqual({width: got for width, got in out["wide"].items() if got[0] > 0 or got[1]}, {})
+        self.assertEqual(out["kept"], ["FreeDMR", None, "freedmreu.gb7fr.org.uk", None, "my own word", "8", ""])
+        self.assertEqual(out["own"], ["nname", ["|", "FreeDMR", "freedmreu.gb7fr.org.uk", None, "passw0rd", "8", "list"], "naddr", ["|", "DVSPh-M", None, "78.129.135.58:55555", "passw0rd", "8", "most"]])
+        self.assertEqual(out["renamed"], ["|", "My key", "tgif.network", None, "key-of-tgif", "5", "tgif"])
+        self.assertEqual(out["again"], [["|", "DVSPh-M", None, "78.129.135.58:55555", "PASSWORD", "8", ""], ["TGIF", "My key", "tgif.network", None, "key-of-tgif", "5", "tgif"]])
+        self.assertEqual(out["typed"], [["|", "AmComm club", "", None, "", "4", ""], ["|", "AmComm club", "31051.amcomm.network", None, "Passw0rd", "4", "list"]])
+        self.assertEqual(out["nets"], [["BrandMeister", "3104.master.brandmeister.network:62031", "", 0, True], ["My key", "tgif.network:62031", "key-of-tgif", 5, True],
+                                       ["DVSPh-M", "78.129.135.58:55555", "PASSWORD", 8, True], ["AmComm club", "31051.amcomm.network:62031", "Passw0rd", 4, True], ["DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True]])
+        self.assertEqual(asked, [self.m.HOSTS_URL, self.m.HOSTS_URL, self.m.ROOMS_URL])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_ysf_rooms(self):
         self.m._check_session = lambda token, touch=True: True
+        self.older()
         self.m.ROOMS_LEAST = 5
         self.m._gh_fetch_impl = lambda url, limit, head=None: ROOM_LIST
         self.m.Watch.read = lambda watch, args: None
@@ -3819,6 +4022,7 @@ class Page(Web):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_phone_app(self):
         self.m._check_session = lambda token, touch=True: True
+        self.older()
         self.installed()
         self.two()
         self.m.save_favs({"favs": [{"num": "91", "net": "BrandMeister", "label": "Worldwide"}]})
@@ -3937,6 +4141,7 @@ class Page(Web):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_config_files_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
+        self.older()
         self.two()
         self.installed()
         self.m.write_hotspot_files(self.m.settings_now())
@@ -3964,6 +4169,7 @@ class Page(Web):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_install_card_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
+        self.older()
         self.m._pid_is_job = lambda pid: bool(pid)
         off = {"found": False, "active": "", "text": "Not installed", "tone": "off", "enabled": False}
         self.m.units_state = lambda: {name: dict(off) for name in self.m.shown_units()}
@@ -4119,6 +4325,8 @@ class Page(Web):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
+        self.older()
+        self.m._gh_fetch_impl = unittest.mock.Mock(side_effect=self.m.GhRejected("no answer"))
         self.installed()
         write(self.m.step_log("host"), "$ make\n" + "Building one long line " * 30 + "\n")
         self.two()
@@ -4177,7 +4385,7 @@ class Page(Web):
         shared = " %s is on the same server, so they share this prefix and one sign-in."
         self.assertEqual(out["same"], [["5", "5", shared % "TGIF"], ["0", "0"], ["1234689", "8", " 5 is kept for TGIF and 7 for DMR2YSF."], "Saved.", ["12345689", "8", shared % "TGIF 2"]])
         self.assertEqual(out["twin"], "Signing in, prefix 5, 0 favorites, shares TGIF's sign-in")
-        self.assertEqual((out["prefix"], out["nopass"]), ("8", "Type the hotspot password for FreeDMR."))
+        self.assertEqual((out["prefix"], out["most"], out["nopass"]), ("8", "passw0rd", "Type the hotspot password for FreeDMR."))
         self.assertEqual(out["pw"], ["secret-word", "text", "off", 0, "Type the password, or press Forget password."])
         self.assertEqual(out["file"], "Added 1 favorite and 0 networks.")
         self.assertEqual(out["from"], [True, "Signing in, prefix 5, 2 favorites, from Node Controller"])
@@ -4188,6 +4396,7 @@ class Page(Web):
         self.assertIn("DL9XYZ Pat | TG 26229 BrandMeister | 0:05", out["all"])
         self.assertIn("Connect to TG 91?", out["asked"])
         self.assertEqual(out["connected"], "Nothing was sent: TGIF is not signed in yet.")
+        self.assertEqual(out["shown"], ["BrandMeister", "TGIF", "TGIF", "TGIF", "BrandMeister"])
         self.assertEqual(out["nothing"], self.m.NO_RESET)
 
 
@@ -4976,6 +5185,7 @@ class RealYsf(Base):
         m.GATE_UDP, m.LINK_UDP, m.LINK_BACK, m.LINK_YSF, m.YSF_UDP, m.YSF_OUT, broker = self.ports(7)
         m.YSF_ADDRESS = "127.0.0.1:%d" % m.LINK_UDP
         m.ROOMS_LEAST = 1
+        self.older()
         self.two()
         self.masters = [self.server(word) for word in (WORD, "key-of-tgif")]
         self.rooms = [Room(), Room()]

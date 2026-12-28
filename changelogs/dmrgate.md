@@ -1,6 +1,31 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_12_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_13_0_20261228.py`. Newest entries first.
+
+## 0.13.0 (2026-12-28)
+
+A network is picked from lists instead of typed.
+
+- **Name** is a list of the networks in the DMR host file of Pi-Star: BrandMeister, TGIF, FreeDMR,
+  FreeSTAR, ADN, AmComm, Ham United, QuadNet and DMR+ first, then the smaller networks, whose
+  servers are grouped by name. The last choice, **Type my own**, takes any name. A second network of
+  the same kind gets a number behind its name, which can be changed.
+- **Server** lists only the servers of the picked network, and ends in **Type my own** too. A
+  network with one server is filled in.
+- **Password:** empty for BrandMeister and TGIF, which give you your own. For the others it is the
+  one the host file has for that server, or `passw0rd`. A password you typed is never replaced.
+- The host file (about 80 KB) is fetched by itself when a network's settings are opened, and the
+  YSF room list when you press in **Find a room**. You can type meanwhile, and when a list does not
+  come the card says why.
+- **A new install starts with BrandMeister, TGIF (prefix 5) and DMR2YSF (prefix 7).** Nothing is on
+  the air until your call sign, your DMR ID and a password are in. DMR2YSF is on there, so Install
+  builds its two programs too; Turn off on its card leaves them out. A node that is set up already
+  keeps its own list.
+- Networks taken over from Node Controller fill the empty TGIF row, whatever their name is there.
+- **Settings** of a network without a password puts the cursor in the password box.
+- **The Gateway tab shows the network that is tuned** when you come back from Last Heard, or from any
+  other tab. While you are on the Gateway tab, the list stays on the network you picked.
+- A server that is in the host file twice is counted once.
 
 ## 0.12.0 (2026-12-28)
 
