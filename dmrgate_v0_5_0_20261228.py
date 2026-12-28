@@ -31,7 +31,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.4.4"
+VERSION = "0.5.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -3434,7 +3434,7 @@ def status_view():
 def settings_view():
     settings = settings_now()
     return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
-            "nets": [dict(shown, prefix=net["prefix"], on=net["on"], node=bool(net["node"])) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
+            "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"])) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [list(row) for row in NET_HINTS], "prefix": free_prefix(settings["nets"]),
             "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS),
             "installed": hotspot_complete()}
@@ -3524,6 +3524,11 @@ def save_net(body):
     return hotspot_apply(old, said[action])
 
 
+def by_network(favs, nets):
+    order = [net["name"] for net in nets]
+    return sorted(favs, key=lambda fav: order.index(fav["net"]))
+
+
 def save_favs(body):
     rows = body.get("favs")
     if not isinstance(rows, list):
@@ -3540,9 +3545,9 @@ def save_favs(body):
                 num = favs[-1]["num"]
                 note = tg_note(find_net(new["nets"], favs[-1]["net"]), check_tg(row["num"]), num)
                 notes.extend(["Saved as %s. %s" % (tg_text(num), note)] if note else [])
-        new["favs"] = favs
+        new["favs"] = by_network(favs, new["nets"])
     change_settings(edit)
-    return 200, notes[-1] if notes else "Saved."
+    return 200, " ".join(notes[:3]) or "Saved."
 
 
 def node_leave(new, net):
@@ -3661,6 +3666,7 @@ def import_conf(new, text):
         except SettingsError as exc:
             log_event("Favorites file: %s %s was left out: %s" % (name, fav["num"], exc), "warn")
             count["bad"] += 1
+    new["favs"] = by_network(new["favs"], new["nets"])
     return count
 
 
@@ -6367,12 +6373,12 @@ dl:last-child>div:last-child{border-bottom:0}
 .hop{flex:0 0 70px;align-self:center;text-align:center;font-size:13px;color:var(--soft)}
 .hop::before{content:"";display:block;border-top:2px dashed var(--blue);margin-bottom:3px}
 .line{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border)}
-.fav{display:grid;grid-template-columns:86px 10px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:50px;padding:6px 16px;font-size:15px;text-align:left;color:var(--text);cursor:pointer;border:0;border-bottom:1px solid var(--border);background:transparent}
+.fav{display:grid;grid-template-columns:86px 10px minmax(0,1fr);align-items:center;gap:10px;width:100%;min-height:50px;padding:6px 16px;font-size:15px;text-align:left;color:var(--text);cursor:pointer;border:0;border-bottom:1px solid var(--border);background:transparent}
 .fav:last-child{border-bottom:0}
 .fav:hover:not(:disabled){background:rgba(255,255,255,.05)}
 .fav:disabled{cursor:default;opacity:.6}
 .fav span:first-child{text-align:right;font-variant-numeric:tabular-nums}
-.fav b{font-size:17px;overflow-wrap:anywhere}.fav small{font-size:13px;color:var(--soft)}
+.fav b{font-size:17px;overflow-wrap:anywhere}
 .fav[aria-pressed=true]{background:rgba(34,212,255,.14)}.fav[aria-pressed=true] b{color:var(--blue)}
 table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{padding:9px 6px;text-align:left;font-weight:400;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -6380,10 +6386,26 @@ th:nth-child(4),td:nth-child(4),td.off{white-space:normal;overflow-wrap:anywhere
 th:first-child,td:first-child{padding-left:16px}th:last-child,td:last-child{padding-right:16px}
 thead th{font-size:13px;color:var(--soft)}tbody th{font-weight:700}
 tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
-.item{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 16px;border-bottom:1px solid var(--border)}
-.item:last-child{border-bottom:0}
+.nettop{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px 10px 10px 16px;background:var(--head)}
+.nettop>div:first-child{flex:1 1 200px}
+.nettop h2{display:flex;align-items:center;gap:9px;padding:0;border:0;background:none;font-size:17px;overflow-wrap:anywhere}
+.nettop small{display:block;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+.nettop .acts{flex:0 1 auto;flex-direction:row-reverse}.nettop .acts .btn{flex:1 1 auto}
+.nethead form{border-top:1px solid var(--border);background:var(--surface)}
+.slots{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;gap:8px 20px;padding:14px 16px;border-top:1px solid var(--border)}
+.slot{display:flex;align-items:center;gap:6px}
+.slot>span{flex:none;width:20px;text-align:right;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.slot .n{flex:3 1 0}.slot .t{flex:0 0 108px;font-variant-numeric:tabular-nums}
+.slot input::placeholder{color:#7488a3;opacity:1}
+.slot.new input{border-color:var(--amber)}
+.slot .icon:disabled{opacity:.2}.slot.blank .icon{visibility:hidden}
+.under{padding:0 16px 14px}
+#savebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 16px;border:1px solid var(--border2);border-radius:5px;background:var(--head)}
+#savebar.dirty{position:sticky;bottom:0;z-index:5;border-color:var(--amber-dim)}
+#savebar p{flex:1 1 220px;margin:0;font-size:14px;color:var(--soft)}#savebar p.warn{color:var(--amber)}
+#savebar .acts{flex:0 1 320px}
 @media (max-width:900px){.hop{display:none}}
-.item>div{flex:1 1 auto;overflow-wrap:anywhere}.item b{display:block}.item small{display:block;font-size:13px;color:var(--soft)}
+@media (max-width:760px){.slots{grid-template-columns:1fr;grid-auto-flow:row;grid-template-rows:none!important}.slot.blank~.slot.blank{display:none}}
 .icon{flex:none;width:44px;min-width:44px;padding:0;display:grid;place-items:center}
 .icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
 pre{margin:0;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6;color:#e8f0fa;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -6431,6 +6453,7 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .svc .acts{flex-wrap:nowrap}.svc .acts .btn{flex:1 1 auto}
 .svc b{display:block}.svc small{font-size:13px;color:var(--soft)}
 #toast{position:fixed;left:8px;right:8px;bottom:8px;margin:0 auto;width:fit-content;max-width:min(560px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:11px 16px;border-radius:5px;background:var(--surface2);border:1px solid var(--border2);box-shadow:0 6px 30px rgba(0,0,0,.7);z-index:50}
+body:has(#p-edit:not([hidden]) #savebar.dirty) #toast{bottom:calc(var(--bar,70px) + 8px);max-height:calc(100vh - var(--bar,70px) - 16px)}
 dialog{margin:auto;width:min(420px,calc(100vw - 16px));max-width:none;max-height:calc(100vh - 16px);overflow:auto;padding:20px;color:var(--text);background:var(--surface);border:1px solid var(--border2);border-radius:6px}
 dialog::backdrop{background:rgba(3,6,12,.72)}
 dialog h2{margin:0 0 8px;font-size:18px;color:var(--amber)}
@@ -6446,9 +6469,12 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   #air{padding:10px 12px}#air b{font-size:26px}
   .line{padding:10px 12px}
   .line .btn{flex:1 1 auto}
-  .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}.fav small{grid-column:3}
+  .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}
   th,td{font-size:13px;padding:9px 4px}th:first-child,td:first-child{padding-left:12px}th:last-child,td:last-child{padding-right:12px}
-  .item{padding-left:12px}
+  .nettop{padding:10px 8px 10px 12px}.nettop .acts{flex:1 1 100%}
+  .slots{padding:12px 8px;gap:14px}.under{padding:0 12px 12px}
+  .slot{flex-wrap:wrap}.slot .n{flex:1 1 calc(100% - 26px)}.slot .t{flex:1 1 90px;margin-left:26px}
+  #savebar{padding:10px 12px}#savebar .acts{flex:1 1 100%}
   #incard .body{padding:10px}
   #insteps{border:0}#insteps summary{padding:10px 0}#steps{padding:0}.step-card{padding:.7rem}
   .meters{gap:8px}.meter{flex:1 1 130px;padding:10px 12px}.meter b{font-size:22px}
@@ -6486,7 +6512,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p></section>
 </div></div>
 <div class="panel" id="p-radio" role="tabpanel" aria-labelledby="tab-radio" hidden>
-<section class="card" id="incard"><h2>Install</h2><div class="body">
+<section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
 <div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
 <p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
@@ -6524,25 +6550,21 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card"><h2>Power</h2><div class="body"><div class="acts"><button class="btn amber" type="button" id="p-reboot">Restart Pi</button><button class="btn red" type="button" id="p-off">Shut down</button></div><p class="hint">Each one asks first. The radio leaves hotspot mode about 20 seconds after the Pi stops.</p></div></section>
 </div></div></div>
 <div class="panel" id="p-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
-<div class="cols">
-<div class="col wide">
-<section class="card"><div class="cardhead"><h2>Networks</h2><button class="btn small" type="button" id="nadd">Add a network</button></div><div id="nets"></div></section>
-<section class="card" id="ncard" hidden><h2 id="nhead"></h2><form class="body" id="nform" autocomplete="off">
+<div class="col" id="nets"></div>
+<div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
+<div class="acts"><button class="btn" type="button" id="nadd" style="flex:0 1 220px">Add a network</button></div>
+<section class="card" id="ncard" hidden><h2>Add a network</h2><form class="body" id="nform" autocomplete="off">
 <div class="row"><div><label for="nname">Name</label><input id="nname" list="known" maxlength="24" autocapitalize="none" spellcheck="false"><datalist id="known"></datalist></div>
 <div style="flex:2 1 270px"><label for="naddr">Server</label><input id="naddr" list="servers" maxlength="260" inputmode="url" autocapitalize="none" spellcheck="false"><datalist id="servers"></datalist></div></div>
-<div class="row"><div><label for="nword">Hotspot password</label><input id="nword" type="password" maxlength="64" autocomplete="new-password" spellcheck="false"></div>
+<div class="row"><div><label for="nword">Hotspot password</label><input id="nword" type="text" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-bwignore data-lpignore="true" data-form-type="other"></div>
 <div><label for="npre">Prefix on the handheld</label><select id="npre" aria-describedby="prenote"></select></div>
 <div><label for="non">This network is</label><select id="non"><option value="1">On</option><option value="">Off</option></select></div></div>
 <p class="hint" id="prenote" role="status"></p>
 <p class="hint" id="wordnote"></p>
-<div class="acts"><button class="btn green" type="submit" id="nsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="nclose">Close</button><button class="btn" type="button" id="nforget">Forget password</button><button class="btn red" type="button" id="ndrop">Remove</button></div>
+<div class="acts"><button class="btn green" type="submit" id="nsave" style="flex-grow:2">Save network</button><button class="btn" type="button" id="nclose">Close</button><button class="btn" type="button" id="nforget">Forget password</button><button class="btn red" type="button" id="ndrop">Remove</button></div>
 </form></section>
+<section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 </div>
-<div class="col side">
-<section class="card"><h2>Favorites</h2><div id="flist"></div>
-<form class="line" id="fform" autocomplete="off" style="border-top:1px solid var(--border);border-bottom:0"><input id="fnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9" style="flex:1 1 100px;width:auto"><input id="fname" aria-label="Name" placeholder="Name" maxlength="40" style="flex:3 1 120px;width:auto"><select id="fnet" aria-label="Network" style="flex:1 1 150px;width:auto"></select><button class="btn blue" type="submit" id="fadd" style="flex:1 1 130px">Add favorite</button></form></section>
-<section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are in the list on this page and follow what you change there. Copy talkgroups adds its DMR and STFU talkgroups to the favorites.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
-</div></div></div>
 </main>
 <div id="toast" role="status" hidden></div>
 <dialog id="ask" aria-labelledby="askt"><h2 id="askt"></h2><p id="askp"></p><div class="acts"><button class="btn" type="button" id="askno">Cancel</button><button class="btn amber" type="button" id="askyes">OK</button></div></dialog>
@@ -6550,7 +6572,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 (function(){
 "use strict";
 const $=(id)=>document.getElementById(id);
-let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",netKey="",first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
+let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet=false,drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
 let toastTimer=0,_copyCmdOnly=false;
@@ -6679,36 +6701,112 @@ function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.
 function saveNames(){$("rsave").textContent=saved.installed?"Save and restart hotspot":"Save";}
 const tgText=(t)=>t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
 const placeText=(p)=>p&&p.tg?tgText(p.tg)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
-const digits=(i)=>{$(i).addEventListener("input",()=>{const v=$(i).value;$(i).value=v.replace(/[^0-9#]/g,"").replace(/#(?=.)/g,"");});};
+const plain=(v)=>v.replace(/[^0-9#]/g,"").replace(/#(?=.)/g,"");
+const digits=(i)=>{$(i).addEventListener("input",()=>{$(i).value=plain($(i).value);});};
+const byId=$,_edCollapsed={},sectionOf=(name)=>"eds-TGS-"+name;
+function toggleEdSection(id){
+  const el = byId(id);
+  if(!el) return;
+  _edCollapsed[id] = !_edCollapsed[id];
+  el.style.display = _edCollapsed[id] ? 'none' : '';
+  // Update button label on the sibling header
+  const hdr = el.previousElementSibling;
+  if(hdr){
+    const btn = hdr.querySelector('button');
+    if(btn) btn.textContent = _edCollapsed[id] ? 'Show' : 'Hide';
+  }
+}
+function applyEdCollapsed(){
+  Object.entries(_edCollapsed).forEach(([id, collapsed]) => {
+    const el = byId(id);
+    if(!el) return;
+    el.style.display = collapsed ? 'none' : '';
+    const hdr = el.previousElementSibling;
+    if(hdr){ const btn = hdr.querySelector('button'); if(btn) btn.textContent = collapsed ? 'Show' : 'Hide'; }
+  });
+}
+function foldMarks(){for(const b of document.querySelectorAll("[data-fold]"))b.setAttribute("aria-expanded",String(!_edCollapsed[b.dataset.fold]));}
+function fold(id,shut){_edCollapsed[id]=shut;applyEdCollapsed();foldMarks();}
 const ICON={up:"M8 13V3M3.5 7.5 8 3l4.5 4.5",drop:"M3.5 3.5l9 9M12.5 3.5l-9 9"};
 function icon(name,label,cls,work){const b=el("button","btn icon"+cls),v=document.createElementNS("http://www.w3.org/2000/svg","svg"),p=document.createElementNS("http://www.w3.org/2000/svg","path");
   b.type="button";b.setAttribute("aria-label",label);v.setAttribute("viewBox","0 0 16 16");v.setAttribute("aria-hidden","true");p.setAttribute("d",ICON[name]);v.append(p);b.append(v);b.addEventListener("click",()=>work(b));return b;}
 function keep(sel,rows){const was=sel.value;fill(sel,rows);if(rows.some(([v])=>v===was))sel.value=was;}
-function showLists(){
-  const all=saved.nets.map((n)=>[n.name,n.name]);
-  keep($("fnet"),all);keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password).map((n)=>[n.name,n.name]));
-  put($("flist"),saved.favs.length?saved.favs.map((f,i)=>{
-    const d=el("div","item"),w=el("div");w.append(el("b","",f.label),el("small","",tgText(f.num)+", "+f.net));d.append(w);
-    if(i)d.append(icon("up","Move "+f.label+" up","",(b)=>saveFavs(b,saved.favs.map((x,j,l)=>j===i-1?l[i]:j===i?l[i-1]:x),"#flist .item:nth-child("+i+") button")));
-    d.append(icon("drop","Remove "+f.label," red",(b)=>saveFavs(b,saved.favs.filter((x,j)=>j!==i),"#fnum")));return d;}):[el("p","hint","No favorites yet.")]);
-  if(!saved.favs.length)$("flist").firstChild.style.padding="12px 16px";
-  favKey=netKey="";if(status){drawFavs(status);drawNets(status);}
+const blankRow=()=>({label:"",num:""});
+const written=(r)=>!!(r.label.trim()||r.num);
+const savedOn=(name)=>saved.favs.filter((f)=>f.net===name).map((f)=>({label:f.label,num:f.num,net:name}));
+const typedOn=(name)=>drafts[name].filter(written).map((r)=>({label:r.label.trim(),num:r.num,net:name}));
+const changed=(name)=>JSON.stringify(typedOn(name))!==JSON.stringify(savedOn(name));
+const unsaved=()=>saved.nets.some((n)=>changed(n.name));
+const count=(n,one)=>n+" "+one+(n===1?"":"s");
+function take(next,at,drop){
+  const was=saved?saved.nets.map((n)=>n.name):[],mine={},now=at>=0&&next.nets[at]?next.nets[at].name:"";
+  if(!drop)for(const n of was)if(changed(n))mine[n]=drafts[n];
+  if(now&&!was.includes(now)&&mine[was[at]])mine[now]=mine[was[at]];
+  saved=next;drafts={};
+  for(const n of saved.nets){const r=drafts[n.name]=mine[n.name]||savedOn(n.name);while(r.length<10||r.length%10)r.push(blankRow());}
 }
-async function reload(){saved=await api("/api/settings");$("fhere").hidden=!saved.node;showLists();}
-function saveFavs(button,list,focus){return act(button,async()=>{const d=await api("/api/favs",{favs:list});await reload();const n=focus&&document.querySelector(focus);if(n)n.focus();return focus?null:d;});}
+function editNote(){
+  const on=unsaved(),p=$("enote"),all=saved.favs.length,t=on?"Changes not saved yet.":count(saved.nets.length,"network")+", "+count(all,"favorite")+(all?": "+saved.nets.map((n)=>[savedOn(n.name).length,n.name]).filter(([c])=>c).map(([c,n])=>c+" on "+n).join(", "):"")+".";
+  $("savebar").classList.toggle("dirty",on);$("esave").disabled=!on;p.className=on?"warn":"";if(p.textContent!==t)p.textContent=t;
+  document.body.style.setProperty("--bar",$("savebar").offsetHeight+"px");
+}
+function redraw(name,i,want){
+  drawCards();const c=$(sectionOf(name)),r=[...c.querySelectorAll(".slot")].slice(0,i+1).filter((x)=>!x.matches(".blank")).pop(),b=r?r.querySelector(want+":not(:disabled)")||r.querySelector(".red"):c.previousElementSibling.querySelector("[data-net]");
+  b.focus({preventScroll:true});
+}
+function slot(name,rows,i,more){
+  const f=rows[i],k=name+" favorite "+(i+1),d=el("div","slot"),n=el("input","n"),t=el("input","t");
+  const up=icon("up","Move "+k+" up","",()=>{[rows[i-1],rows[i]]=[rows[i],rows[i-1]];redraw(name,i-1,".btn");}),off=icon("drop","Clear "+k," red",()=>{rows.splice(i,1);rows.push(blankRow());redraw(name,i,".red");});
+  const mark=()=>{const on=written(f);up.disabled=!i||!on;d.classList.toggle("blank",!on);d.classList.toggle("new",on&&!savedOn(name).some((x)=>x.num===f.num&&x.label===f.label.trim()));more.hidden=!rows.every(written);};
+  for(const [x,key,hint,size,say] of [[n,"label","Name",40,", name"],[t,"num","TG",9,", talkgroup number"]]){
+    x.value=f[key];x.placeholder=hint;x.maxLength=size;x.autocomplete="off";x.setAttribute("aria-label",k+say);
+    x.addEventListener("input",()=>{if(key==="num")x.value=plain(x.value);f[key]=x.value;mark();editNote();if(status)drawNets(status);});}
+  t.inputMode="numeric";d.append(el("span","",String(i+1)),n,t,up,off);mark();return d;
+}
+function netCard(n){
+  const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small","Settings"),box=el("div"),g=el("div","slots"),more=el("div","under"),b=el("button","btn small","10 more rows");
+  hide.type=set.type=b.type="button";hide.dataset.fold=id;hide.setAttribute("aria-controls",id);set.dataset.net=n.name;t.id=id+"-name";box.id=id;
+  for(const x of [hide,set,b])x.setAttribute("aria-describedby",t.id);
+  set.addEventListener("click",()=>{if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$("naddr").focus();});
+  b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
+  t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
+  g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,more)));box.append(g);
+  if(n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
+  box.append(more);c.append(h,box);return c;
+}
+function placeForm(){
+  const c=netOpen&&editing?$(sectionOf(editing)):null;if(!c&&editing){netOpen=false;editing="";}
+  (c?c.previousElementSibling:$("ncard")).append($("nform"));$("nform").hidden=!netOpen;$("ncard").hidden=!netOpen||!!c;
+  for(const b of document.querySelectorAll("[data-net]"))b.setAttribute("aria-expanded",String(!!c&&b.dataset.net===editing));
+}
+function drawCards(){
+  $("ncard").append($("nform"));
+  for(const n of saved.nets)if(_edCollapsed[sectionOf(n.name)]===undefined)_edCollapsed[sectionOf(n.name)]=!n.on;
+  put($("nets"),saved.nets.length?saved.nets.map(netCard):[el("p","hint","No networks yet.")]);
+  applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
+}
+function showLists(){keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
+async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();}
+function rowOn(name,num){
+  const r=drafts[name];let i=r.findIndex((x)=>x.num===num);const had=i>=0;
+  if(!had){i=r.findIndex((x)=>!written(x));if(i<0){i=r.length;while(r.length<i+10)r.push(blankRow());}r[i].num=num;}
+  show("edit");fold(sectionOf(name),false);drawCards();const x=$(sectionOf(name)).querySelectorAll(".slot")[i].querySelector("input");x.scrollIntoView({block:"center"});x.focus({preventScroll:true});
+  toast(had?tgText(num)+" is already under "+name+".":"Give it a name, then press Save.");
+}
+const settled=()=>{if(!unsaved())return true;toast("Save your favorites first, or press Reload to drop the changes.",true);return false;};
 const host=(a)=>a.replace(/:62031$/,"");
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";}
-function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n==="tgif"?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi and is never shown again."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
+function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n==="tgif"?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
 function openNet(n){
-  editing=n?n.name:"";$("ncard").hidden=false;$("nhead").textContent=n?n.name:"Add a network";
-  $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value="";$("nword").placeholder=n&&n.has_password?"Saved. Type to change it":"";
+  editing=n?n.name:"";netOpen=true;
+  $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value=n?n.password:"";
   const used=saved.nets.filter((x)=>!n||x.name!==n.name).map((x)=>x.prefix),free=[0,1,2,3,4,5,6,7,8,9].filter((p)=>!used.includes(p));
   fill($("npre"),free.map((p)=>[p,p?String(p):"None"]));$("npre").value=n?n.prefix:saved.prefix;$("non").value=!n||n.on?"1":"";
-  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;preNote();wordNote();
+  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;preNote();wordNote();placeForm();
 }
-const closeNet=()=>{$("ncard").hidden=true;editing="";};
+const closeNet=()=>{netOpen=false;editing="";placeForm();};
 async function loadSettings(){
-  saved=await api("/api/settings");
+  take(await api("/api/settings"));
   fill($("cc"),Array.from({length:16},(_,i)=>[i,String(i)]));
   fill($("cwid"),saved.cwid.map((m)=>[m,m?"Every "+m+" minutes":"Off"]));
   fill($("limit"),saved.limits.map((s)=>[s,s/60+(s===60?" minute":" minutes")]));
@@ -6756,15 +6854,18 @@ function drawPath(s){
   p.textContent=text;p.hidden=!text;p.className=soft?"say soft":"say";
 }
 function drawFavs(s){
-  const t=s.tune.dial||s.tune,ready=s.install.complete&&s.nets.some((n)=>n.used),key=JSON.stringify([t.net,t.tg,ready,s.nets.map((n)=>[n.name,n.used])]);
+  const sel=$("tnet");
+  if(!favNet&&sel.length){if([...sel.options].some((o)=>o.value===s.open))sel.value=s.open;favNet=true;}
+  const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,key=JSON.stringify([t.net,t.tg,on,name]);
   $("tgo").disabled=!ready;$("toff").disabled=!ready;
   if(key===favKey)return;favKey=key;
-  put($("favs"),saved.favs.length?saved.favs.map((f,i)=>{
-    const on=f.net===t.net&&f.num===t.tg,b=el("button","fav"),d=el("span","dot"+(on?" ok":"")),net=s.nets.find((n)=>n.name===f.net);
-    b.type="button";b.setAttribute("aria-pressed",String(on));b.disabled=!ready||!net||!net.used;
-    b.append(el("span","",f.num.replace("#","")),d,el("b","",f.label),el("small","",f.net+(net&&!net.used?net.state==="off"?", off":", needs its password":"")));
-    b.addEventListener("click",()=>{favAt=i;go(b,f.net,f.num);});return b;}):[el("p","hint","No favorites yet. Type a talkgroup and press Save, or load the ones from your node on the Edit tab.")]);
-  if(!saved.favs.length)$("favs").firstChild.style.padding="12px 16px";
+  const favs=savedOn(name);
+  put($("favs"),favs.length?favs.map((f,i)=>{
+    const now=name===t.net&&f.num===t.tg,b=el("button","fav");
+    b.type="button";b.setAttribute("aria-pressed",String(now));b.disabled=!on;
+    b.append(el("span","",f.num.replace("#","")),el("span","dot"+(now?" ok":"")),el("b","",f.label));
+    b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",name?"No favorites on "+name+" yet. Type a talkgroup and press Save, or add them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]);
+  if(!favs.length)$("favs").firstChild.style.padding="12px 16px";
   if(favAt>=0&&document.activeElement===document.body&&$("favs").children[favAt])$("favs").children[favAt].focus({preventScroll:true});
   favAt=-1;
 }
@@ -6774,11 +6875,11 @@ function drawCalls(s){
     r.append(el("td","",clock24(c.at)),h,el("td","",c.place.tg?c.place.tg.replace("#",""):"?"),el("td","",c.way==="in"?"Handheld":c.place.net||"Network"),el("td","",c.live?"Now":clip(c.secs)));return r;}):[(()=>{const r=el("tr"),d=el("td","off","No call yet.");d.colSpan=5;r.append(d);return r;})()]);
 }
 function drawNets(s){
-  const key=JSON.stringify([s.nets,saved.nets]);if(key===netKey)return;netKey=key;
-  put($("nets"),saved.nets.length?saved.nets.map((n)=>{const x=s.nets.find((y)=>y.name===n.name)||{state:"off",text:""},d=el("div","item"),w=el("div"),b=el("button","btn small","Change");
-    w.append(el("b","",n.name),el("small","",host(n.address)+(n.node?", from Node Controller":"")),el("div",tone(x),x.text),el("small","",n.prefix?"Prefix "+n.prefix+": "+n.prefix+"031665 is TG 31665":"No prefix, talkgroups as they are"));
-    b.type="button";b.setAttribute("aria-label","Change "+n.name);b.addEventListener("click",()=>{openNet(n);$("ncard").scrollIntoView({block:"nearest"});$("naddr").focus();});d.append(w,b);return d;}):[el("p","hint","No networks yet.")]);
-  if(!saved.nets.length)$("nets").firstChild.style.padding="12px 16px";
+  for(const n of saved.nets){
+    const x=s.nets.find((y)=>y.name===n.name)||{state:"off",text:"Off"},h=$(sectionOf(n.name)).previousElementSibling,line=h.querySelector("small"),long=/\./.test(x.text);
+    const rest=(long?" ":", ")+(n.prefix?(long?"P":"p")+"refix "+n.prefix:(long?"N":"n")+"o prefix")+", "+count(typedOn(n.name).length,"favorite")+(n.node?", from Node Controller":""),key=x.state+x.text+rest;
+    if(line.dataset.key===key)continue;line.dataset.key=key;h.querySelector(".dot").className="dot "+tone(x);put(line,[el("span",tone(x),x.text),el("span","",rest)]);
+  }
 }
 function go(button,net,tg){return act(button,()=>api("/api/tune",{net:net,tg:tg}));}
 function drawGate(s){
@@ -6839,7 +6940,8 @@ function drawInstall(j){
   m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
   $("in-go").hidden=j.running||j.complete&&!j.update;$("in-go").textContent=j.complete?"Update":"Install";$("in-stop").hidden=!j.running||j.action==="reset";$("in-again").hidden=j.running||!j.complete;$("in-reset").disabled=j.running;
   $("innote").textContent=j.note;$("innote").hidden=!j.note;
-  const key=[j.complete,j.running,j.ended].join();if(key!==inKey){inKey=key;$("insteps").open=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");}
+  const key=[j.complete,j.running,j.ended,!!j.update].join(),live=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");
+  if(key!==inKey){if(!inKey||live||j.update)fold("inbody",!live&&!j.update);inKey=key;$("insteps").open=live;}
 }
 function drawHeard(d){
   heardNets=d.nets;
@@ -6895,32 +6997,38 @@ async function tick(){
   clearTimeout(timer);timer=setTimeout(tick,tab==="system"?5000:tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
 const TABS=["gateway","heard","radio","system","edit"];
-function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="heard")drawHeardPick();tick();}
+function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="heard")drawHeardPick();if(name==="edit"&&saved)editNote();tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
-digits("tnum");digits("fnum");
+digits("tnum");
+document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();}});
+addEventListener("resize",()=>{if(saved)editNote();});
+$("tnet").addEventListener("change",()=>{if(status)drawFavs(status);});
 $("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=$("tnum").value;if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});
 $("tsave").addEventListener("click",()=>{const t=status&&(status.tune.dial||status.tune),typed=$("tnum").value,num=typed||(t&&!t.off?t.tg:""),net=typed?$("tnet").value:t?t.net:"";
-  if(!num){toast("Type a talkgroup number first.",true);$("tnum").focus();return;}$("fnum").value=num;$("fnet").value=net;$("fname").value="";show("edit");$("fname").focus();toast("Give it a name, then press Add favorite.");});
+  if(!num){toast("Type a talkgroup number first.",true);$("tnum").focus();return;}if(!drafts[net]){toast("Pick a network first.",true);return;}rowOn(net,num);});
 $("toff").addEventListener("click",()=>act($("toff"),()=>api("/api/tune",{off:true})));
 $("txoff").addEventListener("click",()=>act($("txoff"),async()=>{const on=status&&status.host.on;await api("/api/service",{unit:"mmdvmhost.service",action:on?"stop":"start"});return{message:on?"Transmit is off. It comes back when you turn it on, or when the Pi restarts.":"Transmit is on."};}));
-$("fform").addEventListener("submit",(e)=>{e.preventDefault();saveFavs($("fadd"),saved.favs.concat([{num:$("fnum").value,label:$("fname").value,net:$("fnet").value}])).then((ok)=>{if(ok){$("fnum").value="";$("fname").value="";$("fnum").focus();}});});
+$("esave").addEventListener("click",async()=>{
+  for(const n of saved.nets){const i=drafts[n.name].findIndex((r)=>r.label.trim()&&!r.num);if(i>=0){fold(sectionOf(n.name),false);toast(drafts[n.name][i].label.trim()+" on "+n.name+" needs its talkgroup number.",true);$(sectionOf(n.name)).querySelectorAll(".slot")[i].querySelector(".t").focus();return;}}
+  $("nets").inert=true;await act($("esave"),async()=>{const d=await api("/api/favs",{favs:saved.nets.flatMap((n)=>typedOn(n.name))});await reload(-1,true);return d;});$("nets").inert=false;editNote();});
+$("ereload").addEventListener("click",async()=>{if(!unsaved()||await ask("Drop your changes?","The favorites go back to what is saved on this Pi.","Reload"))act($("ereload"),async()=>{await reload(-1,true);return{message:"Loaded again."};});});
 $("nadd").addEventListener("click",()=>{openNet(null);$("nname").focus();});
-$("nclose").addEventListener("click",()=>{closeNet();$("nadd").focus();});
+$("nclose").addEventListener("click",()=>{const n=editing;closeNet();(n?$(sectionOf(n)).previousElementSibling.querySelector("[data-net]"):$("nadd")).focus();});
 $("nname").addEventListener("input",()=>{const k=saved.known.find(([n])=>n.toLowerCase()===$("nname").value.trim().toLowerCase());if(!editing&&k&&k[1]&&!$("naddr").value)$("naddr").value=k[1];preNote();wordNote();});
 $("npre").addEventListener("change",preNote);
 $("nform").addEventListener("submit",(e)=>{e.preventDefault();act($("nsave"),async()=>{
-  const d=await api("/api/net",{action:"save",was:editing,net:{name:$("nname").value,address:$("naddr").value,password:$("nword").value,prefix:$("npre").value,on:$("non").value==="1"}});await reload();closeNet();return d;});});
+  const at=saved.nets.findIndex((n)=>n.name===editing);if(at>=0&&saved.nets[at].has_password&&!$("nword").value)throw new Error("Type the password, or press Forget password.");const d=await api("/api/net",{action:"save",was:editing,net:{name:$("nname").value,address:$("naddr").value,password:$("nword").value,prefix:$("npre").value,on:$("non").value==="1"}});await reload(at);closeNet();return d;});});
 $("nforget").addEventListener("click",async()=>{const n=editing;if(await ask("Forget the password?","This Pi deletes the hotspot password for "+n+" and leaves that network.","Forget","red"))act($("nforget"),async()=>{const d=await api("/api/net",{action:"forget",was:n});await reload();closeNet();return d;});});
 $("ndrop").addEventListener("click",async()=>{const n=editing,c=saved.favs.filter((f)=>f.net===n).length;if(await ask("Remove "+n+"?","This Pi forgets the network and its password"+(c?", and "+(c===1?"its favorite":"its "+c+" favorites")+" too.":"."),"Remove","red"))act($("ndrop"),async()=>{const d=await api("/api/net",{action:"remove",was:n});await reload();closeNet();return d;});});
-$("ffile").addEventListener("click",()=>$("ffin").click());
-$("fnode").addEventListener("click",()=>act($("fnode"),async()=>{const d=await api("/api/favorites-file",{node:true});await reload();return d;}));
+$("ffile").addEventListener("click",()=>{if(settled())$("ffin").click();});
+$("fnode").addEventListener("click",()=>settled()&&act($("fnode"),async()=>{const d=await api("/api/favorites-file",{node:true});await reload();return d;}));
 $("ffin").addEventListener("change",()=>{const f=$("ffin").files[0];if(!f)return;act($("ffile"),async()=>{try{if(f.size>48000)throw new Error("That file is too big for a favorites file.");const d=await api("/api/favorites-file",{text:await f.text()});await reload();return d;}finally{$("ffin").value="";}});});
 $("freq").addEventListener("input",()=>{$("freq").value=$("freq").value.replace(/[^0-9.]/g,"");freqNote();});
 for(const i of ["did","suffix"])$(i).addEventListener("input",()=>{$(i).value=$(i).value.replace(/\D/g,"");});
 $("rform").addEventListener("submit",(e)=>{e.preventDefault();act($("rsave"),async()=>{
   const d=await api("/api/settings",{radio:{freq:$("freq").value,cc:$("cc").value,power:power,call:$("call").value,id:$("did").value,suffix:$("suffix").value,cwid:$("cwid").value,limit:$("limit").value}});
-  saved=await api("/api/settings");showRadio();return d;});});
+  take(await api("/api/settings"));showRadio();showLists();return d;});});
 $("rundo").addEventListener("click",()=>{if(saved)showRadio();});
 const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));
 const builds=["rebuild","update"];
