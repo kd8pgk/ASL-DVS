@@ -31,7 +31,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -98,6 +98,68 @@ CW_MINUTES = (0, 5, 10, 15, 30)
 LIMITS = (60, 120, 180)
 BANDS = ((Decimal(136), Decimal(174)), (Decimal(400), Decimal(480)))
 
+GATEWAY_LOOKUP = """
+	if (m_addrLen == 0U) {
+		if (m_found.valid()) {
+			if (m_found.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+				return;
+			std::pair<sockaddr_storage, unsigned int> found = m_found.get();
+			m_addr    = found.first;
+			m_addrLen = found.second;
+			if (m_addrLen > 0U && open()) {
+				m_retryTimer.start(0U, 200U);
+				return;
+			}
+			m_addrLen = 0U;
+			LogError("%s, Could not lookup the address of the master", m_name.c_str());
+			writeJSONLinkFailed(m_name, "lookup");
+			m_retryTimer.start(10U);
+			return;
+		}
+
+		m_retryTimer.clock(ms);
+		if (m_retryTimer.hasExpired()) {
+			std::string host = m_host;
+			std::string port = std::to_string(m_port);
+			std::packaged_task<std::pair<sockaddr_storage, unsigned int>()> look([host, port]() -> std::pair<sockaddr_storage, unsigned int> {
+				std::pair<sockaddr_storage, unsigned int> found;
+				struct addrinfo hints;
+				struct addrinfo* res = nullptr;
+				::memset(&found.first, 0, sizeof(found.first));
+				::memset(&hints, 0, sizeof(hints));
+				found.second = 0U;
+				hints.ai_flags = AI_NUMERICSERV;
+				if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) == 0) {
+					::memcpy(&found.first, res->ai_addr, res->ai_addrlen);
+					found.second = (unsigned int)res->ai_addrlen;
+					::freeaddrinfo(res);
+				}
+				return found;
+			});
+			m_found = look.get_future();
+			std::thread(std::move(look)).detach();
+		}
+
+		return;
+	}
+"""
+GATEWAY_EDITS = (
+    ("DMRNetwork.h", (
+        ("#include <string>\n", "#include <string>\n#include <future>\n#include <utility>\n"),
+        ("\tunsigned int     m_addrLen;\n",
+         "\tunsigned int     m_addrLen;\n\tstd::string      m_host;\n\tunsigned short   m_port;\n"
+         "\tstd::future<std::pair<sockaddr_storage, unsigned int>> m_found;\n"))),
+    ("DMRNetwork.cpp", (
+        ("#include <cstdio>\n", "#include <chrono>\n#include <cstdio>\n#include <cstring>\n#include <thread>\n"),
+        ("m_retryTimer(1000U, 10U),", "m_retryTimer(1000U, 0U, 200U),"),
+        ("m_status = STATUS::WAITING_LOGIN;\n\t\t\tm_timeoutTimer.start();\n\t\t\tm_retryTimer.start();\n\t\t}\n\n\t\treturn;",
+         "m_status = STATUS::WAITING_LOGIN;\n\t\t\tm_timeoutTimer.start();\n\t\t\tm_retryTimer.start(10U);\n\t\t}\n\n\t\treturn;"),
+        ("m_addrLen(0U),\n", "m_addrLen(0U),\nm_host(address),\nm_port(port),\nm_found(),\n"),
+        ("\tif (CUDPSocket::lookup(address, port, m_addr, m_addrLen) != 0)\n\t\tm_addrLen = 0U;\n\n", ""),
+        ("\t\tLogError(\"%s, Could not lookup the address of the master\", m_name.c_str());\n\t\twriteJSONLinkFailed(m_name, \"lookup\");\n\t\treturn false;\n",
+         "\t\tm_retryTimer.start();\n\t\treturn true;\n"),
+        ("void CDMRNetwork::clock(unsigned int ms)\n{", "void CDMRNetwork::clock(unsigned int ms)\n{" + GATEWAY_LOOKUP))),
+)
 PROGRAMS = OrderedDict([
     ("host", {"name": "MMDVM-Host", "url": "https://github.com/g4klx/MMDVM-Host.git",
               "commit": "c0fde1d4252dfd75b849b92e86dd7d6a7e265b13",
@@ -105,10 +167,7 @@ PROGRAMS = OrderedDict([
     ("net", {"name": "DMRGateway", "url": "https://github.com/g4klx/DMRGateway.git",
              "commit": "45135141068e2f3581806c5c1600237841daa93e",
              "make": ("CFLAGS=-O2 -Wall -std=c++0x -MMD -MD -pthread", "LDFLAGS="),
-             "edits": ("DMRNetwork.cpp", (
-                 ("m_retryTimer(1000U, 10U),", "m_retryTimer(1000U, 0U, 200U),"),
-                 ("m_status = STATUS::WAITING_LOGIN;\n\t\t\tm_timeoutTimer.start();\n\t\t\tm_retryTimer.start();\n\t\t}\n\n\t\treturn;",
-                  "m_status = STATUS::WAITING_LOGIN;\n\t\t\tm_timeoutTimer.start();\n\t\t\tm_retryTimer.start(10U);\n\t\t}\n\n\t\treturn;")))}),
+             "edits": GATEWAY_EDITS}),
 ])
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")
 STEPS = OrderedDict([
@@ -2121,6 +2180,15 @@ def _last_port():
     return "/dev/ttyACM0"
 
 
+def edits_id(prog):
+    return "-" + hashlib.sha256(repr(prog["edits"]).encode()).hexdigest()[:8] if "edits" in prog else ""
+
+
+def old_programs(job):
+    return [prog["name"] for key, prog in PROGRAMS.items()
+            if job["commits"].get(key) and job["commits"][key] != prog["commit"] + edits_id(prog) and os.path.isfile(program_path(key))]
+
+
 def programs_ready():
     return all(os.path.isfile(program_path(key)) for key in PROGRAMS)
 
@@ -2308,6 +2376,8 @@ def job_start(action):
                 return 409, why
             if action == "install" and hotspot_complete():
                 return 409, "The hotspot programs are already installed."
+            if action == "update" and not (hotspot_complete() and old_programs(job)):
+                return 409, "There is nothing to update."
         new = dict(_job_blank(), action=action, running=True, started=time.time(),
                    commits=job["commits"], versions=job["versions"])
         job_save(new)
@@ -2320,7 +2390,7 @@ def job_start(action):
 
 
 def stop_text(action):
-    if action == "rebuild":
+    if action in ("rebuild", "update"):
         return "Stopped. The installed programs were left alone. Reset clears what the build left."
     return "Stopped. Install carries on from the last finished step. Reset clears it."
 
@@ -2734,22 +2804,25 @@ def step_tools(job):
 
 
 def edit_source(job, prog, src):
-    name, edits = prog["edits"]
+    texts = {}
     try:
-        fd = os.open(os.path.join(src, name), os.O_RDWR | os.O_NOFOLLOW)
-        with os.fdopen(fd, "r+", encoding="utf-8", newline="") as fh:
-            text = fh.read()
-            if any(text.count(old) != 1 for old, _new in edits):
-                raise ValueError("the lines to change are not there")
+        for name, edits in prog["edits"]:
+            with os.fdopen(os.open(os.path.join(src, name), os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8", newline="") as fh:
+                text = fh.read()
             for old, new in edits:
+                if text.count(old) != 1:
+                    raise ValueError("the lines to change in %s are not there" % name)
                 text = text.replace(old, new)
-            fh.seek(0)
-            fh.write(text)
-            fh.truncate()
+            texts[name] = text
+        for name, text in texts.items():
+            with os.fdopen(os.open(os.path.join(src, name), os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), "w", encoding="utf-8", newline="") as fh:
+                fh.write(text)
     except (OSError, ValueError) as exc:
-        job.say("%s is built as it is (%s). Changing the talkgroup takes 10 seconds longer." % (prog["name"], exc))
+        job.say("%s is built as it is (%s). Changing the talkgroup takes 10 seconds longer, "
+                "and a server name that is not found stops all the networks." % (prog["name"], exc))
         return
-    job.say("Changed two lines of %s, so that it signs in at once after a talkgroup change." % name)
+    job.say("Changed %s: it signs in at once after a talkgroup change, and a server name that is not found "
+            "no longer stops the other networks." % " and ".join(texts))
 
 
 def put_program(made, path, owner):
@@ -2766,7 +2839,7 @@ def put_program(made, path, owner):
 
 def step_build(job, key):
     prog = PROGRAMS[key]
-    if job.state["action"] != "rebuild" and os.path.isfile(program_path(key)) and job.state["commits"].get(key):
+    if job.state["action"] != "rebuild" and os.path.isfile(program_path(key)) and job.state["commits"].get(key) == prog["commit"] + edits_id(prog):
         job.say("%s is already built." % prog["name"])
         return
     root = os.geteuid() == 0
@@ -2815,7 +2888,7 @@ def step_build(job, key):
     except OSError as exc:
         raise JobError("%s could not be put in its folder: %s" % (prog["name"], exc))
     job.say("Put %s in %s" % (prog["name"], program_path(key)))
-    job.state["commits"][key] = commit
+    job.state["commits"][key] = commit + edits_id(prog)
     job.state["versions"][key] = " ".join(said.split())[:120] if code == 0 else ""
     shutil.rmtree(src, ignore_errors=True)
 
@@ -3031,14 +3104,19 @@ SECONDS_RE = re.compile(r"([\d.]+) seconds")
 BER_RE = re.compile(r"BER: ([\d.]+)%")
 LOSS_RE = re.compile(r"([\d.]+)% packet loss")
 FIRMWARE_RE = re.compile(r"protocol version: *\d+, description: *(.+)")
+NAME_SAYS = "The server's name was not found. Check the internet connection and the server name."
 NET_SAYS = (
     ("Logged into the master successfully", "ok", "Signed in"),
     ("Login to the master has failed", "bad", "The sign-in was refused. Check the hotspot password and your DMR ID."),
-    ("Could not lookup the address of the master", "bad", "The server's name was not found. Check the internet connection and the server name. The other networks cannot stay signed in until it is found."),
+    ("Could not lookup the address of the master", "bad", NAME_SAYS),
     ("Connection to the master has timed out", "bad", "The server does not answer. Trying again."),
     ("Master is closing down", "bad", "The server closed the connection. Trying again."),
     ("Socket has failed", "bad", "The connection broke. Trying again."),
 )
+NAME_AGAIN = " It is tried again every 10 seconds."
+NAME_OLD = " The other networks cannot stay signed in until it is found. Update on the Radio tab fixes that."
+NAME_NEW = " The other networks go on without it."
+UPDATE_SAYS = "There is a fix for %s. Press Update on the Radio tab to build it. The hotspot keeps running until it is ready."
 DROPS_SAYS = "The connection keeps dropping. Another hotspot or node may be using the same DMR ID and hotspot number. Try another hotspot number on the Radio tab."
 HOST_SAYS = (
     ("Unable to read the firmware version", "The radio does not answer. On the radio, turn on Settings > Connections > Hotspot allowed."),
@@ -3278,7 +3356,7 @@ def tune_view(settings, calls):
     return out
 
 
-def net_states(settings, units, seen):
+def net_states(settings, units, seen, old=False):
     used = used_nets(settings)
     tags = dict(zip([net["name"] for net in used], net_tags(used)))
     active = units.get(NET_UNIT, {}).get("active")
@@ -3294,6 +3372,8 @@ def net_states(settings, units, seen):
             now = {"state": "off", "text": "Stopped", "since": 0}
         elif len([at for at in seen["drops"].get(tags.get(net["name"]), []) if time.time() - at < DROPS_SEC]) >= DROPS_TOLD:
             now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
+        elif now and now["text"] == NAME_SAYS:
+            now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(used) < 2 else NAME_OLD if old else NAME_NEW))
         out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags,
                         quiet=net["name"] in tags and in_use not in ("", net["name"])))
     return out
@@ -3310,6 +3390,8 @@ def status_view():
     if not running:
         seen["now"] = None
     note = dvs_note(running)
+    old = old_programs(job) if complete else []
+    update = UPDATE_SAYS % _spell(old) if old and not job["running"] else ""
     tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
@@ -3319,14 +3401,14 @@ def status_view():
     return {
         "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
-        "next": next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else ""),
+        "next": next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else update),
         "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
-        "nets": net_states(settings, units, seen), "tune": tune, "main": main_net(settings), "open": open_net(settings),
+        "nets": net_states(settings, units, seen, bool(old)), "tune": tune, "main": main_net(settings), "open": open_net(settings),
         "now": seen["now"], "last": seen["last"], "calls": seen["calls"][::-1], "today": seen["today"],
         "power": POWERS[settings["radio"]["power"]],
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
                     "started": job["started"], "ended": job["ended"], "complete": complete, "reset": job_leftovers(job),
-                    "note": note, "progress": job_progress(job), "output": step_stamp("reset"),
+                    "note": note, "update": bool(update), "progress": job_progress(job), "output": step_stamp("reset"),
                     "steps": job_steps(job, radio, units)},
     }
 
@@ -6137,7 +6219,7 @@ class Handler(BaseHTTPRequestHandler):
         action = body.get("action")
         if action == "stop":
             self._say(*job_stop())
-        elif action in ("install", "rebuild", "reset"):
+        elif action in ("install", "update", "rebuild", "reset"):
             self._say(*job_start(action))
         else:
             self._say(400, "Pick Install, Stop or Reset.")
@@ -6628,7 +6710,7 @@ function drawAir(s){
 }
 function stop(name,dot,line,sub){const d=el("div","stop"),b=el("b"),o=el("span","dot "+dot);o.setAttribute("aria-hidden","true");b.append(o,name);d.append(b,el("div","",line),el("small","",sub));return d;}
 function drawPath(s){
-  const t=s.tune,picked=t.tg&&!t.off,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used),still=used.filter((n)=>n.quiet),up=used.filter((n)=>n.state==="ok").length,c=s.now;
+  const t=s.tune,picked=t.tg&&!t.off,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used),still=used.filter((n)=>n.quiet&&n.state==="ok"),up=used.filter((n)=>n.state==="ok").length,c=s.now;
   const hops=[
     stop("Your handheld",c?"ok":"",t.dial?tgText(t.dial.tg):"TG 9, slot 2",c?c.way==="in"?"Talking":t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":t.dial?"Last keyed there":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
@@ -6689,7 +6771,7 @@ function drawStatus(s){
   rows.push(["Handheld error rate",s.today.ber===null?"No call yet today":s.today.ber+"%",s.today.ber===null?"off":s.today.ber<3?"ok":"warn"]);
   facts($("facts"),rows);
   drawInstall(s.install);drawGate(s);
-  if(first){first=false;if(s.install.complete)$("p-radio").append($("incard"));else{$("p-radio").prepend($("incard"));if(tab==="gateway")show("radio");}}
+  if(first){first=false;$("p-radio")[s.install.complete&&!s.install.update?"append":"prepend"]($("incard"));if(!s.install.complete&&tab==="gateway")show("radio");}
   if(saved&&saved.installed!==s.install.complete){saved.installed=s.install.complete;saveNames();}
 }
 const cards={},outs={};
@@ -6724,7 +6806,7 @@ function drawInstall(j){
   show_();
   const at=j.steps.findIndex((x)=>x.state==="run"),m=$("inmsg"),t=j.running?(j.action==="reset"?"Resetting.":"Running for "+span(Date.now()/1000+skew-j.started)+"."+(at<0?"":" Step "+(at+1)+" of "+j.steps.length+".")):j.message;
   m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
-  $("in-go").hidden=j.running||j.complete;$("in-stop").hidden=!j.running||j.action==="reset";$("in-again").hidden=j.running||!j.complete;$("in-reset").disabled=j.running;
+  $("in-go").hidden=j.running||j.complete&&!j.update;$("in-go").textContent=j.complete?"Update":"Install";$("in-stop").hidden=!j.running||j.action==="reset";$("in-again").hidden=j.running||!j.complete;$("in-reset").disabled=j.running;
   $("innote").textContent=j.note;$("innote").hidden=!j.note;
   const key=[j.complete,j.running,j.ended].join();if(key!==inKey){inKey=key;$("insteps").open=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");}
 }
@@ -6810,8 +6892,9 @@ $("rform").addEventListener("submit",(e)=>{e.preventDefault();act($("rsave"),asy
   saved=await api("/api/settings");showRadio();return d;});});
 $("rundo").addEventListener("click",()=>{if(saved)showRadio();});
 const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));
-$("in-go").addEventListener("click",()=>job($("in-go"),"install"));
-$("in-stop").addEventListener("click",async()=>{const again=status&&status.install.action==="rebuild";if(await ask(again?"Stop the build?":"Stop the install?",again?"The programs that are installed now stay as they are.":"The finished steps are kept. Install carries on from there.","Stop"))job($("in-stop"),"stop");});
+const builds=["rebuild","update"];
+$("in-go").addEventListener("click",async()=>{if(!status||!status.install.complete)job($("in-go"),"install");else if(await ask("Update the hotspot programs?","It downloads and builds only what has a fix. The hotspot keeps running until the new build is ready, and then restarts.","Update"))job($("in-go"),"update");});
+$("in-stop").addEventListener("click",async()=>{const again=status&&builds.includes(status.install.action);if(await ask(again?"Stop the build?":"Stop the install?",again?"The programs that are installed now stay as they are.":"The finished steps are kept. Install carries on from there.","Stop"))job($("in-stop"),"stop");});
 $("in-again").addEventListener("click",async()=>{if(await ask("Build the programs again?","It downloads and builds both programs from the start. It takes a while. The hotspot keeps running until the new build is ready.","Build again"))job($("in-again"),"rebuild");});
 const listed=(rows)=>rows.map((x)=>"\u2022 "+x).join("\n");
 $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/install/plan");}catch(e){toast(e.message,true);return;}
@@ -6995,7 +7078,7 @@ def main():
     parser = argparse.ArgumentParser(description="%s v%s: a DMR hotspot on a DM-1701 with RadioFoundry" % (APP_NAME, VERSION))
     parser.add_argument("--install", action="store_true", help="Install as a systemd service & start")
     parser.add_argument("--uninstall", action="store_true", help="Stop & remove the services and the hotspot programs")
-    parser.add_argument("--hotspot", choices=("install", "rebuild", "reset"),
+    parser.add_argument("--hotspot", choices=("install", "update", "rebuild", "reset"),
                         help="Build, build again or reset the hotspot programs (what the page's Install card runs)")
     parser.add_argument("--port", type=int, default=PORT, help="Port to listen on (default %d)" % PORT)
     parser.add_argument("--version", action="version", version="%s %s (%s)" % (APP_NAME, VERSION, DATE_STR))

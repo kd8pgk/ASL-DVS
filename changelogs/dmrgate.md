@@ -1,6 +1,28 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_4_2_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_4_3_20261228.py`. Newest entries first.
+
+## 0.4.3 (2026-12-28)
+
+One missing server name no longer drops every network.
+
+- **DMRGateway looks up server names in the background.** The original program
+  looks each name up once at the start and quits when one is not found, so every
+  network dropped and signed in again, over and over. The build now changes this:
+  the other networks stay signed in, and the missing name is tried again every 10
+  seconds. When it is found, that network signs in without a restart.
+- A slow name lookup no longer holds up the other networks. In a test with a
+  lookup that took 8 seconds, the other network was signed in after half a second
+  and its calls passed as usual.
+- **Update** on the Radio tab. This fix needs a new build of DMRGateway on the Pi.
+  When the installed one is older, the page says so, and **Update** builds only
+  that program. The hotspot keeps running until the new build is ready, and then
+  restarts. A stopped or failed update leaves the installed programs as they were.
+  The Install card is at the top of the Radio tab while an update waits.
+- The message for a name that is not found says what happens to the other networks,
+  for the old build and for the new one.
+- The signal path on the Gateway tab says "quiet" only for a network that is signed
+  in.
 
 ## 0.4.2 (2026-12-28)
 

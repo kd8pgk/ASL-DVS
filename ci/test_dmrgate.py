@@ -1154,7 +1154,14 @@ class Status(Base):
         self.installed()
         self.up()
         self.feed("dmrgateway.service", "E: 2026-12-28 12:00:00.000 TGIF, Could not lookup the address of the master")
-        self.assertIn("The other networks cannot stay signed in until it is found.", {n["name"]: n["text"] for n in self.m.status_view()["nets"]}["TGIF"])
+
+        def text():
+            return {n["name"]: n["text"] for n in self.m.status_view()["nets"]}["TGIF"]
+        self.assertTrue(text().endswith("It is tried again every 10 seconds. The other networks go on without it."), text())
+        self.m.job_save(dict(self.m._job_blank(), commits={"net": self.m.PROGRAMS["net"]["commit"]}))
+        self.assertIn("The other networks cannot stay signed in until it is found. Update on the Radio tab", text())
+        self.net("BrandMeister", on=False)
+        self.assertTrue(text().endswith("It is tried again every 10 seconds."), text())
 
     def test_an_empty_log_is_searched_once(self):
         rows = []
@@ -1216,7 +1223,7 @@ if [ -e "$DG_TMP/wait-$name" ]; then sleep 2.5; fi
 if [ -e "$DG_TMP/fail-$name" ]; then echo "error: no"; exit 2; fi
 if [ -e "$DG_TMP/oom-$name" ]; then echo "c++: fatal error: Killed signal terminated program cc1plus"; exit 2; fi
 if [ -e "$DG_TMP/slow-$name" ]; then sleep 60; fi
-[ -e DMRNetwork.cpp ] && cat DMRNetwork.cpp >> "$DG_TMP/made"
+[ -e DMRNetwork.cpp ] && cat DMRNetwork.h DMRNetwork.cpp >> "$DG_TMP/made"
 printf '#!/bin/sh\\necho "%s version 1"\\n' "$name" > "$name"
 chmod +x "$name"
 echo "$name $all" >> "$DG_TMP/made"
@@ -1250,7 +1257,8 @@ class Install(Base):
             subprocess.run([*git, "init", "-q"], check=True)
             write(os.path.join(src, "main.cpp"), "x")
             if "edits" in prog:
-                write(os.path.join(src, prog["edits"][0]), "/" + "/ one\n%s\n%s\n" % tuple(old for old, _new in prog["edits"][1]))
+                for name, edits in prog["edits"]:
+                    write(os.path.join(src, name), "/" + "/ one %s\n%s\n" % (name, "\n".join(old for old, _new in edits)))
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
             subprocess.run([*git, "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
@@ -1263,6 +1271,7 @@ class Install(Base):
                         os.chown(name, who.pw_uid, who.pw_gid)
             self.assertRegex(prog["commit"], "^[0-9a-f]{40}$")
             prog["commit"] = self.commits[key]
+        self.commits["net"] += self.m.edits_id(self.m.PROGRAMS["net"])
         self.m.RETRY_SEC = 0
         self.signals = [(s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT)]
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in self.signals])
@@ -1288,7 +1297,7 @@ class Install(Base):
         self.assertEqual(self.m.job_start("reset")[0], 409)
         made = read(self.path("made"))
         self.assertIn("--no-print-directory -j%d CFLAGS=-O2" % self.m.build_jobs(), made)
-        for step, line in (("radio", "Radio: not found"), ("tools", "Every package is already here."), ("host", "$ "), ("net", "fetch --progress --depth 1 origin " + self.commits["net"]),
+        for step, line in (("radio", "Radio: not found"), ("tools", "Every package is already here."), ("host", "$ "), ("net", "fetch --progress --depth 1 origin " + self.m.PROGRAMS["net"]["commit"]),
                            ("boot", "Finished. The hotspot programs are installed.")):
             self.assertIn(line, self.out(step), step)
         self.assertNotIn("DMRGateway", self.out("host"))
@@ -1360,16 +1369,52 @@ class Install(Base):
     def test_the_first_sign_in_is_made_quick(self):
         self.assertEqual(self.m.hotspot_job("install"), 0)
         made = read(self.path("made"))
-        for old, new in self.m.PROGRAMS["net"]["edits"][1]:
-            self.assertNotIn(old, made)
-            self.assertIn(new, made)
-        self.assertIn("Changed two lines of DMRNetwork.cpp", self.out("net"))
+        for _name, edits in self.m.PROGRAMS["net"]["edits"]:
+            for old, new in edits:
+                self.assertIn(new, made)
+                if old not in new:
+                    self.assertNotIn(old, made)
+        self.assertIn("Changed DMRNetwork.h and DMRNetwork.cpp", self.out("net"))
 
     def test_other_source_is_built_as_it_is(self):
-        self.m.PROGRAMS["net"]["edits"] = ("DMRNetwork.cpp", (("// one", "// two"), ("not there", "x")))
+        self.m.PROGRAMS["net"]["edits"] = (("DMRNetwork.h", (("// one", "// two"),)), ("DMRNetwork.cpp", (("// one", "// two"), ("not there", "x"))))
         self.assertEqual(self.m.hotspot_job("install"), 0)
-        self.assertIn("// one", read(self.path("made")))
+        made = read(self.path("made"))
+        self.assertIn("// one DMRNetwork.h", made)
+        self.assertIn("// one DMRNetwork.cpp", made)
+        self.assertNotIn("// two", made)
         self.assertIn("DMRGateway is built as it is", self.out("net"))
+
+    def test_an_older_build_is_offered_an_update_of_that_program_only(self):
+        self.fill()
+        self.plug_in()
+        self.m.units_state = lambda: {}
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertEqual(self.m.job_start("update"), (409, "There is nothing to update."))
+        status = self.m.status_view()
+        self.assertEqual((status["next"], status["install"]["update"]), ("", False))
+        job = self.m.job_now()
+        job["commits"]["net"] = self.m.PROGRAMS["net"]["commit"]
+        self.m.job_save(job)
+        self.assertEqual(self.m.old_programs(job), ["DMRGateway"])
+        status = self.m.status_view()
+        self.assertEqual((status["next"], status["install"]["update"], status["install"]["complete"]), (self.m.UPDATE_SAYS % "DMRGateway", True, True))
+        write(self.path("made"), "", 0o666)
+        write(self.path("fail-DMRGateway"), "")
+        self.assertEqual(self.m.hotspot_job("update"), 1)
+        self.assertTrue(self.m.hotspot_complete() and self.m.status_view()["install"]["update"])
+        self.assertEqual(self.m.reset_plan()["keep"][0], "The installed programs and their services")
+        os.remove(self.path("fail-DMRGateway"))
+        self.m._systemctl = self.systemctl
+        self.m.job_spawn = lambda action: self.calls.append(action) or ""
+        self.assertEqual(self.m.job_start("update")[0], 200)
+        self.assertEqual(self.calls[-1], "update")
+        self.assertEqual(self.m.hotspot_job("update"), 0)
+        self.assertIn("MMDVM-Host is already built.", self.out("host"))
+        self.assertNotIn("MMDVM-Host", read(self.path("made")))
+        self.assertEqual((self.m.job_now()["commits"], self.m.status_view()["install"]["update"]), (self.commits, False))
+        self.assertEqual(self.calls[-1], ("restart", "dmrgateway.service", "mmdvmhost.service"))
+        self.assertIn("were left alone", self.m.stop_text("update"))
 
     def test_starts_when_the_settings_are_there(self):
         self.fill()
@@ -1824,6 +1869,40 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+UPDATE_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [] };
+  const context = await browser.newContext({ viewport: { width: 320, height: 420 }, permissions: ["clipboard-read", "clipboard-write"] });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  await page.goto(input.url);
+  await page.waitForFunction(() => /There is a fix/.test(document.getElementById("next").textContent));
+  out.next = await page.textContent("#next");
+  await page.click("#tab-radio");
+  out.name = await page.textContent("#in-go");
+  out.top = await page.evaluate(() => document.getElementById("incard").previousElementSibling === null);
+  await page.click("#in-go");
+  out.ask = await page.textContent("#ask");
+  out.askbox = await page.$eval("#ask", (d) => { const r = d.getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom]; });
+  await page.click("#askyes");
+  await page.waitForFunction(() => document.getElementById("in-go").hidden && !document.getElementById("in-stop").hidden);
+  await page.click("#in-stop");
+  out.stop = await page.textContent("#ask");
+  await page.click("#askyes");
+  await page.waitForFunction(() => !document.getElementById("in-go").hidden);
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+"""
+
+
 INSTALL_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -1939,6 +2018,36 @@ class Page(Web):
         for words in ("== Network states ==\nBrandMeister: Needs its password", "== Radio log ==\n", "Hotspot allowed", "== Networks log ==\nNo lines yet.", "== This page's log ==\n"):
             self.assertIn(words, out["logall"])
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_update_button_in_a_browser(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.m._pid_is_job = lambda pid: bool(pid)
+        self.fill()
+        self.plug_in()
+        self.installed()
+        up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
+        self.m.units_state = lambda: {name: dict(up) for name in self.m.UNITS}
+        self.m._run = lambda cmd, timeout=0: ""
+        idle = dict(self.m._job_blank(), action="install", ok=True, commits={"net": self.m.PROGRAMS["net"]["commit"]})
+        self.m.job_save(idle)
+        asked = []
+
+        def spawn(action):
+            asked.append(action)
+            self.m.job_save(dict(idle, action=action, ok=False, running=True, pid=4, started=time.time(), steps={"net": "run"}))
+
+        def stop():
+            self.m.job_save(dict(idle, action="update", ok=False))
+            return 200, self.m.stop_text("update")
+        self.m.job_spawn, self.m.job_stop = spawn, stop
+        out = self.browse(UPDATE_JS)
+        self.assertEqual((out["errors"], asked), ([], ["update"]))
+        self.assertEqual((out["next"], out["name"]), (self.m.UPDATE_SAYS % "DMRGateway", "Update"))
+        self.assertTrue(out["top"])
+        self.assertIn("builds only what has a fix", out["ask"])
+        self.assertGreaterEqual(min(out["askbox"]), 8, out["askbox"])
+        self.assertIn("The programs that are installed now stay as they are.", out["stop"])
+
     def browse(self, script, **more):
         js = write(self.path("page.js"), script)
         arg = write(self.path("page.json"), json.dumps(dict(more, url="http://127.0.0.1:%d/" % self.httpd.server_address[1],
@@ -1963,6 +2072,7 @@ class Page(Web):
         self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
         self.m.Watch.read = lambda watch, args: None
         self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
+        self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 BrandMeister, Logged into the master successfully")
         self.m.reach_state = lambda host: {"text": "Reachable, 38 ms", "tone": "ok"}
         out = self.browse(PAGE_JS)
         self.assertEqual(out["errors"], [])
@@ -1980,7 +2090,7 @@ class Page(Web):
         self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Key up once on TG 9 to start it.")
         self.assertEqual(out["off"], "Key up once on TG 9 to finish disconnecting.")
         self.assertIn("Transmit is off", out["tx"])
-        self.assertIn("networks signed in, BrandMeister is quiet", out["quiet"])
+        self.assertIn("1 of 2 networks signed in, BrandMeister is quiet", out["quiet"])
         self.assertEqual(out["names"], ["North America", "Worldwide", "Parrot (echo test)", "Texas", "Mothership"])
         self.assertEqual((out["prefix"], out["nopass"]), ("8", "Type the hotspot password for FreeDMR."))
         self.assertEqual(out["pw"], ["", "Saved. Type to change it", False])
@@ -2113,7 +2223,7 @@ class RealGateway(Base):
         self.addCleanup(setattr, master, "on", False)
         return master
 
-    def gateway(self, word, host_port=0, pick=None, dialed=""):
+    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False):
         self.two()
         self.master, self.second = self.server(word), self.server("key-of-tgif")
         host = None
@@ -2128,6 +2238,8 @@ class RealGateway(Base):
         s = self.m.settings_now()
         for net, master in zip(s["nets"], (self.master, self.second)):
             net["address"] = "localhost:%d" % master.port
+        if lost:
+            s["nets"][1]["address"] = "not-there.invalid:62031"
         if pick:
             s["tunes"] = [dict(zip(("net", "tg"), pick), at=time.time())]
             s["open"] = dialed
@@ -2138,7 +2250,7 @@ class RealGateway(Base):
             self.assertIn("\n" + name + "\n", text)
         write(path, text.replace("RFTimeout=10", "RFTimeout=1").replace("NetTimeout=7", "NetTimeout=1"))
         self.began = time.time()
-        self.program("dmrgateway.service", GATEWAY, path)
+        self.gate_run = self.program("dmrgateway.service", GATEWAY, path)
         return host, ("127.0.0.1", gate)
 
     def follow(self, unit, out):
@@ -2188,13 +2300,8 @@ class RealGateway(Base):
     def test_a_pick_on_a_network_with_a_prefix(self):
         host, gate = self.gateway(WORD, pick=("TGIF", "31665"))
         self.wait_net("ok")
-        quick = self.m.PROGRAMS["net"]["edits"][1][0][1]
-        source = os.path.join(os.path.dirname(GATEWAY), "DMRNetwork.cpp")
-        if os.path.isfile(source):
-            text = read(source)
-            self.assertEqual({text.count(old) + text.count(new) for old, new in self.m.PROGRAMS["net"]["edits"][1]}, {1})
-            if quick in text:
-                self.assertLess(time.time() - self.began, 3)
+        if self.changed():
+            self.assertLess(time.time() - self.began, 3)
         for dial, master, number in ((9, self.second, 31665), (5000777, self.second, 777), (91, self.master, 91), (31665, self.master, 31665)):
             host.sendto(dmrd(1234567, dial), gate)
             self.assertEqual(self.heard(master), number, dial)
@@ -2202,6 +2309,30 @@ class RealGateway(Base):
         self.assertEqual((self.master.seen, self.second.seen), ([], []))
         self.assertEqual(self.arrives(host, dmrd(3112345, 31665), self.second), (3112345, 9, False))
         self.assertEqual(self.arrives(host, dmrd(3112345, 777), self.second), (3112345, 5000777, False))
+
+    def changed(self):
+        for name, edits in self.m.PROGRAMS["net"]["edits"]:
+            source = os.path.join(os.path.dirname(GATEWAY), name)
+            if not os.path.isfile(source) or any(new and new not in read(source) for _old, new in edits):
+                return False
+        return True
+
+    def test_a_name_that_is_not_found_leaves_the_other_networks_alone(self):
+        if not self.changed():
+            self.skipTest("this DMRGateway was built without the tool's changes")
+        host, gate = self.gateway(WORD, lost=True)
+        lost = "TGIF, Could not lookup the address of the master"
+        self.until(lambda: any(lost in line for line in self.lines) and self.m.WATCH.nets.get("BrandMeister", {}).get("state") == "ok")
+        self.assertEqual(self.m.WATCH.nets["TGIF"]["text"], self.m.NAME_SAYS)
+        for number in (91, 3100):
+            host.sendto(dmrd(1234567, number), gate)
+            self.assertEqual(self.heard(self.master), number)
+            time.sleep(1.3)
+            self.assertEqual(self.arrives(host, dmrd(3112345, number), self.master), (3112345, number, False))
+        self.until(lambda: sum(lost in line for line in self.lines) == 2)
+        self.assertIsNone(self.gate_run.poll())
+        self.gate_run.terminate()
+        self.assertEqual(self.gate_run.wait(10), 0)
 
     def test_a_busy_network_that_is_not_in_use_takes_nothing_from_the_one_that_is(self):
         host, gate = self.gateway(WORD, pick=("TGIF", "9050"))
