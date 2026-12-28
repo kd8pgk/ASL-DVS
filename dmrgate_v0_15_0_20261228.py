@@ -261,6 +261,7 @@ LISTS_KEEP_SEC = 7 * 24 * 3600
 LINE_TEST_BYTES = 65536
 SOURCE_RE = re.compile(r"(?:^|/)(?:Makefile[^/]*|[^/]+\.(?:c|cc|cpp|h|hpp|inc|mk))$")
 REFUSED_RE = re.compile(r"not our ref|epository .*not found|not a git repository|does not appear to be a git|unknown (?:switch|option)|\.lock': File exists|loose object .*corrupt|object file .* is empty|bad object|No space left"
+                        r"|(?:error|fatal): [^\n]*objects/pack/"
                         r"|enough free space|Unable to locate package|no installation candidate|unmet dependencies|404 +Not Found|Could not get lock")
 KEPT = "%s could not be downloaded. What has arrived is kept. Press %s to carry on."
 
@@ -3800,7 +3801,8 @@ def source_pieces(job, prog, src):
 
     def lacking():
         code, out, _why_ = job.read([*git, "rev-list", "--objects", "--missing=print", "--no-object-names", commit], builder=True)
-        return None if code else {line[1:] for line in out.splitlines() if line.startswith("?")}
+        gone = {line[1:] for line in out.splitlines() if line.startswith("?")}
+        return None if code or commit in gone else gone
     if lacking() is None:
         get(GitProgress(), "--depth", "1", "origin", commit)
     code, out, why = job.read([*git, "ls-tree", "-r", "-z", commit, "--", folder or "."], builder=True)
