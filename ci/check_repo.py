@@ -40,6 +40,9 @@ NULLREADER_REFLOW_LOG = "changelogs/nullreader_reflow_android.md"
 LASTHEARD_ANDROID_DIR = "lastheard-android/"
 LASTHEARD_ANDROID_GRADLE = "lastheard-android/app/build.gradle.kts"
 LASTHEARD_ANDROID_LOG = "changelogs/lastheard_android.md"
+DMRGATE_ANDROID_DIR = "dmrgate-android/"
+DMRGATE_ANDROID_GRADLE = "dmrgate-android/app/build.gradle.kts"
+DMRGATE_ANDROID_LOG = "changelogs/dmrgate_android.md"
 DESKTOP_DIR = "desktop/"
 DESKTOP_PACKAGE = "desktop/package.json"
 DESKTOP_LOG = "changelogs/nodecontroller_desktop.md"
@@ -170,7 +173,11 @@ KT_COPIES = (
     ("nullbrowser-android/" + KT_SRC + "nullbrowser/Bytes.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/Bytes.kt"),
     ("nullreader-android/" + KT_SRC + "nullreader/ClosedProvider.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/ClosedProvider.kt"),
     ("nullreader-reflow-android/" + KT_SRC + "nullreader/reflow/ClosedProvider.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/ClosedProvider.kt"),
+    ("dmrgate-android/" + KT_SRC + "dmrgate/SplashActivity.kt", "lastheard-android/" + KT_SRC + "lastheard/SplashActivity.kt"),
+    ("dmrgate-android/" + KT_SRC + "dmrgate/NodesActivity.kt", "lastheard-android/" + KT_SRC + "lastheard/NodesActivity.kt"),
+    ("dmrgate-android/" + KT_SRC + "dmrgate/Node.kt", "lastheard-android/" + KT_SRC + "lastheard/Node.kt"),
 )
+KT_OWN = {"dmrgate-android/" + KT_SRC + "dmrgate/Node.kt": (('PREFS = "dmrgate"', 'PREFS = "lastheard"'), ("DEFAULT_PORT = 8988", "DEFAULT_PORT = 8992"))}
 FILE_COPIES = (
     ("nullreader-reflow-android/app/src/main/assets/engine/reflow.js", "nullreader/ui/reflow.js"),
     ("nullreader-reflow-android/app/src/main/assets/pdfjs/MANIFEST.json", "nullreader/ui/vendor/pdfjs/MANIFEST.json"),
@@ -178,6 +185,14 @@ FILE_COPIES = (
     ("nullreader/ui/chrome.css", "nulldownloader/ui/chrome.css"),
     ("nullbrowser/ui/chrome.js", "nulldownloader/ui/chrome.js"),
     ("nullbrowser/ui/chrome.css", "nulldownloader/ui/chrome.css"),
+    ("dmrgate-android/app/src/main/res/layout/activity_nodes.xml", "lastheard-android/app/src/main/res/layout/activity_nodes.xml"),
+    ("dmrgate-android/app/src/main/res/layout/activity_splash.xml", "lastheard-android/app/src/main/res/layout/activity_splash.xml"),
+    ("dmrgate-android/app/src/main/res/layout/activity_viewer.xml", "lastheard-android/app/src/main/res/layout/activity_viewer.xml"),
+    ("dmrgate-android/app/src/main/res/layout/dialog_node.xml", "lastheard-android/app/src/main/res/layout/dialog_node.xml"),
+    ("dmrgate-android/app/src/main/res/layout/row_node.xml", "lastheard-android/app/src/main/res/layout/row_node.xml"),
+    ("dmrgate-android/app/src/main/res/values/colors.xml", "lastheard-android/app/src/main/res/values/colors.xml"),
+    ("dmrgate-android/app/src/main/res/xml/network_security_config.xml", "lastheard-android/app/src/main/res/xml/network_security_config.xml"),
+    ("dmrgate-android/app/src/main/res/xml/data_extraction_rules.xml", "lastheard-android/app/src/main/res/xml/data_extraction_rules.xml"),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")
@@ -859,7 +874,10 @@ def check_kt_copies():
     for copy, ref in KT_COPIES:
         if not (os.path.isfile(copy) and os.path.isfile(ref)):
             continue
-        if kt_body(read(copy)) != kt_body(read(ref)):
+        body = kt_body(read(copy))
+        for own, theirs in KT_OWN.get(copy, ()):
+            body = body.replace(own, theirs)
+        if body != kt_body(read(ref)):
             fail(f"{copy}: differs from {ref} (apart from the package line); the copy is kept exact, so change both (CLAUDE.md)")
 
 
@@ -1065,6 +1083,7 @@ def main():
     check_android_app(base, added + modified + deleted, NULLREADER_ANDROID_DIR, NULLREADER_ANDROID_GRADLE, NULLREADER_ANDROID_LOG)
     check_android_app(base, added + modified + deleted, NULLREADER_REFLOW_DIR, NULLREADER_REFLOW_GRADLE, NULLREADER_REFLOW_LOG)
     check_android_app(base, added + modified + deleted, LASTHEARD_ANDROID_DIR, LASTHEARD_ANDROID_GRADLE, LASTHEARD_ANDROID_LOG)
+    check_android_app(base, added + modified + deleted, DMRGATE_ANDROID_DIR, DMRGATE_ANDROID_GRADLE, DMRGATE_ANDROID_LOG)
     check_desktop(base, [p for p in added + modified + deleted if not p.startswith("desktop/node_modules/")])
     check_nullbrowser(base, [p for p in added + modified + deleted if not p.startswith("nullbrowser/node_modules/")])
     check_downloader(base, [p for p in added + modified + deleted if not p.startswith("nulldownloader/node_modules/")])

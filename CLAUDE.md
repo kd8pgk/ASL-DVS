@@ -1307,6 +1307,38 @@
   exists first):
   `https://github.com/kd8pgk/ASL-DVS/releases/download/lastheard-android-vX.Y.Z/LastHeardMobile-X.Y.Z.apk`
 
+## Gateway Mobile (`dmrgate-android/`)
+
+- **Gateway Mobile** is a small Android client for DMR_1701_Gateway
+  (`dmrgate_v*.py`), built from Last Heard Mobile, Kotlin/Gradle in its own
+  top-level folder. Package `io.github.kd8pgk.dmrgate` (never changes), its own
+  `app/debug.keystore` (committed, not shared). Not on the stable/testing
+  channels.
+- **The gateway's page draws the phone layout,** not the app: it looks for
+  `GatewayApp/` in the user agent (`phone` in the page, 0.11.0). Three tabs along
+  the bottom: Gateway (On the air now with Transmit off, Favorites), Last Heard
+  (the Last heard card) and Edit (the same as on the dashboard). A new card on
+  those tabs is checked at phone size (`PHONE_JS` in `ci/test_dmrgate.py`).
+- **Back** asks the page (`window.gatewayBack`): true means that the page used it.
+  An older gateway has no such function, and the app goes back by itself.
+- No sound, no microphone, only the `INTERNET` permission. A gateway is a name, an
+  address, a port (8988) and HTTPS; its certificate is trusted by its SHA-256
+  fingerprint, only for its own origin. Only `http`/`https` links leave the app.
+- **Copies:** `SplashActivity.kt`, `NodesActivity.kt`, `Node.kt` (its own port and
+  settings name, `KT_OWN`), the layouts, colors and XML rules are exact copies of
+  Last Heard Mobile's (`KT_COPIES` and `FILE_COPIES` in `ci/check_repo.py`). Change
+  both in the same pull request.
+- **Version** is `appVersion` (`X.Y.Z`) in `dmrgate-android/app/build.gradle.kts`;
+  any change raises it and adds an entry at the top of
+  `changelogs/dmrgate_android.md` with its "Current version" line updated
+  (`check_android_app`). No comments in its Kotlin or Gradle files; no libraries
+  beyond the Kotlin standard library (and JUnit for tests).
+- The `dmrgate-android` workflow builds, tests and lints every change and, on
+  `main`, publishes a pre-release `dmrgate-android-vX.Y.Z`.
+- **After a build is merged, post its APK download link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/dmrgate-android-vX.Y.Z/GatewayMobile-X.Y.Z.apk`
+
 ## Workflow
 
 - **A request for a go is in bold** (the owner's rule, 2026-12-26). When work

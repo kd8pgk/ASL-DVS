@@ -3078,6 +3078,87 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+PHONE_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], sizes: {}, back: [] };
+  const open = async (width, height, app, state) => {
+    const page = await (await browser.newContext({ viewport: { width, height }, userAgent: "Mozilla/5.0 (Linux; Android 15)" + (app ? " GatewayApp/0.1.0" : "") })).newPage();
+    page.setDefaultTimeout(9000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    if (state) await page.route("**/api/status", (r) => r.fulfill({ json: state }));
+    await page.goto(input.url);
+    await page.waitForSelector("#favs .fav");
+    return page;
+  };
+  const shown = (page) => page.evaluate(() => {
+    const seen = (q) => [...document.querySelectorAll(q)].filter((n) => n.getClientRects().length);
+    return { tabs: seen("nav button").map((n) => n.textContent), cards: seen("main section h2, #air").map((n) => n.id === "air" ? "air" : n.textContent), buttons: seen("#p-gateway button:not(.fav)").map((n) => n.textContent) };
+  });
+  const fits = (page) => page.evaluate(() => {
+    const nav = document.querySelector("nav").getBoundingClientRect(), panel = document.querySelector(".panel:not([hidden])"), at = panel.getBoundingClientRect(), wide = [...panel.querySelectorAll("button,input,select")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.left < -0.5 || b.right > innerWidth + 0.5); }).length;
+    if ([...panel.children].some((n) => getComputedStyle(n).overflowY === "hidden" && n.scrollHeight > n.clientHeight + 1)) return "cut off: " + panel.id;
+    return [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight, wide, Math.round(innerHeight - nav.bottom), at.bottom <= nav.top + 1];
+  });
+  const back = (page) => page.evaluate(() => window.gatewayBack());
+  const plain = async () => {
+    const page = await open(390, 844, false);
+    out.plain = await shown(page);
+    out.plainBack = await page.evaluate(() => [typeof window.gatewayBack, document.querySelector("#air #txoff") === null, document.documentElement.className]);
+  };
+  const size = async (width, height, state) => {
+    const page = await open(width, height, true, state), got = [];
+    for (const tab of ["gateway", "heard", "edit"]) { await page.click("#tab-" + tab); await page.waitForTimeout(120); got.push(await fits(page)); }
+    await page.click("#tab-gateway");
+    const last = page.locator("#favs .fav").nth(9);
+    await last.scrollIntoViewIfNeeded();
+    got.push(await last.evaluate((n) => { const b = n.getBoundingClientRect(), nav = document.querySelector("nav").getBoundingClientRect(); return b.top >= 0 && b.bottom <= nav.top + 1; }));
+    await page.click("#toff", { trial: true });
+    await page.click("#txoff", { trial: true });
+    out.sizes[width + "x" + height + (state ? " with a warning" : "")] = got;
+  };
+  const phone = async () => {
+    const page = await open(390, 844, true);
+    out.gateway = await shown(page);
+    out.off = await page.evaluate(() => document.querySelector("#air #txoff").textContent);
+    out.back.push(await back(page));
+    await page.click("#tab-heard");
+    out.heard = await shown(page);
+    out.back.push(await back(page), await page.getAttribute("#tab-gateway", "aria-selected"));
+    await page.click("#tab-edit");
+    await page.waitForSelector("#idfacts dd");
+    out.edit = (await shown(page)).cards;
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.waitForSelector("nav", { state: "hidden" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForSelector("nav", { state: "visible" });
+    await page.locator("#nets .slot .n").nth(1).fill("Not saved");
+    await page.click("#ereload");
+    await page.waitForSelector("#ask[open]");
+    out.back.push(await back(page), await page.evaluate(() => document.querySelector("#ask").open));
+    await page.click('[data-fold="fbody"]');
+    await page.locator("[data-file]").first().click();
+    await page.waitForSelector("#uf-overlay:not([hidden])");
+    out.back.push(await back(page));
+    await page.waitForSelector("#uf-overlay", { state: "hidden" });
+    out.back.push(await back(page), await back(page), await page.textContent("#toast"), await back(page));
+  };
+  const words = async (state, i) => {
+    const page = await open(390, 844, true, state);
+    await page.waitForFunction(() => document.querySelector("#next").textContent || document.querySelector("#pend").textContent);
+    out.words[i] = await page.evaluate(() => [document.querySelector("#next").textContent, document.querySelector("#pend").textContent, document.querySelector("#lost").hidden]);
+  };
+  out.words = [];
+  await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), ...input.states.map(words)]);
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+"""
 UPDATES_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -3266,6 +3347,49 @@ class Page(Web):
         self.assertEqual({width: got for width, got in out["spill"].items() if got[0] > 0 or got[1]}, {})
         self.assertEqual(out["daily"], "The lists stay as they are until you press Update.")
         self.assertEqual(out["air"], ["Dana, Hartford, Connecticut", "KA1QRM"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_phone_app(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.save_favs({"favs": [{"num": "91", "net": "BrandMeister", "label": "Worldwide"}]})
+        running = {name: {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True} for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
+        self.m.units_state = lambda: running
+        self.m.Watch.read = lambda watch, args: None
+        self.m.find_radio = lambda: {"dev": "ttyACM0", "port": "/dev/ttyACM0", "product": "x"}
+        fine = self.m.status_view()
+        self.assertEqual(fine["next"], "")
+        bad = dict(fine, nets=[dict(net, state="bad", text=self.m.DROPS_SAYS) if net["name"] == "TGIF" else net for net in fine["nets"]])
+        missing = dict(fine, next=self.m.next_step(dict(self.m.settings_now(), radio=dict(self.m.settings_now()["radio"], call="")), {"running": False}, True, True, {}, ""))
+        empty = dict(fine, next=self.m.next_step(self.m.settings_now(), {"running": False}, False, True, {}, ""))
+        self.m.tune({"net": "TGIF", "tg": "9050"})
+        picked = self.m.status_view()
+        self.m.tune({"off": True})
+        off = self.m.status_view()
+        self.assertEqual([bool(state["next"]) for state in (bad, missing, empty, picked, off)], [False, True, True, False, False])
+        self.assertEqual([state["tune"]["pending"] for state in (picked, off)], [True, True])
+        lost = dict(fine, lost={"at": time.time() - 9, "secs": 1.1})
+        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "Radio", "System", "Edit"])
+        self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Through this gateway"])
+        self.assertEqual(out["plain"]["buttons"], ["Disconnect", "Connect", "Save", "Start", "Transmit off"])
+        self.assertEqual(out["plainBack"], ["undefined", True, ""])
+        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites"], "buttons": ["Transmit off", "Disconnect", "Connect"]})
+        self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
+        self.assertEqual(out["edit"], ["BrandMeister", "TGIF", "Copy from your node", "User IDs and servers", "Config files"])
+        self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
+        for size, got in out["sizes"].items():
+            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True], size)
+        desk = " That is on the dashboard, in a web browser."
+        self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS + desk)
+        self.assertEqual(out["words"][1][0], "Add your call sign to go on the air. The call sign and DMR ID are set on the dashboard, in a web browser.")
+        self.assertEqual(out["words"][2][0], "Press Install on the Radio tab to build the two hotspot programs." + desk)
+        self.assertEqual(out["words"][3][1], "TG 9050 on TGIF is picked. Connect again, or key up once on TG 9, to start it.")
+        self.assertRegex(out["words"][4][1], r"Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect")
+        self.assertRegex(out["words"][5][0], r"^The DM-1701 lost your handheld's signal at [0-9: APM]+, after 1\.1 seconds\. If it is near the DM-1701, use its lowest power or move it farther away\.$")
+        self.assertEqual((out["words"][5][1:], len(out["sizes"])), (["", True], 7))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_updates_card(self):

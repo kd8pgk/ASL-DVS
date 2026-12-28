@@ -1,8 +1,8 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_10_1_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_11_1_20261228.py`. Newest entries first.
 
-## 0.10.1 (2026-12-28)
+## 0.11.1 (2026-12-28)
 
 A warning when the DM-1701 loses the handheld's signal in the middle of a call.
 
@@ -18,7 +18,25 @@ A warning when the DM-1701 loses the handheld's signal in the middle of a call.
 - The signal path marks the handheld in amber with "Signal lost", and **Last call** in the
   DM-1701 card says "signal lost" too.
 - **Copy all** says after how many seconds the signal was lost.
+- In Gateway Mobile, the line at the top of the screen says it, in fewer words.
 - No new build of the hotspot programs is needed.
+
+## 0.11.0 (2026-12-28)
+
+A phone layout for Gateway Mobile, the new Android app (`dmrgate-android/`). In a web
+browser nothing changes.
+
+- When the app opens the page, the tabs are **Gateway**, **Last Heard** and **Edit**, along the
+  bottom of the screen. Radio and System stay on the dashboard, in a web browser.
+- **Gateway** shows On the air now and Favorites only. **Transmit off** is on the On the air now
+  card. The favorites fill the rest of the screen and scroll in place. Save is left out (add
+  favorites on the Edit tab), and so is Start: connect again to repeat the key-up.
+- A line at the top says what is wrong, for example a network that is not signed in, since the
+  signal path is not shown. On the Last Heard tab it names a network whose list can't be read.
+- **Last Heard** shows the Last heard card, with its heading and Pause always in view.
+- **Edit** has the same cards in the same order. The tabs make room while the keyboard is open.
+- The phone's Back button closes an open box or file first, then goes to the Gateway tab, and
+  asks once more before it leaves favorites that are not saved.
 
 ## 0.10.0 (2026-12-28)
 
