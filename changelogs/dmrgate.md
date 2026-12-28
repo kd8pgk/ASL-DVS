@@ -1,6 +1,56 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_7_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_8_0_20261228.py`. Newest entries first.
+
+## 0.8.0 (2026-12-28)
+
+A **Config files** card at the bottom of the Edit tab, a Save button under each list of
+favorites, a Pause button on the Last heard card, Node Controller's colors in the
+Favorites card, and a Disconnect that works during a call.
+
+- **Edit the gateway's files from the page.** Press Show on the card, then Edit next to
+  `DMRGateway.ini`, `MMDVM-Host.ini` or `dmrgate.json`. The file opens in a full window,
+  as in SysMon's ASL-DVS tab, with Find, Save, Copy, Reload and Close.
+- **Your changes last.** The gateway writes both `.ini` files again after each pick or
+  save. Lines you change, add or remove are now kept and put back each time. A line of a
+  network stays with that network. If you later change the same setting on the page, the
+  page's value counts and your line ends; the page log says so.
+- The card shows how many lines are changed by hand in each file, and **Undo my changes**
+  puts the page's own lines back.
+- **Saving restarts the hotspot** if the file changed, and asks first.
+- **A mistake is not saved.** The message names the line and the editor goes to it.
+  `dmrgate.json` is checked like the page's own forms. A file that changed after you
+  opened it is not written over.
+- Three things are refused, with the place to change them: a network's Name, adding or
+  leaving out a network in `DMRGateway.ini`, and the radio's port, which the page finds by
+  itself. Comments are not kept in the `.ini` files.
+- The files show the hotspot passwords, so they open only when you are logged in.
+- **Each list of favorites has its own Save button.** It does the same as the one in the
+  bar: one press saves the favorites of all networks.
+- **Pause and Resume on the Last heard card**, as in Last Heard. Pause holds the list
+  still so you can read it or press a talkgroup, and counts the new calls beside the
+  button. Resume shows the newest list at once. Switching between My talkgroups and
+  Everything resumes too. The Networks card goes on updating while the list is held.
+- **Favorites card: the colors are Node Controller's.** The talkgroup you selected is
+  blue with a bar at its left edge. While someone is talking on it, the row is amber and
+  its name is gold.
+- **Disconnect works while someone is talking.** One press now does two things. This Pi
+  stops playing the networks at once, and it stays silent after a restart too, even when
+  the network goes on sending the talkgroup. Then the page sends the disconnect (a call to
+  TG 4000) to the network by itself, also in the middle of a call. Before, it had to wait
+  for silence and for a press of Start.
+- The Pi plays again when you pick a talkgroup, or key up on one with the handheld.
+- **Start sends the disconnect before the new talkgroup**, as Node Controller does before
+  it tunes, so the old talkgroup is let go first.
+- **Start no longer waits for a call on another talkgroup to end**, so a new pick gets you
+  off a busy one. It still waits while somebody talks on the talkgroup you picked.
+- A talkgroup that is set as static on the network's own website comes back when you use
+  that network again. Take it off there.
+- **Fixed: the Favorites card kept its old list** when the favorites or networks were
+  changed in another window or on another device. Every open page now follows within a few
+  seconds. Changes you have not saved yet are kept.
+- The page log names the network that was saved.
+- No new build of the hotspot programs is needed.
 
 ## 0.7.0 (2026-12-28)
 

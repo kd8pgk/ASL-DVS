@@ -30,9 +30,10 @@ from collections import OrderedDict, deque
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import zip_longest
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -1622,7 +1623,7 @@ def default_settings():
             "nets": [bm_net()],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": [], "open": "", "node_skip": []}
+            "tunes": [], "open": "", "node_skip": [], "edits": []}
 
 
 def _text(value, limit=200):
@@ -1795,7 +1796,39 @@ def clean_tune(raw):
     return {"net": _text(raw.get("net"), 24), "tg": check_tg(raw.get("tg")), "at": raw["at"]}
 
 
-def clean_settings(raw):
+NET_HEAD = "DMR Network "
+EDITS_MAX = 200
+INI_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}")
+INI_PART = re.compile(r"[A-Za-z][A-Za-z0-9_ .:-]{0,299}")
+INI_MANY = re.compile(r"Rewrite|^PassAll")
+INI_FIXED = {(HOST_INI, "UARTPort"): "The page finds the radio's port by itself, so UARTPort can't be changed here.",
+             (NET_INI, "Name"): "The page knows a network by its Name in this file. Rename the network on its card instead."}
+
+
+def line_mark(value):
+    return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def ini_value(value):
+    return isinstance(value, str) and len(value) <= 200 and value.isprintable() and value == value.strip()
+
+
+def clean_edit(raw):
+    row = {key: raw.get(key) for key in ("file", "part", "key", "was", "now")} if isinstance(raw, dict) else dict.fromkeys(("file", "part", "key", "was", "now"))
+    if (row["file"] not in (HOST_INI, NET_INI) or not isinstance(row["part"], str) or not INI_PART.fullmatch(row["part"]) or
+            not isinstance(row["key"], str) or not INI_KEY.fullmatch(row["key"]) or not isinstance(row["was"], str) or
+            not re.fullmatch(r"([0-9a-f]{16})?", row["was"]) or not (ini_value(row["now"]) or (row["now"] is None and row["was"]))):
+        raise SettingsError("it does not hold a changed line")
+    if (row["file"], row["key"]) in INI_FIXED:
+        raise SettingsError(INI_FIXED[row["file"], row["key"]])
+    return row
+
+
+def left_out(where, exc, what="left out"):
+    log_event("Settings: %s was %s: %s" % (where, what, exc), "warn")
+
+
+def clean_settings(raw, say=left_out):
     out = default_settings()
     if not isinstance(raw, dict):
         return out
@@ -1810,14 +1843,14 @@ def clean_settings(raw):
         try:
             out["radio"] = check_radio({key: have[key]}, out["radio"])
         except SettingsError as exc:
-            log_event("Settings: radio.%s was left at its default: %s" % (key, exc), "warn")
+            say("radio.%s" % key, exc, "left at its default")
     if isinstance(raw.get("bm"), dict) and "nets" not in raw:
         raw = dict(raw, nets=[dict(bm_net(), address=raw["bm"].get("server"), password=raw["bm"].get("password"))])
     if isinstance(raw.get("nets"), list):
         plain = [server_of(net) for net in raw["nets"] if isinstance(net, dict) and net.get("prefix") == 0]
         raw = dict(raw, nets=[dict(net, prefix=0) if isinstance(net, dict) and server_of(net) in plain else net for net in raw["nets"]])
     for part, put in (("nets", lambda item: put_net(out["nets"], item)), ("favs", lambda item: put_fav(out["favs"], out["nets"], item)),
-                      ("tunes", lambda item: out["tunes"] + [clean_tune(item)])):
+                      ("tunes", lambda item: out["tunes"] + [clean_tune(item)]), ("edits", lambda item: (out["edits"] + [clean_edit(item)])[:EDITS_MAX])):
         if not isinstance(raw.get(part), list):
             continue
         out[part] = []
@@ -1825,7 +1858,7 @@ def clean_settings(raw):
             try:
                 out[part] = put(item)
             except SettingsError as exc:
-                log_event("Settings: one of the %s was left out: %s" % (part, exc), "warn")
+                say("one of the %s" % part, exc)
     names = [net["name"] for net in out["nets"]]
     out["favs"] = [fav for fav in out["favs"] if fav["net"] in names]
     out["tunes"] = out["tunes"][-TUNES_KEPT:]
@@ -1917,14 +1950,21 @@ KEY_VOICE = ["b9e881526173002a6bb9e881526%s173002a6bb9e881526173002a6b" % mid fo
 KEY_FRAMES = [(kind, bytes.fromhex(frame)) for kind, frame in [(0x21, KEY_HEAD)] + list(zip((0x10, 1, 2, 3, 4, 5), KEY_VOICE)) * 3 + [(0x22, KEY_TAIL)]]
 
 
-def key_up(settings):
-    top = int(settings["radio"]["id"]).to_bytes(3, "big") + (9).to_bytes(3, "big") + int(hotspot_id(settings)).to_bytes(4, "big")
+def key_up(settings, number=9):
+    top = int(settings["radio"]["id"]).to_bytes(3, "big") + number.to_bytes(3, "big") + int(hotspot_id(settings)).to_bytes(4, "big")
     stream = os.urandom(4)
     with HOTSPOT_LOCK, socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP) as sock:
         for count, (kind, frame) in enumerate(KEY_FRAMES):
             data = b"DMRD" + bytes([count]) + top + bytes([0x80 | kind]) + stream + frame + bytes(2)
             sock.sendto(struct.pack("!4H", HOST_UDP, GATE_UDP, 8 + len(data), 0) + data, ("127.0.0.1", 0))
             time.sleep(0.06)
+
+
+def held_off(settings, pick, now):
+    if not now or now["way"] == "in":
+        return bool(now)
+    on = place(settings, now["to"], now["at"])
+    return pick["tg"] != OFF_TG and (on["net"], on["tg"]) == (pick["net"], pick["tg"])
 
 
 def key_pick(pick):
@@ -1948,9 +1988,12 @@ def key_pick(pick):
             return 409, "Nothing was sent: %s is not signed in yet. Try again when its dot is green." % net
         WATCH.hurry()
         time.sleep(1)
-    if seen["now"]:
+    if held_off(settings, pick, seen["now"]):
         return 409, "Someone is talking. Press Start again when they stop."
     try:
+        if pick["tg"] != OFF_TG and not pick["tg"].endswith("#"):
+            key_up(settings, find_net(settings["nets"], net)["prefix"] * 1000000 + int(OFF_TG))
+            time.sleep(0.4)
         key_up(settings)
     except OSError as exc:
         log_event("Start: the key-up could not be sent: %s" % exc, "err")
@@ -1982,6 +2025,10 @@ def tune_now(settings):
     if settings["tunes"] and find_net(used_nets(settings), settings["tunes"][-1]["net"]):
         return settings["tunes"][-1]
     return {"net": "", "tg": "", "at": 0}
+
+
+def silent(settings):
+    return tune_now(settings)["tg"] == OFF_TG and not settings["open"]
 
 
 def open_net(settings):
@@ -2042,13 +2089,16 @@ def freq_hz(settings):
     return int(Decimal(settings["radio"]["freq"]) * 1000000)
 
 
-def mmdvm_ini(settings, port):
+INI_HEAD = "# Written by DMR_1701_Gateway from its settings page. Changes here are replaced.\n"
+
+
+def host_sections(settings, port):
     r = settings["radio"]
     hz = freq_hz(settings)
     off = [(name, [("Enable", 0)]) for name in ("Transparent Data", "D-Star", "DMR Trunking", "System Fusion", "P25", "NXDN",
                                                  "POCSAG", "FM", "D-Star Network", "System Fusion Network", "P25 Network",
                                                  "NXDN Network", "POCSAG Network", "FM Network", "Lock File", "Remote Control")]
-    return "# Written by DMR_1701_Gateway from its settings page. Changes here are replaced.\n" + _ini([
+    return [
         ("General", [("Callsign", r["call"]), ("Id", hotspot_id(settings)), ("Timeout", r["limit"]), ("Duplex", 0),
                      ("RFModeHang", 10), ("NetModeHang", 3), ("Daemon", 0)]),
         ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
@@ -2060,7 +2110,7 @@ def mmdvm_ini(settings, port):
                  ("DumpTAData", 0), ("CallHang", 3), ("TXHang", 4)]),
         ("DMR Network", [("Enable", 1), ("LocalAddress", "127.0.0.1"), ("LocalPort", HOST_UDP),
                          ("GatewayAddress", "127.0.0.1"), ("GatewayPort", GATE_UDP), ("Jitter", 360), ("Slot1", 0), ("Slot2", 1), ("ModeHang", 3), ("Debug", 0)]),
-    ] + off)
+    ] + off
 
 
 def net_rules(net, names, tune, quiet):
@@ -2081,15 +2131,15 @@ def net_sections(settings):
     in_use = open_net(settings)
     for n, ((net, names), tag) in enumerate(zip(links, link_tags(links)), 1):
         host, _, port = net["address"].rpartition(":")
-        out.append(("DMR Network %d" % n, [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + net_rules(net, names, tune_now(settings), in_use not in ["", *names]) +
+        out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + net_rules(net, names, tune_now(settings), silent(settings) or in_use not in ["", *names]) +
                     [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)]))
     return out
 
 
-def gateway_ini(settings):
+def gateway_sections(settings):
     r = settings["radio"]
     hz = freq_hz(settings)
-    return "# Written by DMR_1701_Gateway from its settings page. Changes here are replaced.\n" + _ini([
+    return [
         ("General", [("Id", hotspot_id(settings)), ("Timeout", 10), ("RFTimeout", 10), ("NetTimeout", 7),
                      ("RptAddress", "127.0.0.1"), ("RptPort", HOST_UDP), ("LocalAddress", "127.0.0.1"),
                      ("LocalPort", GATE_UDP), ("RuleTrace", 0), ("Daemon", 0), ("Debug", 0)]),
@@ -2105,7 +2155,210 @@ def gateway_ini(settings):
         ("MQTT", [("Address", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", "dmr-gateway")]),
         ("Dynamic TG Control", [("Enable", 0)]),
         ("Remote Commands", [("Enable", 0)]),
-    ])
+    ]
+
+
+def ini_page(name, settings, port=None):
+    if name == HOST_INI:
+        return [(head, head, rows) for head, rows in host_sections(settings, port or _last_port())]
+    nets = iter(net_links(settings))
+    return [(head, NET_HEAD + server_of(next(nets)[0]) if head.startswith(NET_HEAD) else head, rows) for head, rows in gateway_sections(settings)]
+
+
+def edit_rows(rows, edit):
+    at = [n for n, (key, _value) in enumerate(rows) if key == edit["key"]]
+    if edit["was"]:
+        hit = next((n for n in at if line_mark(rows[n][1]) == edit["was"]), None)
+        if hit is None:
+            return False
+        rows[hit:hit + 1] = [(edit["key"], edit["now"])] if edit["now"] is not None else []
+        return True
+    if at and not INI_MANY.search(edit["key"]):
+        return False
+    rows.insert(at[-1] + 1 if at else len(rows), (edit["key"], edit["now"]))
+    return True
+
+
+def with_edits(name, page, edits):
+    mine = [edit for edit in edits if edit["file"] == name]
+    parts = [(head, part, [(key, str(value)) for key, value in rows]) for head, part, rows in page]
+    for edit in mine:
+        if edit["part"] not in [part for _head, part, _rows in parts] and not (name == NET_INI and edit["part"].startswith(NET_HEAD)):
+            parts.append((edit["part"], edit["part"], []))
+    used = [edit for _head, part, rows in parts for edit in mine if edit["part"] == part and edit_rows(rows, edit)]
+    return [(head, rows) for head, _part, rows in parts if rows], used
+
+
+def mmdvm_ini(settings, port):
+    return INI_HEAD + _ini(with_edits(HOST_INI, ini_page(HOST_INI, settings, port), settings["edits"])[0])
+
+
+def gateway_ini(settings):
+    return INI_HEAD + _ini(with_edits(NET_INI, ini_page(NET_INI, settings), settings["edits"])[0])
+
+
+def edits_known(settings):
+    known = [NET_HEAD + server_of(net) for net in settings["nets"] if net["password"]]
+    return [edit for edit in settings["edits"] if edit["file"] != NET_INI or not edit["part"].startswith(NET_HEAD) or edit["part"] in known]
+
+
+def edits_away(settings):
+    here = [part for _head, part, _rows in ini_page(NET_INI, settings)]
+    return [edit for edit in edits_known(settings) if edit["file"] == NET_INI and edit["part"].startswith(NET_HEAD) and edit["part"] not in here]
+
+
+def edits_now(settings):
+    edits = edits_known(settings)
+    if not edits or settings_missing(settings):
+        return edits
+    held = edits_away(settings)
+    for name in (NET_INI, HOST_INI):
+        held = held + with_edits(name, ini_page(name, settings), edits)[1]
+    return [edit for edit in edits if edit in held]
+
+
+def ini_read(text):
+    parts, rows = OrderedDict(), None
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line[0] == "[":
+            head = line[1:-1].strip()
+            if line[-1] != "]" or not INI_PART.fullmatch(head):
+                raise SettingsError("Line %d is not a [section]." % n)
+            rows = parts.setdefault(head, [])
+            continue
+        key, eq, value = (piece.strip() for piece in line.partition("="))
+        if not eq or not INI_KEY.fullmatch(key):
+            raise SettingsError("Line %d is not a Name=value line." % n)
+        if rows is None:
+            raise SettingsError("Line %d comes before the first [section]." % n)
+        if not ini_value(value):
+            raise SettingsError("Line %d is too long, or holds a character that can't be used." % n)
+        rows.append((key, value))
+    return parts
+
+
+def beyond(rows, other):
+    left = list(other)
+    out = []
+    for row in rows:
+        if row in left:
+            left.remove(row)
+        else:
+            out.append(row)
+    return out
+
+
+def ini_diff(name, page, text):
+    parts, edits = ini_read(text), []
+    for head, part, rows in page:
+        if part != head and not parts.get(head):
+            raise SettingsError("[%s] is a network on this page. To leave it out, turn it off on its card or remove it there." % head)
+        edits += line_diff(name, part, rows, parts.pop(head, []))
+    for head, rows in parts.items():
+        if name == NET_INI and head.startswith(NET_HEAD):
+            raise SettingsError("[%s] is not on this page. Press Add a network for a new one." % head)
+        edits += line_diff(name, head, [], rows)
+    if len(edits) > EDITS_MAX:
+        raise SettingsError("That changes too many lines. This page keeps %d." % EDITS_MAX)
+    return edits
+
+
+def line_diff(name, part, rows, typed):
+    out = []
+    for key in OrderedDict.fromkeys([key for key, _value in rows] + [key for key, _value in typed]):
+        old, new = [str(value) for k, value in rows if k == key], [value for k, value in typed if k == key]
+        if not INI_MANY.search(key):
+            new = new[-1:]
+        for was, now in zip_longest(beyond(old, new), beyond(new, old)):
+            out.append(clean_edit({"file": name, "part": part, "key": key, "was": "" if was is None else line_mark(was), "now": now}))
+    return out
+
+
+CONF_FILE = os.path.basename(CONF_PATH)
+FILE_MAX = 48000
+FILES = OrderedDict([(NET_INI, "The networks, their passwords and talkgroup rules"), (HOST_INI, "The radio: frequency, color code, power and time limit"),
+                     (CONF_FILE, "This page's own settings, favorites and passwords")])
+
+
+def file_text(name, settings):
+    if name == CONF_FILE:
+        return json.dumps(settings, indent=2, sort_keys=True) + "\n"
+    missing = settings_missing(settings)
+    if missing:
+        raise SettingsError("Add %s first. %s is written from your settings." % (_spell(missing), name))
+    return (gateway_ini(settings) if name == NET_INI else mmdvm_ini(settings, _last_port()))[len(INI_HEAD):]
+
+
+def file_changed(name, settings):
+    return len([edit for edit in settings["edits"] if edit["file"] == name])
+
+
+def files_view():
+    settings = settings_now()
+    return {"ok": True, "files": [{"name": name, "about": about, "path": ini_path(name), "exists": os.path.isfile(ini_path(name)),
+                                   "changed": file_changed(name, settings)} for name, about in FILES.items()]}
+
+
+def file_view(name):
+    if name not in FILES:
+        raise SettingsError("Pick a file from the list.")
+    settings = settings_now()
+    text = file_text(name, settings)
+    return {"ok": True, "name": name, "path": ini_path(name), "exists": os.path.isfile(ini_path(name)), "text": text, "mark": line_mark(text),
+            "changed": file_changed(name, settings)}
+
+
+def typed_settings(text):
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise SettingsError("Line %d: %s." % (exc.lineno, exc.msg)) from None
+    except (ValueError, RecursionError):
+        raise SettingsError("This is not a settings file.") from None
+    blank = default_settings()
+    for where, have, known in ("", raw, blank), ("server.", raw, blank["server"]), ("radio.", raw, blank["radio"]):
+        have = have.get(where[:-1]) if where and isinstance(have, dict) else have
+        if not isinstance(have, dict):
+            raise SettingsError("%s has to be a list of settings between { and }." % (where[:-1] or "The file"))
+        odd = [where + key for key in have if key not in known]
+        if odd:
+            raise SettingsError("%s is not a setting here." % odd[0][:60])
+        lost = [where + key for key in known if key not in have]
+        if lost:
+            raise SettingsError("%s is missing." % lost[0])
+        for key, value in known.items():
+            if isinstance(value, (bool, list)) and type(have[key]) is not type(value):
+                raise SettingsError("%s%s has to be %s." % (where, key, "true or false" if isinstance(value, bool) else "a list between [ and ]"))
+
+    def refuse(where, exc, _what=""):
+        raise SettingsError("Not saved, %s: %s" % (where, exc))
+    return clean_settings(raw, refuse)
+
+
+def file_save(body):
+    name, text, undo = _text(body.get("name"), 40), body.get("text"), body.get("undo") is True
+    if name not in FILES or (undo and name == CONF_FILE):
+        raise SettingsError("Pick a file from the list.")
+    if not undo and (not isinstance(text, str) or len(text) > FILE_MAX):
+        raise SettingsError("That is too long for this file.")
+
+    def edit(new):
+        if body.get("mark") != line_mark(file_text(name, new)):
+            raise SettingsError("This file changed after you opened it. Copy your changes, then press Reload.")
+        if name == CONF_FILE:
+            new.update(typed_settings(text))
+            return
+        kept = [row for row in new["edits"] if row["file"] != name]
+        new["edits"] = kept + ([] if undo else (edits_away(new) if name == NET_INI else []) + ini_diff(name, ini_page(name, new), text))
+    old = change_settings(edit)
+    log_event("Config files: %s %s" % (name, "put back" if undo else "saved"))
+    said = "Your changes in %s are undone." % name if undo else "Saved %s." % name
+    if not undo and name != CONF_FILE and re.search(r"^\s*[#;]", text, re.M):
+        said += " Comments are not kept in it."
+    return hotspot_apply(old, said)
 
 
 def ini_path(name):
@@ -3472,7 +3725,7 @@ def tune_view(settings, calls):
     tune = tune_now(settings)
     since = [call for call in calls if call["at"] >= tune["at"]]
     out = dict(spot(settings, tune["net"], tune["tg"]), pending=bool(tune["tg"]) and KEYED["at"] < tune["at"] and not any(call["to"] == "TG 9" for call in since))
-    out["off"] = tune["tg"] == OFF_TG
+    out.update(off=tune["tg"] == OFF_TG, silent=silent(settings))
     dialed = [call for call in since if call["way"] == "in"]
     out["dial"] = place(settings, dialed[-1]["to"], dialed[-1]["at"]) if dialed and dialed[-1]["to"] not in ("TG 9", "") else None
     keyed = [call for call in calls if call["way"] == "in" and call["to"]]
@@ -3500,9 +3753,13 @@ def net_states(settings, units, seen, old=False):
         elif now and now["text"] == NAME_SAYS:
             now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(links) < 2 else NAME_OLD if old else NAME_NEW))
         out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags,
-                        quiet=net["name"] in tags and in_use not in ["", *mates[net["name"]]],
+                        quiet=net["name"] in tags and (silent(settings) or in_use not in ["", *mates[net["name"]]]),
                         shares=mates[net["name"]][0] if net["name"] in tags and mates[net["name"]][0] != net["name"] else ""))
     return out
+
+
+def lists_mark(settings):
+    return line_mark(json.dumps([settings["nets"], settings["favs"]], sort_keys=True))
 
 
 def status_view():
@@ -3525,7 +3782,7 @@ def status_view():
             if settings["radio"]["call"] and call["from"] == settings["radio"]["id"]:
                 call["from"] = settings["radio"]["call"]
     return {
-        "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()),
+        "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()), "lists": lists_mark(settings),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
         "next": next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else update),
         "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
@@ -3545,7 +3802,7 @@ def settings_view():
             "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"])) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [list(row) for row in NET_HINTS], "prefix": free_prefix(settings["nets"]),
             "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS),
-            "installed": hotspot_complete()}
+            "installed": hotspot_complete(), "lists": lists_mark(settings)}
 
 
 def change_settings(edit):
@@ -3553,6 +3810,9 @@ def change_settings(edit):
         old = settings_now()
         new = json.loads(json.dumps(old))
         edit(new)
+        typed, new["edits"] = new["edits"], edits_now(new)
+        for row in beyond(typed, new["edits"]):
+            log_event("%s: your change to %s in [%s] ended, because this page changed that line" % (row["file"], row["key"], row["part"]))
         make_config_dir()
         write_settings(new)
         _SETTINGS["now"] = new
@@ -3573,7 +3833,8 @@ def hotspot_apply(old, said="Saved.", whole=False):
         if done.returncode != 0:
             return 500, "Saved, but the hotspot could not be stopped: " + _why(done)
         return 200, "%s The hotspot is off until you add %s." % (said, _spell(missing))
-    if not whole and gateway_ini(old) == gateway_ini(new):
+    port = _last_port()
+    if not whole and gateway_ini(old) == gateway_ini(new) and mmdvm_ini(old, port) == mmdvm_ini(new, port):
         return 200, said
     bad = hotspot_start(new) if whole else networks_restart()
     if bad:
@@ -3628,7 +3889,7 @@ def save_net(body):
         new["nets"].remove(old)
         new["favs"] = [fav for fav in new["favs"] if fav["net"] != old["name"]]
     old = change_settings(edit)
-    log_event("DMR networks: %s" % said[action])
+    log_event("DMR networks: %s" % ("Saved %s." % _text(body["net"].get("name"), 24) if action == "save" else said[action]))
     return hotspot_apply(old, said[action])
 
 
@@ -3842,10 +4103,10 @@ def tune(body):
         tg = net_tg(net, typed)
         note = tg_note(net, typed, tg)
         new["tunes"] = (new["tunes"] + [{"net": net["name"], "tg": tg, "at": time.time()}])[-TUNES_KEPT:]
-        new["open"] = net["name"]
+        new["open"] = "" if tg == OFF_TG else net["name"]
     old = change_settings(edit)
     log_event("Talkgroup: %s on %s" % (tg_text(tg), name))
-    return hotspot_apply(old, "Press Start, or key up once on TG 9, to finish disconnecting." if off else "%s is picked. %sPress Start, or key up once on TG 9, to start it." % (tg_text(tg), note and note + " "))
+    return hotspot_apply(old, "This Pi is silent now. Press Start, or key up once on TG 9, to tell %s too." % name if tg == OFF_TG else "%s is picked. %sPress Start, or key up once on TG 9, to start it." % (tg_text(tg), note and note + " "))
 
 
 def keep_port():
@@ -3865,7 +4126,8 @@ def keep_port():
 def keyed_net(settings, calls):
     since = tune_now(settings)["at"]
     keyed = [call for call in calls if call["way"] == "in" and call["to"].startswith("TG ") and call["at"] >= since]
-    return place(settings, keyed[-1]["to"], keyed[-1]["at"])["net"] if keyed else ""
+    last = place(settings, keyed[-1]["to"], keyed[-1]["at"]) if keyed else {"tg": OFF_TG}
+    return last["net"] if last["tg"] != OFF_TG else ""
 
 
 def in_a_call(settings, now):
@@ -3876,14 +4138,14 @@ def in_a_call(settings, now):
 
 def keep_net():
     settings, job = settings_now(), job_now()
-    if len(net_links(settings)) < 2 or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
+    if (len(net_links(settings)) < 2 and not silent(settings)) or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
         return False
     limit = settings["radio"]["limit"]
     seen = WATCH.refresh(limit)
     if seen["now"] and seen["now"]["way"] == "in":
         return False
     name = keyed_net(settings, seen["calls"])
-    if name and name != open_net(settings):
+    if name and (silent(settings) or name != open_net(settings)):
         change_settings(lambda new: new.update(open=keyed_net(new, seen["calls"]) or new["open"]))
         if open_net(settings_now()) == name:
             log_event("The handheld keyed up on %s. The other networks are quiet now." % name)
@@ -4214,7 +4476,7 @@ def log_all():
             "Radio: %s" % ("%s, %s" % (s["radio"]["dev"], s["firmware"] or "firmware not known yet") if s["radio"] else "not plugged in"),
             "TG 9 is %s" % ("%s on %s, picked at %s" % (tg_text(tune["tg"]), tune["net"], clock(tune_now(settings_now())["at"])) if tune["tg"] else "not set"),
             "Handheld: %s" % ("last keyed up on %s at %s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"])) if tune["keyed"] else "no key-up heard yet"),
-            "Network in use: %s" % (s["open"] or "all of them")]
+            "Network in use: %s" % ("none, disconnected" if tune["silent"] else s["open"] or "all of them")]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
@@ -6124,12 +6386,13 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/whoami": ("open", "get_whoami"), "/api/status": ("auth", "get_status"),
               "/api/settings": ("auth", "get_settings"), "/api/system": ("auth", "get_system"),
               "/api/log": ("auth", "get_log"), "/api/install/log": ("auth", "get_install_log"),
-              "/api/install/plan": ("auth", "get_install_plan"), "/api/heard": ("auth", "get_heard")}
+              "/api/install/plan": ("auth", "get_install_plan"), "/api/heard": ("auth", "get_heard"),
+              "/api/files": ("auth", "get_files"), "/api/file": ("auth", "get_file")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
                "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/start": ("auth", "post_start"), "/api/install": ("auth", "post_install"),
                "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"),
-               "/api/sdtest": ("auth", "post_sdtest")}
+               "/api/sdtest": ("auth", "post_sdtest"), "/api/file": ("auth", "post_file")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -6318,6 +6581,15 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(200, {"ok": True, "text": text})
 
+    def get_files(self):
+        self._json(200, files_view())
+
+    def get_file(self):
+        try:
+            self._json(200, file_view(self._query("name")))
+        except SettingsError as exc:
+            self._say(400, str(exc))
+
     def get_install_log(self):
         step = self._query("step")
         if step not in STEPS and step != "reset":
@@ -6374,6 +6646,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_favorites_file(self, body):
         self._save(load_conf, body)
+
+    def post_file(self, body):
+        self._save(file_save, body)
 
     def post_tune(self, body):
         self._save(tune, body)
@@ -6510,7 +6785,8 @@ dl:last-child>div:last-child{border-bottom:0}
 .fav:disabled{cursor:default;opacity:.6}
 .fav span:first-child{text-align:right;font-variant-numeric:tabular-nums}
 .fav b{font-size:17px;overflow-wrap:anywhere}
-.fav[aria-pressed=true]{background:rgba(34,212,255,.14)}.fav[aria-pressed=true] b{color:var(--blue)}
+.fav[aria-pressed=true]{--mc:var(--blue);--mc-rgb:34,212,255;background:rgba(var(--mc-rgb),.1);border-left:3px solid var(--mc);padding-left:13px;box-shadow:inset 3px 0 12px rgba(var(--mc-rgb),.1)}
+.fav.live{--mc:var(--amber);--mc-rgb:255,208,64}.fav.live b{color:#ffd700;text-shadow:0 0 8px rgba(255,215,0,.7)}
 table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{padding:9px 6px;text-align:left;font-weight:400;border-bottom:1px solid var(--border);white-space:nowrap}
 th:nth-child(4),td:nth-child(4),td.off{white-space:normal;overflow-wrap:anywhere}
@@ -6530,7 +6806,7 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .slot input::placeholder{color:#7488a3;opacity:1}
 .slot.new input{border-color:var(--amber)}
 .slot .icon:disabled{opacity:.2}.slot.blank .icon{visibility:hidden}
-.under{padding:0 16px 14px}
+.under{padding:0 16px 14px}.acts.under .btn{flex:0 1 180px}
 #savebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 16px;border:1px solid var(--border2);border-radius:5px;background:var(--head)}
 #savebar.dirty{position:sticky;bottom:0;z-index:5;border-color:var(--amber-dim)}
 #savebar p{flex:1 1 220px;margin:0;font-size:14px;color:var(--soft)}#savebar p.warn{color:var(--amber)}
@@ -6565,7 +6841,22 @@ pre{margin:0;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6;colo
 .ask-box{position:fixed;inset:0;margin:auto;width:min(34rem,calc(100vw - 16px));height:fit-content;max-width:none;max-height:calc(100vh - 16px);overflow:auto;padding:1rem 1.2rem;background:var(--surface);color:#fff;border:1px solid var(--border2);border-radius:8px;overflow-wrap:anywhere}
 .ask-text{white-space:pre-wrap;line-height:1.45}
 .ask-box textarea{display:block;width:100%;margin-top:.4rem;padding:.5rem;background:#05080f;color:#fff;border:1px solid var(--border2);border-radius:4px;font-size:13px}
+.ast-row{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 12px;padding:10px 16px;border-bottom:1px solid var(--border)}
+.ast-name small{display:block;font-size:13px;color:var(--soft);overflow-wrap:anywhere}.ast-name small.warn{color:var(--amber)}
+#uf-overlay{position:fixed;inset:0;z-index:40;overflow:hidden;overscroll-behavior:none}
+#uf-box{width:100vw;height:100vh;height:100dvh;overflow:auto;display:flex;flex-direction:column;background:var(--surface);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#uf-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:8px 16px;background:linear-gradient(90deg,#0f1a2e,#161e2e 50%,#0f1a2e);border-bottom:2px solid var(--blue)}
+#uf-title{margin:0;font-size:16px;font-weight:700;color:var(--blue);overflow-wrap:anywhere}
+#uf-hdr-right,.find-bar,#uf-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.find-inp{flex:0 1 11rem;width:11rem}
+.find-count{font-size:13px;min-width:5.5rem;text-align:center}
+#uf-toolbar{padding:8px 16px;background:var(--head);border-bottom:1px solid var(--border)}
+#uf-path{flex:1 1 240px;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+#uf-status{flex:1 1 100%;margin:0;font-size:14px}#uf-status:empty{display:none}
+#uf-textarea{flex:1 0 220px;width:100%;margin:0;padding:12px 16px;font-size:14px;line-height:1.55;color:#fff;background:#05080f;border:0;resize:none;tab-size:4;white-space:pre;overflow:auto}
+#uf-textarea:focus-visible{outline-offset:-2px}
 .ask-row{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:.5rem;margin-top:.9rem}
+#hhold{min-width:92px}#hhold[aria-pressed=true]{color:var(--amber);border-color:var(--amber-dim);background:rgba(255,208,64,.08)}#hnew{font-size:13px;color:var(--amber);white-space:nowrap}
 #heard small{display:block;font-size:13px;font-weight:400;color:var(--soft);white-space:normal;overflow-wrap:anywhere}
 #heard tr.on small{color:inherit}
 #heard td:nth-child(3){white-space:normal;overflow-wrap:anywhere}
@@ -6603,6 +6894,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}
   th,td{font-size:13px;padding:9px 4px}th:first-child,td:first-child{padding-left:12px}th:last-child,td:last-child{padding-right:12px}
   .nettop{padding:10px 8px 10px 12px}.nettop .acts{flex:1 1 100%}
+  #uf-hdr{padding:8px 12px}#uf-hdr-right,.find-bar{flex:1 1 100%}.find-inp{flex:1 1 64px;width:auto}.find-count{min-width:3.4rem}#uf-toolbar{padding:8px 12px}#uf-path{flex-basis:120px}#uf-textarea{padding:12px}
   .slots{padding:12px 8px;gap:14px}.under{padding:0 12px 12px}
   .slot{flex-wrap:wrap}.slot .n{flex:1 1 calc(100% - 26px)}.slot .t{flex:1 1 90px;margin-left:26px}
   #savebar{padding:10px 12px}#savebar .acts{flex:1 1 100%}
@@ -6638,7 +6930,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </div>
 <div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
 <div class="cols">
-<section class="card col wide" style="gap:0"><div class="cardhead"><h2>Last heard</h2><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
+<section class="card col wide" style="gap:0"><div class="cardhead"><h2>Last heard</h2><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
 <table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></section>
 <section class="card col side" style="gap:0"><div class="cardhead"><h2>Networks</h2><button class="btn small" type="button" id="hcopy" aria-label="Copy the network states">Copy</button></div><dl id="hnets"></dl>
 <p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p></section>
@@ -6696,9 +6988,15 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="acts"><button class="btn green" type="submit" id="nsave" style="flex-grow:2">Save network</button><button class="btn" type="button" id="nclose">Close</button><button class="btn" type="button" id="nforget">Forget password</button><button class="btn red" type="button" id="ndrop">Remove</button></div>
 </form></section>
 <section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
+<section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
 </div>
 </main>
 <div id="toast" role="status" hidden></div>
+<div id="uf-overlay" role="dialog" aria-modal="true" aria-labelledby="uf-title" hidden><div id="uf-box" tabindex="-1"><div id="uf-hdr"><h2 id="uf-title"></h2><div id="uf-hdr-right">
+<div class="find-bar"><input class="find-inp" id="uf-find-inp" type="text" placeholder="Find" aria-label="Find in this file" spellcheck="false" autocomplete="off" autocapitalize="none"><span class="find-count" id="uf-find-count" role="status"></span><button class="btn small" type="button" id="uf-find-prev" aria-label="Previous match" disabled>Prev</button><button class="btn small" type="button" id="uf-find-next" aria-label="Next match" disabled>Next</button></div>
+<button class="btn small green" type="button" id="uf-save" disabled>Save</button><button class="btn small" type="button" id="uf-copy">Copy</button><button class="btn small" type="button" id="uf-close">Close</button></div></div>
+<div id="uf-toolbar"><span id="uf-path"></span><button class="btn small" type="button" id="uf-reload">Reload</button><button class="btn small red" type="button" id="uf-undo" hidden>Undo my changes</button><p id="uf-status" role="status"></p></div>
+<textarea id="uf-textarea" aria-label="The file's text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" data-gramm="false"></textarea></div></div>
 <dialog id="ask" aria-labelledby="askt"><h2 id="askt"></h2><p id="askp"></p><div class="acts"><button class="btn" type="button" id="askno">Cancel</button><button class="btn amber" type="button" id="askyes">OK</button></div></dialog>
 <script nonce="__NONCE__">
 (function(){
@@ -6804,7 +7102,7 @@ async function api(path,body){
   if(!r.ok)throw new Error(d.message||"It failed.");
   return d;
 }
-function showLogin(){clearTimeout(timer);status=null;$("app").hidden=true;$("top").hidden=true;$("login").hidden=false;}
+function showLogin(){clearTimeout(timer);status=null;shutFile();$("app").hidden=true;$("top").hidden=true;$("login").hidden=false;}
 async function showApp(){$("login").hidden=true;$("top").hidden=false;$("app").hidden=false;first=true;await loadSettings();tick();}
 function ask(title,text,yes,cls){
   return new Promise((done)=>{const d=$("ask");$("askt").textContent=title;$("askp").textContent=text;const b=$("askyes");b.textContent=yes;b.className="btn "+(cls||"amber");
@@ -6880,7 +7178,7 @@ function take(next,at,drop){
 }
 function editNote(){
   const on=unsaved(),p=$("enote"),all=saved.favs.length,t=on?"Changes not saved yet.":count(saved.nets.length,"network")+", "+count(all,"favorite")+(all?": "+saved.nets.map((n)=>[savedOn(n.name).length,n.name]).filter(([c])=>c).map(([c,n])=>c+" on "+n).join(", "):"")+".";
-  $("savebar").classList.toggle("dirty",on);$("esave").disabled=!on;p.className=on?"warn":"";if(p.textContent!==t)p.textContent=t;
+  $("savebar").classList.toggle("dirty",on);for(const b of [$("esave"),...document.querySelectorAll("[data-save]")])b.disabled=!on;p.className=on?"warn":"";if(p.textContent!==t)p.textContent=t;
   document.body.style.setProperty("--bar",$("savebar").offsetHeight+"px");
 }
 function redraw(name,i,want){
@@ -6897,13 +7195,14 @@ function slot(name,rows,i,more){
   t.inputMode="numeric";d.append(el("span","",String(i+1)),n,t,up,off);mark();return d;
 }
 function netCard(n){
-  const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small","Settings"),box=el("div"),g=el("div","slots"),more=el("div","under"),b=el("button","btn small","10 more rows");
-  hide.type=set.type=b.type="button";hide.dataset.fold=id;hide.setAttribute("aria-controls",id);set.dataset.net=n.name;t.id=id+"-name";box.id=id;
-  for(const x of [hide,set,b])x.setAttribute("aria-describedby",t.id);
+  const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small","Settings"),box=el("div"),g=el("div","slots"),more=el("div","acts under"),b=el("button","btn small","10 more rows"),keepIt=el("button","btn small green","Save");
+  hide.type=set.type=b.type=keepIt.type="button";keepIt.dataset.save=n.name;hide.dataset.fold=id;hide.setAttribute("aria-controls",id);set.dataset.net=n.name;t.id=id+"-name";box.id=id;
+  for(const x of [hide,set,b,keepIt])x.setAttribute("aria-describedby",t.id);
+  keepIt.addEventListener("click",()=>saveFavs(keepIt));
   set.addEventListener("click",()=>{if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$("naddr").focus();});
   b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
-  g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,more)));box.append(g);
+  g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));box.append(g);
   if(n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
 }
@@ -6947,6 +7246,124 @@ function openNet(n){
   $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;wordNote();placeForm();
 }
 const closeNet=()=>{netOpen=false;editing="";placeForm();};
+const FIND_TEXTAREA={uf:"uf-textarea"},_findIdx={};
+function findHits(ta, needle) {
+  const hits = [];
+  if (!needle) return hits;
+  const text = ta.value.toLowerCase();
+  const q = needle.toLowerCase();
+  let i = text.indexOf(q);
+  while (i !== -1) {
+    hits.push(i);
+    i = text.indexOf(q, i + q.length);
+  }
+  return hits;
+}
+function findShow(p, hits, q) {
+  const ta   = document.getElementById(FIND_TEXTAREA[p]);
+  const cnt  = document.getElementById(`${p}-find-count`);
+  const prev = document.getElementById(`${p}-find-prev`);
+  const next = document.getElementById(`${p}-find-next`);
+  if (!ta || !cnt) return;
+  const idx  = _findIdx[p] || 0;
+  const n    = hits.length;
+  const none = n === 0;
+  prev.disabled = none;
+  next.disabled = none;
+  cnt.textContent = none ? (q ? "No matches" : "") : `${idx + 1} of ${n}`;
+  if (none) return;
+  const start = hits[idx];
+  ta.setSelectionRange(start, start + q.length);
+  findScrollTo(ta, start);
+}
+function findScrollTo(ta, pos) {
+  const cs = getComputedStyle(ta);
+  const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+  const m = document.createElement("div");
+  for (const k of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing",
+                   "tabSize", "whiteSpace", "overflowWrap", "wordBreak",
+                   "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"]) {
+    m.style[k] = cs[k];
+  }
+  m.style.position = "absolute";
+  m.style.visibility = "hidden";
+  m.style.left = "-10000px";
+  m.style.top = "0";
+  m.style.boxSizing = "content-box";
+  m.style.width = (ta.clientWidth - pad) + "px";
+  m.textContent = ta.value.slice(0, pos);
+  const mark = document.createElement("span");
+  mark.textContent = "​";
+  m.appendChild(mark);
+  document.body.appendChild(m);
+  const y = mark.offsetTop;
+  m.remove();
+  ta.scrollTop = Math.max(0, y - ta.clientHeight / 3);
+}
+function findStart(p) {
+  _findIdx[p] = 0;
+  findStep(p, 0);
+}
+function findStep(p, dir) {
+  const ta = document.getElementById(FIND_TEXTAREA[p]);
+  const q  = document.getElementById(`${p}-find-inp`)?.value || "";
+  if (!ta) return;
+  const hits = findHits(ta, q);
+  const n = hits.length;
+  const idx = _findIdx[p] || 0;
+  _findIdx[p] = n ? (((idx + dir) % n) + n) % n : 0;
+  findShow(p, hits, q);
+}
+function findKey(e, p) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    findStep(p, e.shiftKey ? -1 : 1);
+  } else if (e.key === "Escape") {
+    e.target.value = "";
+    findStart(p);
+  }
+}
+function findReset(p) {
+  const inp = document.getElementById(`${p}-find-inp`);
+  if (inp) inp.value = "";
+  _findIdx[p] = 0;
+  findShow(p, [], "");
+}
+let ufName="",ufText="",ufMark="";
+const ufDirty=()=>!!ufName&&$("uf-textarea").value!==ufText;
+function ufStatus(text,cls){const s=$("uf-status");s.textContent=text;s.className=cls||"";}
+const lines=(n)=>n+(n===1?" line":" lines")+" changed by hand";
+function drawFile(f){
+  const row=el("div","ast-row"),name=el("span","ast-name",f.name),b=el("button","btn small blue","Edit");b.type="button";b.dataset.file=f.name;b.setAttribute("aria-label","Edit "+f.name);
+  name.append(el("small","",f.about),el("small","",f.path+(f.exists?"":" (not written yet)")));if(f.changed)name.append(el("small","warn",lines(f.changed)));
+  b.addEventListener("click",()=>{if(f.name.endsWith(".json")&&!settled())return;act(b,()=>openFile(f.name));});row.append(name,b);return row;
+}
+async function loadFiles(){if(_edCollapsed.fbody)return;try{put($("files"),(await api("/api/files")).files.map(drawFile));}catch(e){toast(e.message,true);}}
+async function openFile(name){
+  const d=await api("/api/file?name="+encodeURIComponent(name)),t=$("uf-textarea"),fresh=ufName!==name,at=t.scrollTop;
+  ufName=name;ufMark=d.mark;$("uf-title").textContent=name;$("uf-path").textContent=d.path;t.value=d.text;ufText=t.value;$("uf-save").disabled=true;$("uf-undo").hidden=!d.changed;
+  ufStatus((d.exists?"":"This file is not on the Pi yet. Your changes are kept for when it is written. ")+(d.changed?lines(d.changed)+".":""),"warn");
+  findReset("uf");for(const x of ["app","top"])$(x).inert=true;$("uf-overlay").hidden=false;t.scrollTop=fresh?0:at;if(fresh){t.setSelectionRange(0,0);$("uf-box").focus();}
+}
+function shutFile(){const n=ufName;ufName=ufText=ufMark="";$("uf-textarea").value="";$("uf-overlay").hidden=true;for(const x of ["app","top"])$(x).inert=false;return n;}
+async function closeFile(){
+  if(ufDirty()&&!await ask("Close without saving?","Your changes in "+ufName+" are lost.","Close","red"))return;
+  const n=shutFile();await loadFiles();const b=[...document.querySelectorAll("[data-file]")].find((x)=>x.dataset.file===n);if(b)b.focus();
+}
+function toLine(text){
+  const m=/^Line (\d+)/.exec(text),t=$("uf-textarea");if(!m)return;
+  const rows=t.value.split("\n"),n=Math.min(Number(m[1]),rows.length)-1,from=rows.slice(0,n).reduce((a,r)=>a+r.length+1,0);
+  t.focus();t.setSelectionRange(from,from+rows[n].length);findScrollTo(t,from);
+}
+async function sendFile(button,body,title,text,yes,cls){
+  if(busy||!await ask(title,text,yes,cls))return;
+  const name=ufName;let bad="";
+  const ok=await act(button,async()=>{try{return await api("/api/file",Object.assign({name:name,mark:ufMark},body));}catch(e){bad=e.message;throw e;}});
+  if(ufName!==name)return;
+  if(ok){try{await openFile(name);if(name.endsWith(".json")){await reload();showRadio();}}catch(e){toast(e.message,true);}}
+  else{ufStatus(bad,"bad");toLine(bad);}
+  $("uf-save").disabled=!ufDirty();
+}
 async function loadSettings(){
   take(await api("/api/settings"));
   fill($("cc"),Array.from({length:16},(_,i)=>[i,String(i)]));
@@ -6985,25 +7402,26 @@ function drawPath(s){
     stop("Your handheld",astray?"warn":c?"ok":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":t.dial?"Last keyed there":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
     stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
-    stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1?up+" of "+used.length+" networks signed in"+(still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
+    stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1||t.silent?up+" of "+used.length+" networks signed in"+(t.silent?", silent until you pick a talkgroup":still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
   const names=[saved.radio.freq,"USB","Internet"];
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
   const p=$("pend");let text="",soft=true;
-  if(t.pending&&t.off){text="Press Start, or key up once on TG 9, to finish disconnecting. Until then, "+t.net+" may keep sending the last talkgroup.";soft=false;}
+  if(t.pending&&t.off){text=(t.silent?"This Pi is silent now. ":"")+"Press Start, or key up once on TG 9, to tell "+t.net+" to disconnect"+(t.silent?" too.":". Until then it may keep sending the last talkgroup.");soft=false;}
   else if(astray){text="Your handheld keyed up on "+t.keyed.on+", not on TG 9. "+(t.dial.net===t.net&&t.dial.tg===t.tg?placeText(t)+" now comes out on TG 9, so the handheld may stay silent.":placeText(t)+" has not started.")+" Change the handheld to TG 9, then press Start or key up once.";soft=false;}
   else if(t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9, then press Start or key up once.":"Press Start, or key up once on TG 9, to start it.");soft=false;}
+  else if(t.silent)text="Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.";
   else if(t.dial)text="The handheld last keyed "+placeText(t.dial)+"."+(picked?" Go back to TG 9 for "+placeText(t)+".":"");
   p.textContent=text;p.hidden=!text;p.className=soft?"say soft":"say";
 }
 function drawFavs(s){
   const sel=$("tnet");
   if(!favNet&&sel.length){if([...sel.options].some((o)=>o.value===s.open))sel.value=s.open;favNet=true;}
-  const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,key=JSON.stringify([t.net,t.tg,on,name]);
+  const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
   $("tgo").disabled=!ready;$("toff").disabled=!ready;
   if(key===favKey)return;favKey=key;
   const favs=savedOn(name);
   put($("favs"),favs.length?favs.map((f,i)=>{
-    const now=name===t.net&&f.num===t.tg,b=el("button","fav");
+    const now=name===t.net&&f.num===t.tg,b=el("button","fav"+(now&&live?" live":""));
     b.type="button";b.setAttribute("aria-pressed",String(now));b.disabled=!on;
     b.append(el("span","",f.num.replace("#","")),el("span","dot"+(now?" ok":"")),el("b","",f.label));
     b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",name?"No favorites on "+name+" yet. Type a talkgroup and press Save, or add them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]);
@@ -7048,7 +7466,7 @@ function drawStatus(s){
   rows.push(["Firmware",s.firmware||"Not known yet",s.firmware?"":"off"]);
   const n=nowText(s);rows.push(["Now",n[0],n[1]]);
   if(s.last)rows.push(["Last call",[(s.last.way==="in"?"From ":"Sent ")+(s.last.from||"unknown"),placeText(s.last.place)].filter(Boolean).join(", ")+", "+talk(s.last.secs)+", "+clock(s.last.at),""]);
-  for(const x of s.nets)if(x.state!=="off"||x.used)rows.push([x.name,x.text+(x.state==="ok"&&x.since?" since "+clock(x.since):"")+(x.state==="ok"&&x.quiet?", quiet while "+s.open+" is in use":""),tone(x)]);
+  for(const x of s.nets)if(x.state!=="off"||x.used)rows.push([x.name,x.text+(x.state==="ok"&&x.since?" since "+clock(x.since):"")+(x.state==="ok"&&x.quiet?s.tune.silent?", silent until you pick a talkgroup":", quiet while "+s.open+" is in use":""),tone(x)]);
   rows.push(["Sent today",talk(s.today.sent),""],["Longest call sent",talk(s.today.longest),""]);
   rows.push(["Handheld error rate",s.today.ber===null?"No call yet today":s.today.ber+"%",s.today.ber===null?"off":s.today.ber<3?"ok":"warn"]);
   facts($("facts"),rows);
@@ -7093,10 +7511,19 @@ function drawInstall(j){
   const key=[j.complete,j.running,j.ended,!!j.update].join(),live=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");
   if(key!==inKey){if(!inKey||live||j.update)fold("inbody",!live&&!j.update);inKey=key;$("insteps").open=live;}
 }
+let heardHeld=false,heardLast=null,heardSeen=new Set(),heardNew=new Set();
+const heardId=(r)=>[r.net,r.from,r.tg,r.at].join("|");
+function syncHold(){
+  const b=$("hhold"),n=heardNew.size,q=heardHeld?"Resume"+(n?" ("+n+" new)":""):"Pause: stop new entries moving the list";
+  b.textContent=heardHeld?"Resume":"Pause";b.setAttribute("aria-pressed",String(heardHeld));b.setAttribute("aria-label",q);b.title=q;
+  $("hnew").textContent=n?n+" new":"paused";$("hnew").hidden=!heardHeld;
+}
+function holdHeard(on){heardHeld=on;heardNew=new Set();syncHold();if(!on&&heardLast)drawHeard(heardLast);}
 function drawHeard(d){
-  heardNets=d.nets;
+  heardNets=d.nets;heardLast=d;
   facts($("hnets"),d.nets.length?d.nets.map((n)=>[n.name,n.text,n.tone==="wait"?"warn":n.tone]):[["No networks","Turn one on, on the Edit tab","off"]]);
-  const key=JSON.stringify(d.rows);if(key===heardKey)return;heardKey=key;
+  if(heardHeld){for(const r of d.rows)if(!heardSeen.has(heardId(r)))heardNew.add(heardId(r));syncHold();return;}
+  const key=JSON.stringify(d.rows);if(key===heardKey)return;heardKey=key;heardSeen=new Set(d.rows.map(heardId));
   const at=document.activeElement&&document.activeElement.dataset.row;
   put($("heard"),d.rows.length?d.rows.map((r)=>{
     const t=el("tr",r.live?"on":""),h=el("th","",r.from),g=el("td");h.scope="row";if(r.who)h.append(el("small","",r.who));
@@ -7106,7 +7533,7 @@ function drawHeard(d){
   if(at){const b=[...document.querySelectorAll("#heard .tgb")].find((x)=>x.dataset.row===at);if(b)b.focus({preventScroll:true});}
 }
 async function heardGo(b,r){if(await ask("Connect to "+tgText(r.tg)+"?",(r.name?r.name+" on ":"")+r.net+" goes on TG 9 of your handheld.","Connect","blue"))go(b,r.net,r.tg);}
-function drawHeardPick(){pickRow($("hpick"),[[false,"My talkgroups"],[true,"Everything"]],heardAll,(v)=>{heardAll=v;drawHeardPick();tick();});}
+function drawHeardPick(){pickRow($("hpick"),[[false,"My talkgroups"],[true,"Everything"]],heardAll,(v)=>{if(v!==heardAll){heardLast=null;holdHeard(false);}heardAll=v;drawHeardPick();tick();});}
 async function loadHeard(){const all=heardAll,d=await api("/api/heard"+(all?"?all=1":""));if(all===heardAll&&tab==="heard")drawHeard(d);}
 const gb=(n)=>(n/1e9).toFixed(1)+" GB";
 function meter(name,value,sub,pct,cls){const m=el("div","meter"),b=el("div","bar"),i=el("i");i.style.width=Math.max(0,Math.min(100,pct||0))+"%";if(cls)i.style.background="var(--"+cls+")";b.append(i);m.append(el("div","",name),el("b","",value),b,el("small","",sub));return m;}
@@ -7141,28 +7568,40 @@ async function tick(){
   clearTimeout(timer);
   if($("app").hidden)return;
   if(!document.hidden){
-    try{drawStatus(await api("/api/status"));if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
+    try{const d=await api("/api/status");drawStatus(d);if(d.lists!==saved.lists&&!busy&&!(tab==="edit"&&(netOpen||$("nets").contains(document.activeElement))))await reload();if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
     catch(e){if($("app").hidden)return;$("next").textContent=e.message+" Trying again.";$("next").hidden=false;}
   }
   clearTimeout(timer);timer=setTimeout(tick,tab==="system"?5000:tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
 const TABS=["gateway","heard","radio","system","edit"];
-function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="heard")drawHeardPick();if(name==="edit"&&saved)editNote();tick();}
+function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 digits("tnum");
-document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();}});
+document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
+fold("fbody",true);
+$("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
+$("uf-find-inp").addEventListener("input",()=>findStart("uf"));$("uf-find-inp").addEventListener("keydown",(e)=>findKey(e,"uf"));
+const ufStep=(way)=>{findStep("uf",way);if(matchMedia("(hover:hover)").matches)$("uf-textarea").focus({preventScroll:true});};
+$("uf-find-prev").addEventListener("click",()=>ufStep(-1));$("uf-find-next").addEventListener("click",()=>ufStep(1));
+$("uf-copy").addEventListener("click",()=>copyTextToClipboard($("uf-textarea").value,$("uf-copy")));
+$("uf-close").addEventListener("click",closeFile);
+$("uf-overlay").addEventListener("keydown",(e)=>{if(e.key==="Escape"&&e.target!==$("uf-find-inp")){e.preventDefault();closeFile();}});
+$("uf-save").addEventListener("click",()=>sendFile($("uf-save"),{text:$("uf-textarea").value},"Save "+ufName+"?","This overwrites the file on the Pi. If the hotspot is on, it restarts with your changes and is off the air for a few seconds.","Save"));
+$("uf-undo").addEventListener("click",()=>sendFile($("uf-undo"),{undo:true},"Undo your changes?","Every line you changed by hand in "+ufName+" goes back to what this page writes. If the hotspot is on, it restarts.","Undo","red"));
+$("uf-reload").addEventListener("click",async()=>{if(!ufDirty()||await ask("Reload the file?","Your changes in "+ufName+" are lost.","Reload","red"))act($("uf-reload"),()=>openFile(ufName));});
 addEventListener("resize",()=>{if(saved)editNote();});
 $("tnet").addEventListener("change",()=>{if(status)drawFavs(status);});
 $("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=$("tnum").value;if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});
 $("tsave").addEventListener("click",()=>{const t=status&&(status.tune.dial||status.tune),typed=$("tnum").value,num=typed||(t&&!t.off?t.tg:""),net=typed?$("tnet").value:t?t.net:"";
   if(!num){toast("Type a talkgroup number first.",true);$("tnum").focus();return;}if(!drafts[net]){toast("Pick a network first.",true);return;}rowOn(net,num);});
 $("tstart").addEventListener("click",startPick);
-$("toff").addEventListener("click",()=>act($("toff"),()=>api("/api/tune",{off:true})));
+$("toff").addEventListener("click",async()=>{if(await act($("toff"),()=>api("/api/tune",{off:true}))&&status&&status.host.on)startPick();});
 $("txoff").addEventListener("click",()=>act($("txoff"),async()=>{const on=status&&status.host.on;await api("/api/service",{unit:"mmdvmhost.service",action:on?"stop":"start"});return{message:on?"Transmit is off. It comes back when you turn it on, or when the Pi restarts.":"Transmit is on."};}));
-$("esave").addEventListener("click",async()=>{
+async function saveFavs(button){
   for(const n of saved.nets){const i=drafts[n.name].findIndex((r)=>r.label.trim()&&!r.num);if(i>=0){fold(sectionOf(n.name),false);toast(drafts[n.name][i].label.trim()+" on "+n.name+" needs its talkgroup number.",true);$(sectionOf(n.name)).querySelectorAll(".slot")[i].querySelector(".t").focus();return;}}
-  $("nets").inert=true;await act($("esave"),async()=>{const d=await api("/api/favs",{favs:saved.nets.flatMap((n)=>typedOn(n.name))});await reload(-1,true);return d;});$("nets").inert=false;editNote();});
+  $("nets").inert=true;await act(button,async()=>{const d=await api("/api/favs",{favs:saved.nets.flatMap((n)=>typedOn(n.name))});await reload(-1,true);return d;});$("nets").inert=false;editNote();}
+$("esave").addEventListener("click",()=>saveFavs($("esave")));
 $("ereload").addEventListener("click",async()=>{if(!unsaved()||await ask("Drop your changes?","The favorites go back to what is saved on this Pi.","Reload"))act($("ereload"),async()=>{await reload(-1,true);return{message:"Loaded again."};});});
 $("nadd").addEventListener("click",()=>{openNet(null);$("nname").focus();});
 $("nclose").addEventListener("click",()=>{const n=editing;closeNet();(n?$(sectionOf(n)).previousElementSibling.querySelector("[data-net]"):$("nadd")).focus();});
@@ -7195,6 +7634,7 @@ const said=()=>"DMR_1701_Gateway __VERSION__, ";
 $("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+LOGS.find((x)=>x[0]===logWhich)[1]+" log\n"+$("logtext").textContent,$("logcopy")));
 $("logall").addEventListener("click",async()=>{const b=$("logall");b.disabled=true;try{copyTextToClipboard((await api("/api/log?which=all")).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
+$("hhold").addEventListener("click",()=>holdHeard(!heardHeld));
 $("hcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Last Heard states\n"+heardNets.map((n)=>n.name+": "+n.text).join("\n"),$("hcopy")));
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
 $("p-reboot").addEventListener("click",async()=>{if(await ask("Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"))act($("p-reboot"),()=>api("/api/power",{action:"reboot",confirm:true}));});
