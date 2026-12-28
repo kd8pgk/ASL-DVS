@@ -1356,16 +1356,17 @@ class Install(Base):
 
     def test_progress_reaches_the_page(self):
         write(self.path("wait-MMDVM-Host"), "")
-        seen, end = set(), time.time() + 20
+        seen, done = set(), threading.Event()
         self.m._pid_is_job = lambda pid: bool(pid)
 
         def watch():
-            while time.time() < end and not (seen and not self.m.job_load()["running"]):
+            while not done.wait(0.05):
                 seen.add(self.m.job_progress(self.m.job_now()))
-                time.sleep(0.05)
         eye = threading.Thread(target=watch)
+        self.addCleanup(done.set)
         eye.start()
         self.assertEqual(self.m.hotspot_job("install"), 0)
+        done.set()
         eye.join()
         self.assertTrue([text for text in seen if "Building" in text and "file 2 of 2" in text], seen)
         self.assertEqual(self.m.job_progress(self.m.job_now()), "")
