@@ -1543,6 +1543,21 @@ class Status(Base):
         self.assertIn("same DMR ID and hotspot number", text())
         self.assertEqual((text("BrandMeister"), len(self.m.WATCH.drops["TGIF"])), ("Signed in", self.m.DROPS_TOLD))
 
+    def test_a_line_that_drops_is_not_blamed_on_the_dmr_id(self):
+        self.two()
+        self.m.units_state = lambda: {"dmrgateway.service": {"active": "active"}}
+        self.m.WATCH.read = lambda args: None
+        now = time.time()
+        for n in range(self.m.DROPS_TOLD):
+            for late, name in ((0, "TGIF"), (9, "BrandMeister")):
+                self.m.WATCH.feed("dmrgateway.service", now - 800 + 200 * n + late, "W: 2026-12-28 13:46:58.000 %s, Connection to the master has timed out, retrying connection" % name)
+                self.m.WATCH.feed("dmrgateway.service", now - 800 + 200 * n + late + 10, "M: 2026-12-28 13:47:08.000 %s, Logged into the master successfully" % name)
+        for name, at in ((name, now - 100 + late) for late, name in ((0, "TGIF"), (9, "BrandMeister"))):
+            self.m.WATCH.feed("dmrgateway.service", at, "W: 2026-12-28 13:46:58.000 %s, Connection to the master has timed out, retrying connection" % name)
+            self.m.WATCH.feed("dmrgateway.service", at + 10, "M: 2026-12-28 13:47:08.000 %s, Logged into the master successfully" % name)
+        self.assertEqual([len(self.m.WATCH.drops[name]) for name in ("TGIF", "BrandMeister")], [self.m.DROPS_TOLD] * 2)
+        self.assertEqual({net["text"] for net in self.m.net_states(self.m.settings_now(), self.m.units_state(), self.m.WATCH.refresh(180)) if net["used"]}, {"Signed in"})
+
     def test_copy_all_has_the_three_logs_and_the_network_states(self):
         self.two()
         self.installed()
@@ -2861,6 +2876,10 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
         await page.waitForSelector("[data-file]");
         out.folds.push(await folds());
         out.lines = [await page.textContent("#hotline"), await page.textContent("#dmline")];
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
+        await page.click("#dmcopy");
+        await page.waitForFunction(() => document.querySelector("#dmcopy").textContent === "Copied!");
+        out.lines.push(await page.evaluate(() => window.copied), await page.$$eval("#facts div", (x) => x.length));
         await page.click("#insteps summary");
         await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent));
         await page.click("[data-net=TGIF]");
@@ -3942,7 +3961,7 @@ class Ysf(Base):
             self.assertIn("\n" + line + "\n", part + "\n")
         self.assertNotIn("PassAll", part)
         ysf, link = (read(os.path.join(self.m.CONFIG_DIR, name)) for name in ("YSFGateway.ini", "DMR2YSF.ini"))
-        for line in ("Callsign=N0CALL", "RptPort=62055", "LocalPort=62056", "Port=62057", "Hosts=" + self.m.ROOMS_JSON, "InactivityTimeout=0"):
+        for line in ("Callsign=N0CALL", "RptPort=62055", "LocalPort=62056", "Port=62057", "Hosts=" + self.m.ROOMS_RUN, "InactivityTimeout=0"):
             self.assertIn("\n" + line + "\n", ysf)
         for line in ("GatewayPort=62056", "LocalPort=62055", "RptPort=62054", "LocalPort=62053", "TGUnlink=4000", "Id=1234567", "File=" + self.m.OWN_ID_PATH):
             self.assertIn("\n" + line + "\n", link)
@@ -3969,6 +3988,8 @@ class Ysf(Base):
             self.assertIn("DynamicUser=yes", text)
         self.assertIn("\nPartOf=dmrgate-ysf.service\n", units["dmrgate-dmr2ysf.service"])
         self.assertNotIn("PartOf", units["dmrgate-ysf.service"])
+        self.assertIn("\nLoadCredential=ysf_rooms.json:%s\nRuntimeDirectory=dmrgate-ysf\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/ysf_rooms.json /run/dmrgate-ysf/rooms.json\nExecStart=" % self.m.ROOMS_JSON, units["dmrgate-ysf.service"])
+        self.assertNotIn("ExecStartPre", units["dmrgate-dmr2ysf.service"] + "".join(self.m.hotspot_units().values()))
         self.assertFalse(set(units) & set(self.m.DVS_UNITS))
         self.assertEqual(len({self.m.HOST_UDP, self.m.GATE_UDP, self.m.LINK_UDP, self.m.LINK_BACK, self.m.LINK_YSF, self.m.YSF_UDP, self.m.YSF_OUT}), 7)
         if shutil.which("systemd-analyze"):
@@ -4036,6 +4057,14 @@ class Ysf(Base):
             self.say("dmrgate-ysf.service", said)
             self.assertEqual((self.row()["state"], self.row()["text"]), (state, text))
             self.assertTrue(self.m.signed_in(self.m.settings_now(), "DMR2YSF"))
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 exited on receipt of SIGTERM")
+        self.assertEqual(self.row()["text"], "Ready, no room linked")
+        self.say("dmrgate-ysf.service", "Unable to load/parse JSON file /var/lib/asl_dvs/dmrgate/ysf_rooms.json")
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 is starting")
+        self.assertEqual((self.row()["state"], self.row()["text"]), ("warn", self.m.ROOMS_UNREAD))
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 exited on receipt of SIGTERM")
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 is starting")
+        self.assertEqual(self.row()["text"], "Ready, no room linked")
         self.m.units_state = lambda: {name: dict(up, active="failed" if name == "dmrgate-ysf.service" else "active") for name in self.m.shown_units()}
         self.assertEqual((self.row()["state"], self.row()["text"]), ("bad", "YSFGateway is not running. Restart it on the System tab."))
         self.assertFalse(self.m.signed_in(self.m.settings_now(), "DMR2YSF"))
@@ -4084,6 +4113,26 @@ class Ysf(Base):
         self.assertTrue(self.m.keep_rooms())
         self.assertEqual(self.calls, [("enable", *self.m.YSF_UNITS), ("restart", *self.m.YSF_UNITS)])
         self.assertEqual([room["designator"] for room in json.loads(read(self.m.ROOMS_JSON))["reflectors"]], ["00074"])
+
+    def test_services_of_an_older_version_are_updated(self):
+        self.ready(("52", "UK echo"))
+        self.m.keep_rooms()
+        unit, told = self.path("units", "dmrgate-ysf.service"), []
+        self.m.log_event = lambda text, *_level: told.append(text)
+        new = read(unit)
+        write(unit, re.sub(r"LoadCredential=ysf_rooms.*?(?=ExecStart=)", "", new, flags=re.S))
+        self.assertNotIn("rooms", read(unit).split("[Service]")[1])
+        self.calls.clear()
+        self.say("dmrgate-ysf.service", "Linked to GB-CQ-UK-ECHO   ")
+        self.assertFalse(self.m.keep_rooms())
+        self.say("dmrgate-ysf.service", "Trying to find non existent YSF reflector with an id of 00052")
+        self.assertTrue(self.m.keep_rooms())
+        self.assertEqual((read(unit), told), (new, ["The YSF services are updated."]))
+        self.assertEqual(self.calls, [("daemon-reload",), ("enable", *self.m.YSF_UNITS), ("restart", *self.m.YSF_UNITS)])
+        self.assertFalse(self.m.keep_rooms())
+        write(unit, "[Unit]\nDescription=not ours\n")
+        self.assertFalse(self.m.keep_rooms())
+        self.assertEqual(read(unit), "[Unit]\nDescription=not ours\n")
 
     def test_turned_off_it_stops(self):
         self.ready(("52", "UK echo"))
@@ -4620,7 +4669,10 @@ class Page(Web):
         self.assertTrue(out["under"])
         self.assertEqual(out["row"], {width: [["Start", "Disconnect", "Transmit off"], True, True] for width in ("320", "390", "768", "1280")})
         self.assertEqual(out["folds"], [[["Show", "false", False]] * 9, [["Hide", "true", True]] * 9] * 4)
-        self.assertEqual(out["lines"], ["433.550 MHz, color code 3, N0CALL, 1234567-07", "Not plugged in"])
+        self.assertEqual(out["lines"][:2], ["433.550 MHz, color code 3, N0CALL, 1234567-07", "Not plugged in"])
+        copied = out["lines"][2].split("\n")
+        self.assertEqual((copied[:1], len(copied) - 1), (["DMR_1701_Gateway %s, DM-1701" % self.m.VERSION], out["lines"][3]))
+        self.assertIn("Connection: Not plugged in", copied)
         self.assertEqual(out["held"], ["Save your favorites first, or press Reload to drop the changes."] * 2)
         self.assertEqual(out["saves"], [[[name, done, True] for name in ("BrandMeister", "TGIF", "DMR2YSF")] for done in (False, True)])
         self.assertEqual(out["esaid"], "Saved as TG 9050. 5009050 is its number on the handheld.")
@@ -4966,8 +5018,8 @@ class Dm1701(threading.Thread):
 
 @unittest.skipUnless(GATEWAY, "set ASL_TEST_DMRGATEWAY to a built DMRGateway to run")
 class RealGateway(Base):
-    def program(self, unit, *cmd):
-        run = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    def program(self, unit, *cmd, **more):
+        run = subprocess.Popen(cmd, **more, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(run.stdout.close)
         self.addCleanup(run.wait)
         self.addCleanup(run.kill)
@@ -5434,6 +5486,7 @@ class RealYsf(Base):
         m.GATE_UDP, m.LINK_UDP, m.LINK_BACK, m.LINK_YSF, m.YSF_UDP, m.YSF_OUT, broker = self.ports(7)
         m.YSF_ADDRESS = "127.0.0.1:%d" % m.LINK_UDP
         m.ROOMS_LEAST = 1
+        m.ROOMS_RUN = self.path("run", "ysf", "rooms.json")
         self.older()
         self.two()
         self.masters = [self.server(word) for word in (WORD, "key-of-tgif")]
@@ -5471,8 +5524,26 @@ class RealYsf(Base):
                 run.terminate()
                 run.wait(10)
             if verb == "restart":
-                self.runs[name] = self.program(name, cmds[name][0], self.m.ini_path(cmds[name][1]))
+                self.runs[name] = self.service(name, *cmds[name])
         return done()
+
+    def service(self, name, built, ini):
+        text, keys = read(self.path("units", name)), self.path("run", name)
+        who = {"user": 65534, "group": 65534, "extra_groups": []} if os.geteuid() == 0 else {}
+        shutil.rmtree(keys, True)
+        for folder in (keys, os.path.dirname(self.m.ROOMS_RUN)):
+            os.makedirs(folder, exist_ok=True)
+        for key, path in re.findall(r"^LoadCredential=([^:]+):(.+)$", text, re.M):
+            shutil.copy(path, os.path.join(keys, key))
+            os.chmod(os.path.join(keys, key), 0o400)
+        if who:
+            os.chmod(self.tmp, 0o711)
+            for path in (keys, os.path.dirname(self.m.ROOMS_RUN), *(os.path.join(keys, key) for key in os.listdir(keys))):
+                os.chown(path, 65534, 65534)
+        shutil.copy(built, os.path.join(keys, "program"))
+        for cmd in re.findall(r"^ExecStartPre=(.+)$", text, re.M):
+            subprocess.run(cmd.replace("${CREDENTIALS_DIRECTORY}", keys).split(), check=True, **who)
+        return self.program(name, os.path.join(keys, "program"), os.path.join(keys, ini), **who)
 
     def handheld(self):
         while self.host:

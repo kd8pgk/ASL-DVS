@@ -119,6 +119,7 @@ OFF_TG = "4000"
 TG_LAST = 16777215
 DROPS_SEC = 900
 DROPS_TOLD = 3
+DROPS_NEAR = 15
 LOST_SEC = 900
 KEEP_SEC = 3
 POWERS = ("250 mW", "500 mW", "1 W", "2.5 W", "5 W")
@@ -2468,7 +2469,7 @@ def ysf_sections(settings):
         ("APRS", [("Enable", 0)]),
         ("MQTT", [("Address", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", "ysf-gateway")]),
         ("Network", [("InactivityTimeout", 0), ("Revert", 0), ("Debug", 0)]),
-        ("YSF Network", [("Enable", 1), ("Port", YSF_OUT), ("Hosts", ROOMS_JSON), ("ReloadTime", 0)]),
+        ("YSF Network", [("Enable", 1), ("Port", YSF_OUT), ("Hosts", ROOMS_RUN), ("ReloadTime", 0)]),
         ("FCS Network", [("Enable", 0)]),
         ("GPSD", [("Enable", 0)]),
         ("Remote Commands", [("Enable", 0)]),
@@ -2705,7 +2706,7 @@ def program_path(key):
     return os.path.join(PROGRAM_DIR, "bin", PROGRAMS[key]["name"])
 
 
-def unit_text(text, key, ini, after=(), wants=(), more=""):
+def unit_text(text, key, ini, after=(), wants=(), more="", run=""):
     path = ini_path(ini)
     return """%s
 [Unit]
@@ -2719,7 +2720,7 @@ StartLimitIntervalSec=0
 Type=simple
 DynamicUser=yes
 %sLoadCredential=%s:%s
-ExecStart=%s ${CREDENTIALS_DIRECTORY}/%s
+%sExecStart=%s ${CREDENTIALS_DIRECTORY}/%s
 Restart=always
 RestartSec=10
 TimeoutStopSec=10
@@ -2734,7 +2735,7 @@ StandardError=journal
 [Install]
 WantedBy=multi-user.target
 """ % (UNIT_MARK, text, " ".join(("network-online.target", "mosquitto.service", *after)), " ".join(("network-online.target", *wants)), more, path,
-       "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path, program_path(key), ini)
+       "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path, run, program_path(key), ini)
 
 
 def hotspot_units():
@@ -2745,10 +2746,17 @@ def hotspot_units():
 
 
 def ysf_units():
+    rooms = os.path.basename(ROOMS_JSON)
+    run = "LoadCredential=%s:%s\nRuntimeDirectory=%s\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/%s %s\n" % (
+        rooms, ROOMS_JSON, os.path.basename(os.path.dirname(ROOMS_RUN)), rooms, ROOMS_RUN)
     return OrderedDict([
-        (YSF_UNIT, unit_text("YSFGateway: joins the YSF rooms (DMR_1701_Gateway)", "ysf", YSF_INI)),
+        (YSF_UNIT, unit_text("YSFGateway: joins the YSF rooms (DMR_1701_Gateway)", "ysf", YSF_INI, run=run)),
         (LINK_UNIT, unit_text("DMR2YSF: turns DMR into YSF and back (DMR_1701_Gateway)", "link", LINK_INI, (YSF_UNIT,), (YSF_UNIT,), "PartOf=%s\n" % YSF_UNIT)),
     ])
+
+
+def ysf_units_old():
+    return [(name, text) for name, text in ysf_units().items() if unit_owner(name) == "ours" and file_old(os.path.join(UNIT_DIR, name), text)]
 
 
 def our_units(names):
@@ -2888,6 +2896,8 @@ def ysf_files(settings):
 def ysf_old(settings):
     if not ysf_used(settings):
         return False
+    if ysf_units_old():
+        return True
     for path, text in ysf_files(settings).items():
         try:
             with open(path, encoding="utf-8") as fh:
@@ -2915,6 +2925,12 @@ def ysf_run(settings, force=False):
     if not force and not ysf_old(settings):
         return
     write_ysf_files(settings)
+    units = ysf_units_old()
+    for name, text in units:
+        atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
+    if units:
+        _systemctl("daemon-reload")
+        log_event("The YSF services are updated.")
     for verb in ("enable", "restart"):
         done = _systemctl(verb, *YSF_UNITS)
         if done.returncode != 0:
@@ -4106,6 +4122,7 @@ NAME_AGAIN = " It is tried again every 10 seconds."
 NAME_OLD = " The other networks cannot stay signed in until it is found. Update on the Install card, on the Edit tab, fixes that."
 NAME_NEW = " The other networks go on without it."
 UPDATE_SAYS = "There is a fix for %s. Press Update on the Install card, on the Edit tab, to build it. The hotspot keeps running until it is ready."
+ROOMS_UNREAD = "No room can be linked: YSFGateway could not read its room list. Copy the YSF log on the System tab."
 DROPS_SAYS = "The connection keeps dropping. Another hotspot or node may be using the same DMR ID and hotspot number. Try another hotspot number in the Hotspot settings, on the Edit tab."
 HOST_SAYS = (
     ("Unable to read the firmware version", "The radio does not answer. On the radio, turn on Settings > Connections > Hotspot allowed."),
@@ -4213,8 +4230,10 @@ class Watch:
         elif said.startswith("Link has failed"):
             self.room = {"state": "warn", "text": "The room does not answer. It is called again every 2 minutes.", "since": ts}
         elif said.startswith("Trying to find non existent YSF reflector"):
-            self.room = {"state": "warn", "text": "Room %s is not loaded. Pick it on the Gateway tab." % said.split()[-1][:6], "since": ts}
-        elif said.startswith(("Disconnect", "YSFGateway-")):
+            self.room = {"state": "warn", "text": "Room %s is not loaded. Pick it on the Gateway tab." % said.split()[-1][:6], "since": ts, "stuck": True}
+        elif said.startswith("Unable to load/parse JSON file"):
+            self.room = {"state": "warn", "text": ROOMS_UNREAD, "since": ts, "stuck": True}
+        elif said.startswith(("Disconnect", "YSFGateway-")) and not (said.endswith("is starting") and self.room and self.room["text"] == ROOMS_UNREAD):
             self.room = None
 
     def feed_host(self, ts, level, said):
@@ -4395,6 +4414,11 @@ def lost_call(calls):
     return {"at": last["at"], "secs": last["secs"]} if last and last.get("cut") and time.time() - last["at"] < LOST_SEC else None
 
 
+def own_drops(drops, tag):
+    rest = [at for name, times in drops.items() if name != tag for at in times]
+    return [at for at in drops.get(tag, []) if time.time() - at < DROPS_SEC and not any(abs(at - other) < DROPS_NEAR for other in rest)]
+
+
 def net_states(settings, units, seen, old=False):
     links = net_links(settings)
     tags = {name: tag for (_net, names), tag in zip(links, link_tags(links)) for name in names}
@@ -4412,7 +4436,7 @@ def net_states(settings, units, seen, old=False):
             now = {"state": "wait", "text": YSF_BUILD if hotspot_complete() else "Not installed yet", "since": 0}
         elif active in (None, "", "inactive") or (active != "active" and (not now or now["state"] != "bad")):
             now = {"state": "off", "text": "Stopped", "since": 0}
-        elif len([at for at in seen["drops"].get(tags.get(net["name"]), []) if time.time() - at < DROPS_SEC]) >= DROPS_TOLD:
+        elif len(own_drops(seen["drops"], tags.get(net["name"]))) >= DROPS_TOLD:
             now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
         elif now and now["text"] == NAME_SAYS:
             now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(links) < 2 else NAME_OLD if old else NAME_NEW))
@@ -4867,7 +4891,7 @@ def keep_rooms():
     if settings_missing(settings) or job_now()["running"] or not ysf_old(settings):
         return False
     seen = WATCH.refresh(settings["radio"]["limit"])
-    if seen["room"] or seen["now"]:
+    if seen["now"] or (seen["room"] and not seen["room"].get("stuck")):
         return False
     with HOTSPOT_LOCK:
         ysf_run(settings_now())
@@ -8654,6 +8678,7 @@ HOST_KINDS = (("BM_", BM_NAME), ("TGIF_", "TGIF"), ("FreeDMR_", "FreeDMR"), ("Fr
 ROOMS_URL = os.environ.get("DMRGATE_ROOMS_URL", "https://www.pistar.uk/downloads/YSF_Hosts.txt")
 ROOMS_PATH = os.path.join(STATE_DIR, "YSF_Hosts.txt")
 ROOMS_JSON = os.path.join(STATE_DIR, "ysf_rooms.json")
+ROOMS_RUN = "/run/dmrgate-ysf/rooms.json"
 OWN_ID_PATH = os.path.join(STATE_DIR, "own_id.txt")
 ROOMS_LEAST = 200
 ROOMS_SHOWN = 30
@@ -9638,7 +9663,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div><label for="limit">Longest transmission</label><select id="limit"></select></div></div>
 <div class="acts"><button class="btn green" type="submit" id="rsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="rundo">Undo</button></div>
 </form></section>
-<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></div></section>
+<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button><button class="btn small" type="button" id="dmcopy" title="Copies everything on this card">Copy</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></div></section>
 <div class="col" id="nets"></div>
 <div id="rpark" hidden><div id="rfind"><label for="rq">Find a room</label><input id="rq" maxlength="40" placeholder="Name, number or country" autocomplete="off" autocapitalize="none" spellcheck="false"><p class="hint" id="rnote" role="status"></p><div id="rlist"></div></div></div>
 <div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
@@ -10523,6 +10548,7 @@ $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/ins
   if(await ask("Reset the install?","It removes:\n"+listed(p.remove)+"\n\nIt keeps:\n"+listed(p.keep),"Reset","red"))job($("in-reset"),"reset");});
 const said=()=>"DMR_1701_Gateway __VERSION__, ";
 $("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+LOGS.find((x)=>x[0]===logWhich)[1]+" log\n"+$("logtext").textContent,$("logcopy")));
+$("dmcopy").addEventListener("click",()=>copyTextToClipboard(said()+"DM-1701\n"+[...$("facts").children].map((x)=>[...x.children].map((y)=>y.textContent).join(": ")).join("\n"),$("dmcopy")));
 $("logall").addEventListener("click",async()=>{const b=$("logall");b.disabled=true;try{copyTextToClipboard((await api("/api/log?which=all")).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
 $("hhold").addEventListener("click",()=>holdHeard(!heardHeld));

@@ -4,6 +4,21 @@ Current file: `dmrgate_v0_15_0_20261228.py`. Newest entries first.
 
 ## 0.15.0 (2026-12-28)
 
+**DMR2YSF: rooms can be linked now.** In 0.12.0 and 0.13.0 no room could be linked on a node: the card said
+"Room 44444 is not loaded" and there was no audio.
+
+- YSFGateway opens its room list for reading and writing. Its service may only read it, so it had no rooms
+  at all ("Unable to load/parse JSON file" in the YSF log). The service now gets its own copy each time it
+  starts. The programs are not built again.
+- The page updates the two YSF services by itself, within about 15 seconds of its own update, unless a room is
+  linked or a call is on. Then pick the room, or press Start.
+- The DMR2YSF line on the DM-1701 card says so when the room list can't be read.
+
+**The DM-1701 card has a Copy button** for everything on it.
+
+**A line that drops is not blamed on your DMR ID.** When other networks drop within 15 seconds of each other, it
+was the internet line, and "Another hotspot or node may be using the same DMR ID" does not show.
+
 **Slow internet: Auto, On or Off,** a switch on the Install card.
 
 - **On** is for a slow line, or one that drops:
