@@ -1,6 +1,52 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_4_1_20261227.py`. Newest entries first.
+Current file: `dmrgate_v0_4_2_20261228.py`. Newest entries first.
+
+## 0.4.2 (2026-12-28)
+
+Fixes from an outside audit of 0.4.1 and from reading the whole tool again.
+
+**The network in use**
+
+- **A private call no longer switches the networks.** Private calls pass on the
+  network without a prefix whether it is quiet or not. In 0.4.1 a private call to
+  the parrot could restart the network program and cut off the answer.
+- **A restart waits for a call it would cut off.** When the rules have to change,
+  the page looks again just before the restart. It waits while the handheld talks,
+  during a private call, and while the network in use is on the air. A call from
+  the network that is about to go quiet does not hold it up.
+- **A pick is never overwritten.** A talkgroup picked on the page while the radio's
+  log was being read could be undone by an older key-up.
+- **When the network in use is removed or turned off,** the picked network takes
+  over. Before, all networks came through again.
+- Restarting one hotspot program writes only that program's settings file. Before,
+  a restart of the radio program could save new network rules without the network
+  program reading them.
+
+**Other fixes**
+
+- With no hotspot log lines yet, the page searched the system log three times
+  every 2 seconds. It now does the full search once and then only looks for new
+  lines.
+- The passwords are hidden in **This page's log** too, not only in the other two.
+- Lines that are not plain text show in the logs instead of being left out.
+- The built program is copied into place only if it is the file the build user
+  made, never through a link.
+- The SD card test works on a card smaller than 4 MB, and says so when the card's
+  size is not known. Before, it could report "Read 0 MB with no errors".
+- A settings file with an impossible number in it no longer stops the page from
+  starting.
+
+- When a server's name is not found, the page now says that the other networks
+  cannot stay signed in either: DMRGateway stops when one name is missing, and
+  tries again every 10 seconds.
+
+**Audit findings that were not faults.** The audited copy was cut short: the file
+in the repository is complete and has `_systemctl`, the rest of the page and the
+command line. A double quote in a hotspot password is fine, because DMRGateway
+removes only the outer quotes; a test signs in to a network with such a password
+through the real program. **Log out** ends every session on purpose, in all the
+tools.
 
 ## 0.4.1 (2026-12-27)
 
