@@ -19,13 +19,19 @@
     return e;
   }
 
-  function notice(text, bad) {
+  function notice(text, bad, stay) {
     const n = $('notice');
+    if (!text) {
+      if (n.dataset.stay) n.hidden = true;
+      return;
+    }
+    if (stay) n.dataset.stay = '1';
+    else delete n.dataset.stay;
     n.textContent = text;
     n.className = bad ? 'notice bad' : 'notice';
     n.hidden = false;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { n.hidden = true; }, 6000);
+    if (!stay) noticeTimer = setTimeout(() => { n.hidden = true; }, Math.max(6000, text.length * 60));
   }
 
   function tabText(label) {
@@ -46,7 +52,7 @@
   }
 
   function wantsOverlay() {
-    return Boolean(drag) || menuOpen || $('dlg').open || $('dlg-name').open || $('dlg-power').open || $('dlg-reset').open;
+    return Boolean(drag) || menuOpen || $('dlg').open || $('dlg-name').open || $('dlg-power').open || $('dlg-reset').open || $('dlg-login').open;
   }
 
   function setOverlay() {
@@ -393,6 +399,8 @@
     }
     $('save-split').disabled = !lay.canSave;
     $('reload').disabled = !lay.tabs.length;
+    const t = lay.tabs.find((x) => x.focused);
+    $('login').hidden = !(t && t.out);
   }
 
   function failPanel(pane) {
@@ -727,6 +735,8 @@
     const pins = n ? n.pins : [];
     $('f-pin-row').hidden = !pins.length;
     $('f-pin').textContent = pins.map((p) => `${p.slice(0, 8).toUpperCase()}…`).join('  ');
+    $('f-login-row').hidden = true;
+    if (n) showSaved(n.id);
     $('f-delete').hidden = !n;
     $('f-delete').textContent = 'Delete';
     dialogError('');
@@ -734,6 +744,83 @@
     $('dlg').showModal();
     setOverlay();
     $('f-name').focus();
+  }
+
+  async function showSaved(id) {
+    const i = await window.nc.loginInfo(id);
+    if (editing && editing.id === id) $('f-login-row').hidden = !(i && i.saved);
+  }
+
+  async function forgetSaved() {
+    if (!editing) return;
+    const r = await window.nc.forgetLogin(editing.id);
+    if (r && r.ok) $('f-login-row').hidden = true;
+    else dialogError('The saved password could not be removed. See diagnostics.log.');
+  }
+
+  let loginNode = '';
+
+  async function loginClick() {
+    const t = lay && lay.tabs.find((x) => x.focused);
+    if (!t) return;
+    const r = await window.nc.logIn({ nodeId: t.nodeId });
+    if (r.ask) openLogin(t.nodeId, r.text);
+    else notice(r.text, r.bad);
+  }
+
+  async function openLogin(nodeId, text) {
+    const n = nodes.find((x) => x.id === nodeId);
+    if (!n || $('dlg-login').open) return;
+    loginNode = nodeId;
+    const i = await window.nc.loginInfo(nodeId);
+    $('l-title').textContent = `Log in to ${nodeLabel(n)}`;
+    $('l-pw').value = '';
+    $('l-keep').checked = Boolean(i && i.saved);
+    $('l-status').hidden = true;
+    loginError(text);
+    $('dlg-login').showModal();
+    setOverlay();
+    $('l-pw').focus();
+  }
+
+  function loginError(text) {
+    $('l-error').textContent = text || '';
+    $('l-error').hidden = !text;
+  }
+
+  function closeLogin() {
+    $('dlg-login').close();
+  }
+
+  function loginClosed() {
+    loginNode = '';
+    $('l-pw').value = '';
+    setOverlay();
+  }
+
+  function sendLogin(ev) {
+    ev.preventDefault();
+    once($('l-go'), logInNow);
+  }
+
+  async function logInNow() {
+    const nodeId = loginNode;
+    loginError('');
+    $('l-status').textContent = 'Logging in\u2026';
+    $('l-status').hidden = false;
+    const r = await window.nc.logIn({ nodeId, password: $('l-pw').value, remember: $('l-keep').checked });
+    if (loginNode !== nodeId) {
+      notice(r.text, r.bad);
+      return;
+    }
+    $('l-status').hidden = true;
+    if (r.ask || !r.ok) {
+      loginError(r.text);
+      $('l-pw').select();
+      return;
+    }
+    closeLogin();
+    notice(r.text, r.bad);
   }
 
   function closeDialog() {
@@ -766,7 +853,7 @@
     }
     takeNodes(r.nodes);
     closeDialog();
-    if (r.saved !== false) notice('Node saved.');
+    if (r.saved !== false) notice(r.forgot ? 'Node saved. Its saved password was removed, because the address changed.' : 'Node saved.');
   }
 
   function askRemove() {
@@ -775,7 +862,7 @@
       const lost = (lay ? lay.splits : []).filter((s) => s.nodes.includes(editing.id)).map((s) => s.name);
       const more = lost.length ? ` The saved ${lost.length === 1 ? 'split' : 'splits'} that use it (${lost.join(', ')}) ${lost.length === 1 ? 'goes' : 'go'} too.` : '';
       $('f-delete').textContent = 'Delete for good';
-      dialogError(`Delete ${nodeLabel(editing)}, with its log-ins and trusted certificates?${more} Press Delete for good.`);
+      dialogError(`Delete ${nodeLabel(editing)}, with its log-ins, saved password and trusted certificates?${more} Press Delete for good.`);
       return;
     }
     once($('f-delete'), removeNode);
@@ -1018,6 +1105,11 @@
       const t = lay && lay.tabs.find((x) => x.focused);
       if (t) window.nc.reloadTab(t.key);
     });
+    $('login').addEventListener('click', () => once($('login'), loginClick));
+    $('l-cancel').addEventListener('click', closeLogin);
+    $('dlg-login').addEventListener('close', loginClosed);
+    $('form-login').addEventListener('submit', sendLogin);
+    $('f-login-forget').addEventListener('click', () => once($('f-login-forget'), forgetSaved));
     $('reset').addEventListener('click', openResetDialog);
     $('r-cancel').addEventListener('click', closeResetDialog);
     $('r-restart').addEventListener('click', () => window.nc.restartApp());
@@ -1069,7 +1161,10 @@
       else if (!t) window.nc.showAlone(argOf(src));
     });
     window.nc.onLayout(onLayout);
-    window.nc.onNotice((n) => notice(n.text, n.bad));
+    window.nc.onNotice((n) => {
+      notice(n.text, n.bad, n.stay);
+      if ($('dlg-login').open && !$('l-status').hidden) $('l-status').textContent = n.stay ? n.text : 'Logging in\u2026';
+    });
     onLayout(await window.nc.getLayout());
   }
 

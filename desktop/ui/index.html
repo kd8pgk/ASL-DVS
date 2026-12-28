@@ -53,6 +53,7 @@
       <button type="button" data-view="single" title="Show the focused page by itself (Ctrl+1)">Single</button>
       <button type="button" data-view="slots" title="Show the pages in the Left, Right and Lower slots (Ctrl+2)">Slots</button>
     </div>
+    <button id="login" type="button" class="primary" title="Log in to every page of this node with its root password" hidden>Log in</button>
     <button id="save-split" type="button" title="Save this split" disabled>Save split</button>
     <button id="reload" type="button" title="Reload (Ctrl+R)" disabled>Reload</button>
     <button id="reset" type="button" title="Load every page again, or restart the app (Ctrl+Shift+R)">Reset</button>
@@ -78,6 +79,11 @@
       <span id="f-schemes" class="mono"></span>
       <button id="f-scheme-clear" type="button">Forget</button>
     </div>
+    <div id="f-login-row" class="pin" hidden>
+      <span>Saved password</span>
+      <span class="mono">in this computer's keyring</span>
+      <button id="f-login-forget" type="button">Forget</button>
+    </div>
     <p id="f-error" class="error" hidden></p>
     <div class="row end">
       <button id="f-delete" type="button" class="danger" hidden>Delete</button>
@@ -96,6 +102,22 @@
       <div class="spacer"></div>
       <button id="n-cancel" type="button">Cancel</button>
       <button id="n-save" type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="dlg-login">
+  <form id="form-login" method="dialog" autocomplete="off">
+    <h2 id="l-title">Log in</h2>
+    <p id="l-text">One log-in for the pages of this node that use its root password. 44helper, Install Monitor and Terminal Monitor are not among them: log in on those pages.</p>
+    <label>Root password<input id="l-pw" type="password" maxlength="512" autocomplete="off" spellcheck="false" required></label>
+    <label class="check"><input id="l-keep" type="checkbox"> Remember it on this computer</label>
+    <p id="l-hint" class="hint-line">Kept in this computer's keyring, never in a readable file. Edit beside the node's name forgets it.</p>
+    <p id="l-status" role="status" hidden></p>
+    <p id="l-error" class="error" role="alert" hidden></p>
+    <div class="row end">
+      <div class="spacer"></div>
+      <button id="l-cancel" type="button">Cancel</button>
+      <button id="l-go" type="submit" class="primary">Log in</button>
     </div>
   </form>
 </dialog>

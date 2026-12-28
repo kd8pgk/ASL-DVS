@@ -268,13 +268,28 @@
   file, checks its size, first bytes and the SHA-256 GitHub lists, puts it in
   place of the running AppImage or exe (and of the menu copy when there is one)
   and asks for a restart. No newer version: nothing is downloaded or changed.
-  `net.request` stands once in `src/`, in this file, with no cookies, and may ask
+  Its one `net.request` (the other one in `src/` is the log-in, below) sends no cookies and may ask
   only this repository on `api.github.com` and `github.com` and GitHub's two file
   hosts, redirects included. A stopped download goes on from its part in
   `<data folder>/update/`. On Windows an open old exe is renamed or kept, and
   cleared at the next start (`leftovers.json`). `test/updater.test.js` and
   `test/update.js` (part of `npm run smoke`, with a fake GitHub) hold this. The
   release file names and tags are what the button looks for, so they never change.
+- **Saved log-ins (0.24.0, `src/logins.js`, `src/keyring.js`; the owner's go of 2026-12-28).**
+  A **Log in** button in the header, shown when the page in front needs a log-in, sends the node's
+  root password to its running pages one at a time, asking each first whether it is already in
+  (five tools share one cookie). 44helper, Install Monitor and Terminal Monitor (the strict tools)
+  are never part of it. **Remember** is off by default and keeps the password in `logins.json`
+  (0600, never in `nodes.json`) through `safeStorage`'s async calls. **On Linux keep it only when the
+  encrypted text starts with `v11`:** `v10` means a fixed password anyone can read, and
+  Electron's own "available" and backend name are not to be trusted for this. The password goes
+  only to `PATHS` on the node's own hosts (`allowLoginRequest`), with the node's pins, redirects
+  refused; a plain http page only after an https page of that host with a trusted certificate answered
+  in the same press; the away address only over https; never into a log or back to the window.
+  One wrong answer stops the round, so no tool is locked out. A tool that joins the list needs its
+  log-in state in `STATE_PATHS`/`stateOf`. A locked keyring holds up every page (the cookies are
+  encrypted with it), so `watchKeyring` says so. `test/login.js` (part of `npm run smoke`, with a
+  stand-in keyring put in by the test) and `test/policy.test.js` hold this.
 - **Layout.** The sidebar is 15% of the window width, never under 176 px
   (since 0.11.8/0.11.10; it was 3 of 15 units), the pages take the rest, and
   the header is a thin fixed bar (44 px, since 0.11.7). The window opens inside

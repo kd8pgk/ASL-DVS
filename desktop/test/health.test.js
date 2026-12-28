@@ -57,7 +57,7 @@ function fakeSessions(fail = '') {
         setSpellCheckerLanguages(list) {
           log.push(`${name} spelling ${list.length}`);
         },
-        webRequest: { onBeforeRequest() {} },
+        webRequest: { onBeforeRequest() {}, onCompleted() {} },
         closeAllConnections: () => step(name, 'connections'),
         clearHostResolverCache: () => step(name, 'names'),
         clearCache: () => step(name, 'cache'),

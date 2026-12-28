@@ -13,7 +13,7 @@ function registerIpc(ctx) {
     S, SES, refused, router, monitor,
     fromShell, payload, persist, persistSplits, push, sync, update, focusView, closeRt, restartPages, failedKeys, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
-    cleanExit, resumeRun, powerBus, updater,
+    cleanExit, resumeRun, powerBus, updater, logins, logInNode,
   } = ctx;
   let powerBusy = false;
   let shellReady = false;
@@ -64,8 +64,9 @@ function registerIpc(ctx) {
     const before = S.nodes;
     S.nodes = before.some((n) => n.id === r.node.id) ? before.map((n) => (n.id === r.node.id ? r.node : n)) : [...before, r.node];
     const saved = persist();
+    const gone = logins.moved(before);
     await nodesChanged(before);
-    return { node: r.node, nodes: snapshot(), saved };
+    return { node: r.node, nodes: snapshot(), saved, forgot: gone.length > 0 };
   });
   ipcMain.handle('nodes:remove', async (e, id) => {
     if (!fromShell(e) || !str(id)) return { error: 'Not allowed.' };
@@ -76,6 +77,7 @@ function registerIpc(ctx) {
     persistSplits();
     router.forget(id);
     const saved = persist();
+    logins.forget(id);
     sync();
     monitor.refresh();
     try {
@@ -84,6 +86,16 @@ function registerIpc(ctx) {
       return { nodes: snapshot(), saved };
     }
     return { nodes: snapshot(), saved };
+  });
+  ipcMain.handle('login:info', (e, nodeId) => (fromShell(e) && str(nodeId) ? logins.info(nodeId) : null));
+  ipcMain.handle('login:start', (e, arg) => {
+    if (!fromShell(e) || !arg || !str(arg.nodeId)) return { bad: true, text: 'Not allowed.' };
+    return logInNode({ nodeId: arg.nodeId, password: str(arg.password) ? arg.password : undefined, remember: arg.remember === true });
+  });
+  ipcMain.handle('login:forget', (e, nodeId) => {
+    if (!fromShell(e) || !str(nodeId)) return { ok: false };
+    logins.forget(nodeId);
+    return { ok: !logins.info(nodeId).saved };
   });
   ipcMain.handle('tabs:open', (e, nodeId, pageId) => {
     if (!fromShell(e) || !str(nodeId) || !str(pageId)) return { ok: false };
