@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.17.2"
+VERSION = "0.18.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -94,20 +94,28 @@ HOST_UDP = 62052
 GATE_UDP = 62051
 TGIF_PREFIX = 5
 YSF = SimpleNamespace(
-    name="DMR2YSF", mode="YSF", what="YSF (Fusion)", prefix=7, last=99999, digits=5, sample="52", rule="A YSF room has a number of up to 5 digits.",
+    name="DMR2YSF", mode="YSF", what="YSF (Fusion)", prefix=7, last=99999, span=999999, lends=False, level="", digits=5, sample="52", rule="A YSF room has a number of up to 5 digits.",
     keys=("ysf", "link"), inis=("YSFGateway.ini", "DMR2YSF.ini"), units=("dmrgate-ysf.service", "dmrgate-dmr2ysf.service"),
     udp=62053, back=62054, link=62055, gate=62056, out=62057,
     lists=("rooms",), url=os.environ.get("DMRGATE_ROOMS_URL", "https://www.pistar.uk/downloads/YSF_Hosts.txt"),
     path=os.path.join(STATE_DIR, "YSF_Hosts.txt"), json=os.path.join(STATE_DIR, "ysf_rooms.json"), run="/run/dmrgate-ysf/rooms.json",
     least=200, tells="Linked to |Link has|Connect to |Disconnect |.re-.connection", again="every 2 minutes")
 NXDN = SimpleNamespace(
-    name="DMR2NXDN", mode="NXDN", what="NXDN", prefix=9, last=65535, digits=0, sample="10200", rule="An NXDN room has a number from 1 to 65535.",
+    name="DMR2NXDN", mode="NXDN", what="NXDN", prefix=9, last=65535, span=999999, lends=True, level="VoiceLevel", digits=0, sample="10200", rule="An NXDN room has a number from 1 to 65535.",
     keys=("nxdn", "nxlink"), inis=("NXDNGateway.ini", "DMR2NXDN.ini"), units=("dmrgate-nxdn.service", "dmrgate-dmr2nxdn.service"),
     udp=62058, back=62059, link=62060, gate=62061, out=62062,
     lists=("nxrooms", "nxids"), url=os.environ.get("DMRGATE_NXDN_URL", "https://www.pistar.uk/downloads/NXDNHosts.json"),
     path=os.path.join(STATE_DIR, "NXDNHosts.json"), json=os.path.join(STATE_DIR, "nxdn_rooms.json"), run="/run/dmrgate-nxdn/rooms.json",
     least=100, tells="Linked to |No answer from |Switched to |Unlinking from ", again="every 5 seconds")
-BRIDGES = (YSF, NXDN)
+P25 = SimpleNamespace(
+    name="DMR2P25", mode="P25", what="P25", prefix=1, last=65535, span=65535, lends=True, level="VoiceLevel", digits=0, sample="10200", rule="A P25 room has a number from 1 to 65535.",
+    keys=("p25", "p25link"), inis=("P25Gateway.ini", "DMR2P25.ini"), units=("dmrgate-p25.service", "dmrgate-dmr2p25.service"),
+    udp=62063, back=62064, link=62065, gate=62066, out=62067,
+    lists=("p25rooms",), url=os.environ.get("DMRGATE_P25_URL", "https://www.pistar.uk/downloads/P25Hosts.json"),
+    path=os.path.join(STATE_DIR, "P25Hosts.json"), json=os.path.join(STATE_DIR, "p25_rooms.json"), run="/run/dmrgate-p25/rooms.json",
+    least=100, tells=NXDN.tells, again=NXDN.again)
+BRIDGES = (YSF, NXDN, P25)
+LEVELS = (0, 3, 6, 9)
 BRIDGE_KEYS, BRIDGE_INIS, BRIDGE_UNITS = (tuple(name for bridge in BRIDGES for name in getattr(bridge, part)) for part in ("keys", "inis", "units"))
 ROOMY_MB = 900
 BM_NAME = "BrandMeister"
@@ -218,6 +226,16 @@ LINK_EDITS = (
          "\t\t\t::memcpy(nak + 6U, m_buffer + 7U, 4U);\n\t\t\tm_socket.write(nak, 10U, m_rptAddress, m_rptPort);\n"
          "\t\t} else if (::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n"),)),
 )
+LEVEL_EDITS = OrderedDict([
+    ("Conf.h", (
+        ("  bool         getDMRDebug() const;\n", "  bool         getDMRDebug() const;\n  unsigned int getVoiceLevel() const;\n"),
+        ("  bool         m_dmrDebug;\n", "  bool         m_dmrDebug;\n  unsigned int m_voiceLevel;\n"))),
+    ("Conf.cpp", (
+        ("m_dmrDebug(false),\n", "m_dmrDebug(false),\nm_voiceLevel(0U),\n"),
+        ("\t\t\tm_dmrDebug = ::atoi(value) == 1;\n",
+         "\t\t\tm_dmrDebug = ::atoi(value) == 1;\n\t\telse if (::strcmp(key, \"VoiceLevel\") == 0)\n\t\t\tm_voiceLevel = (unsigned int)::atoi(value);\n"),
+        ("bool CConf::getDMRDebug() const\n", "unsigned int CConf::getVoiceLevel() const\n{\n\treturn m_voiceLevel;\n}\n\nbool CConf::getDMRDebug() const\n"))),
+])
 NXDN_EDITS = (
     ("NXDNGateway.cpp", (
         ("\tCTimer pollTimer(1000U, 5U);\n", "\tCTimer lostTimer(1000U, 60U);\n\n\tCTimer pollTimer(1000U, 5U);\n"),
@@ -231,10 +249,309 @@ NXDN_EDITS = (
          "\tif (m_currentTG.isUsed() && !m_currentIsStatic) {\n\t\tfor (unsigned int n = 0U; n < 3U; n++)\n\t\t\tm_remoteNetwork->writeUnlink(m_currentTG);\n\t}\n\n"
          "\tLogInfo(\"NXDNGateway is stopping\");\n"))),
 )
+NXLINK_LEVEL = """
+static const float GAINS[32U] = {
+	-2.0F, -0.67F, 0.297941F, 0.663728F, 1.036829F, 1.438136F, 1.890077F, 2.227970F, 2.478289F, 2.667544F, 2.793619F,
+	2.893261F, 3.020630F, 3.138586F, 3.237579F, 3.322570F, 3.432367F, 3.571863F, 3.696650F, 3.814917F, 3.920932F, 4.022503F,
+	4.123569F, 4.228291F, 4.370569F, 4.543700F, 4.707695F, 4.848879F, 5.056757F, 5.326468F, 5.777581F, 6.874496F };
+static const unsigned int TONE_BITS[7U] = { 0U, 1U, 2U, 3U, 37U, 38U, 39U };
+static const unsigned int GAIN_BITS[5U] = { 8U, 9U, 10U, 11U, 36U };
+
+void CModeConv::setLevel(unsigned int level)
+{
+	m_level = float(level) / 6.0206F;
+}
+
+void CModeConv::raise(unsigned char* out, unsigned int offset)
+{
+	if (m_level == 0.0F)
+		return;
+
+	unsigned int tone = 0U;
+	for (unsigned int i = 0U; i < 7U; i++)
+		tone = (tone << 1) | (READ_BIT(out, offset + TONE_BITS[i]) ? 1U : 0U);
+
+	unsigned int gain = 0U;
+	for (unsigned int i = 0U; i < 5U; i++)
+		gain = (gain << 1) | (READ_BIT(out, offset + GAIN_BITS[i]) ? 1U : 0U);
+
+	if (tone >= 120U && tone != 124U && tone != 125U)
+		return;
+
+	m_was = GAINS[gain] + 0.5F * m_was;
+	if (tone < 120U) {
+		float aim = m_was + m_level - 0.5F * m_now;
+		for (unsigned int i = 0U; i < 32U; i++) {
+			if (::fabsf(GAINS[i] - aim) < ::fabsf(GAINS[gain] - aim))
+				gain = i;
+		}
+		for (unsigned int i = 0U; i < 5U; i++)
+			WRITE_BIT(out, offset + GAIN_BITS[i], (gain >> (4U - i)) & 1U);
+	}
+	m_now = GAINS[gain] + 0.5F * m_now;
+}
+
+"""
 NXLINK_EDITS = (
-    ("DMR2NXDN.cpp", (("\t\tdmrID = m_defsrcid;\n", "\t\tdmrID = m_nxdnDst;\n"),)),
+    ("DMR2NXDN.cpp", (
+        ("\t\tdmrID = m_defsrcid;\n", "\t\tdmrID = m_nxdnDst;\n"),
+        ("\tm_defaultID = m_conf.getDefaultID();\n", "\tm_defaultID = m_conf.getDefaultID();\n\tm_conv.setLevel(m_conf.getVoiceLevel());\n"))),
     LINK_EDITS[1],
+    *LEVEL_EDITS.items(),
+    ("ModeConv.h", (
+        ("\tvoid putDMR(unsigned char* data);\n", "\tvoid setLevel(unsigned int level);\n\tvoid putDMR(unsigned char* data);\n"),
+        ("\tvoid decode(const unsigned char* in, unsigned char* out, unsigned int offset) const;\n",
+         "\tvoid decode(const unsigned char* in, unsigned char* out, unsigned int offset);\n\tvoid raise(unsigned char* out, unsigned int offset);\n"
+         "\tfloat m_level;\n\tfloat m_was;\n\tfloat m_now;\n"))),
+    ("ModeConv.cpp", (
+        ("#include <cstring>\n", "#include <cstring>\n#include <cmath>\n"),
+        ("m_DMR(5000U, \"NXDN2DMR\")\n{", "m_DMR(5000U, \"NXDN2DMR\"),\nm_level(0.0F),\nm_was(0.0F),\nm_now(0.0F)\n{"),
+        ("\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\treturn tag[0U];\n",
+         "\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\tm_was = m_now = 0.0F;\n\t\t\treturn tag[0U];\n"),
+        ("void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset) const\n{",
+         NXLINK_LEVEL.lstrip("\n") + "void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)\n{"),
+        ("\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n}",
+         "\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n\n\traise(out, offset);\n}"))),
 )
+P25_EDITS = (
+    ("P25Gateway.cpp", (
+        ("\tCTimer pollTimer(1000U, 5U);\n", "\tCTimer lostTimer(1000U, 60U);\n\n\tCTimer pollTimer(1000U, 5U);\n"),
+        ("\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n",
+         "\t\t\t\tlostTimer.start();\n\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\tLogMessage(\"Linked to reflector %u\", m_currentTG.m_id);\n"
+         "\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n"),
+        ("\t\tpollTimer.clock(ms);\n", NXDN_EDITS[0][1][2][1]),
+        ("\tlocalNetwork.close();\n\n\tm_remoteNetwork->close();\n",
+         "\tif (m_currentTG.isUsed() && !m_currentIsStatic) {\n\t\tfor (unsigned int n = 0U; n < 3U; n++)\n\t\t\tm_remoteNetwork->unlink(m_currentTG);\n\t}\n\n"
+         "\tlocalNetwork.close();\n\n\tm_remoteNetwork->close();\n"))),
+)
+P25LINK_EDITS = (
+    ("DMR2P25.cpp", (
+        ("\tbool p25_debug               = m_conf.getP25NetworkDebug();\n",
+         "\tbool p25_debug               = m_conf.getP25NetworkDebug();\n\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
+        ("\t::fprintf(stderr, \"%s : %s\\n\", p25_dstAddress.c_str(), p25_localAddress.c_str());\n", ""),
+        ("\tunsigned char p25_cnt = 0;\n",
+         "\tCTimer callWatchdog(1000U, 0U, 500U);\n\tbool netCall = false;\n\tunsigned int rfSrc = 0U;\n\tunsigned int netSrc = 0U;\n\tunsigned int netDst = 0U;\n\tunsigned int p25_cnt = 0U;\n"),
+        ("\t\t\tm_p25Src = m_dmrSrc;\n", "\t\t\tm_p25Src = rfSrc;\n"),
+        ("\t\t\t\tif (p25_cnt > 2U) {\n", "\t\t\t\t{\n"),
+        ("\t\t\t\tif (m_p25Frame[0U] == 0x62U && !m_p25info) {\n",
+         "\t\t\t\tcallWatchdog.start();\n\t\t\t\tif (!netCall && m_p25Frame[0U] != 0x80U) {\n\t\t\t\t\tnetCall = true;\n\t\t\t\t\tnetSrc = 0U;\n\t\t\t\t\tm_p25info = false;\n"),
+        ("\t\t\t\t} else if (m_p25Frame[0U] == 0x65U && !m_p25info) {\n\t\t\t\t\tm_p25Dst  = (m_p25Frame[1U] << 16) & 0xFF0000U;\n"
+         "\t\t\t\t\tm_p25Dst |= (m_p25Frame[2U] << 8)  & 0x00FF00U;\n\t\t\t\t\tm_p25Dst |= (m_p25Frame[3U] << 0)  & 0x0000FFU;\n",
+         "\t\t\t\t}\n\t\t\t\tif (m_p25Frame[0U] == 0x65U && !m_p25info) {\n\t\t\t\t\tnetDst  = (m_p25Frame[1U] << 16) & 0xFF0000U;\n"
+         "\t\t\t\t\tnetDst |= (m_p25Frame[2U] << 8)  & 0x00FF00U;\n\t\t\t\t\tnetDst |= (m_p25Frame[3U] << 0)  & 0x0000FFU;\n"),
+        ("\t\t\t\t\tm_p25Src  = (m_p25Frame[1U] << 16) & 0xFF0000U;\n\t\t\t\t\tm_p25Src |= (m_p25Frame[2U] << 8)  & 0x00FF00U;\n"
+         "\t\t\t\t\tm_p25Src |= (m_p25Frame[3U] << 0)  & 0x0000FFU;\n\t\t\t\t\tLogMessage(\"Received P25 audio: Src: %d Dst: %d\", m_p25Src, m_p25Dst);\n",
+         "\t\t\t\t\tnetSrc  = (m_p25Frame[1U] << 16) & 0xFF0000U;\n\t\t\t\t\tnetSrc |= (m_p25Frame[2U] << 8)  & 0x00FF00U;\n"
+         "\t\t\t\t\tnetSrc |= (m_p25Frame[3U] << 0)  & 0x0000FFU;\n\t\t\t\t\tLogMessage(\"Received P25 audio: Src: %u Dst: %u\", netSrc, netDst);\n"),
+        ("\t\t\t\t\tLogMessage(\"P25 received end of voice transmission, %.1f seconds\", float(m_p25Frames) / 50.0F);\n",
+         "\t\t\t\t\tLogMessage(\"P25 received end of voice transmission, %.1f seconds\", float(m_p25Frames) / 50.0F);\n\t\t\t\t\tcallWatchdog.stop();\n\t\t\t\t\tnetCall = false;\n"),
+        ("\t\tif (dmrWatch.elapsed() > DMR_FRAME_PER && m_p25Frames > 4U) {\n",
+         "\t\tcallWatchdog.clock(ms);\n\t\tif (callWatchdog.isRunning() && callWatchdog.hasExpired()) {\n"
+         "\t\t\tLogMessage(\"P25 call broke off, %.1f seconds\", float(m_p25Frames) / 50.0F);\n\t\t\tcallWatchdog.stop();\n\t\t\tnetCall = false;\n"
+         "\t\t\tm_p25info = false;\n\t\t\tm_conv.putP25EOT();\n\t\t}\n\n\t\tif (dmrWatch.elapsed() > DMR_FRAME_PER && (m_p25info || !netCall || m_p25Frames > 20U)) {\n"),
+        ("\t\t\tm_dmrSrc = m_p25Src;\n\t\t\tm_dstid = m_p25Dst;\n", "\t\t\tm_dmrSrc = netSrc;\n\t\t\tm_dstid = netDst;\n"),
+        ("\t\t\tm_dmrSrc = tx_dmrdata.getSrcId();\n", "\t\t\tm_dmrSrc = tx_dmrdata.getSrcId();\n\t\t\trfSrc = m_dmrSrc;\n"),
+        ("\t\tm_dmrNetwork->clock(ms);\n", "\t\tm_dmrNetwork->clock(ms);\n\n\t\tif (ms < 5U)\n\t\t\tCThread::sleep(5U);\n"))),
+    LINK_EDITS[1],
+    ("Conf.h", LEVEL_EDITS["Conf.h"]),
+    ("Conf.cpp", LEVEL_EDITS["Conf.cpp"] + (("\t::fprintf(stderr, \"CConf key:val:section == %s:%s:%d\\n\", key, value, section);\n", ""),)),
+    ("Makefile", (
+        ("LIBS    = -lm -lpthread -limbe_vocoder -lmd380_vocoder\n",
+         "LIBS    = -lm -lpthread\nVOICE   = ../../op25/op25/gr-op25_repeater/lib\n"
+         "VOICES  = ambe.o mbelib.o p25p2_vf.o rs.o $(patsubst $(VOICE)/imbe_vocoder/%.cc,imbe_%.o,$(wildcard $(VOICE)/imbe_vocoder/*.cc))\n"),
+        ("DMR2P25:\t$(OBJECTS)\n\t\t$(CXX) $(OBJECTS) $(CFLAGS) $(LIBS) -o DMR2P25  -Xlinker --section-start=.firmware=0x0800C000 -Xlinker  --section-start=.sram=0x20000000\n",
+         "DMR2P25:\t$(OBJECTS) $(VOICES)\n\t\t$(CXX) $(OBJECTS) $(VOICES) $(CFLAGS) $(LIBS) -o DMR2P25\n\n"
+         "MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h\n\t\t$(CXX) $(CFLAGS) -w -fno-access-control -I$(VOICE) -c -o $@ $<\n\n"
+         "imbe_%.o: $(VOICE)/imbe_vocoder/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n"
+         "%.o: $(VOICE)/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n%.o: $(VOICE)/%.c\n\t\t$(CC) -O2 -w -c -o $@ $<\n"))),
+)
+P25_VOICE = OrderedDict([
+    ("MBEVocoder.h", """#if !defined(MBEVOCODER_H)
+#define MBEVOCODER_H
+
+#include <stdint.h>
+
+class MBEVocoder {
+public:
+	MBEVocoder();
+	~MBEVocoder();
+
+	static void setLevel(unsigned int level);
+
+	void decode_4400(int16_t* pcm, uint8_t* imbe);
+	void decode_2450(int16_t* pcm, uint8_t* ambe);
+	void encode_4400(int16_t* pcm, uint8_t* imbe);
+	void encode_2450(int16_t* pcm, uint8_t* ambe);
+
+private:
+	struct Parts;
+	Parts* m_parts;
+};
+
+#endif
+"""),
+    ("MBEVocoder.cpp", """#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <ambe_encoder.cc>
+#include "imbe_vocoder/imbe_vocoder.h"
+#include "imbe_vocoder/aux_sub.h"
+#include "imbe_vocoder/ch_decode.h"
+#include "imbe_vocoder/ch_encode.h"
+#include "MBEVocoder.h"
+
+static const float BASE_LEVEL = 8.0F;
+static const int PITCH_LAST = 207;
+static const int WORDS[8] = { 12, 12, 12, 12, 11, 11, 11, 7 };
+static const int BITS[9][9] = {
+	{ 0, 1, 2, 3, 37, 38, 39, -1 }, { 4, 5, 6, 7, 35, -1 }, { 8, 9, 10, 11, 36, -1 }, { 12, 13, 14, 15, 16, 17, 18, 19, 40 },
+	{ 20, 21, 22, 23, 41, 42, 43, -1 }, { 24, 25, 26, 27, 44, -1 }, { 28, 29, 30, 45, -1 }, { 31, 32, 33, 46, -1 }, { 34, 47, 48, -1 } };
+static float voiceLevel = BASE_LEVEL;
+
+static int within(int value, int low, int high)
+{
+	return value < low ? low : value > high ? high : value;
+}
+
+struct State {
+	State() { mbe_initMbeParms(&cur, &prev, &enhanced); mbe_initErrParms(&errors); }
+
+	imbe_vocoder voice;
+	mbe_parms cur, prev, enhanced;
+	mbe_errs errors;
+};
+
+struct ToDMR : State {
+	ToDMR() { ::memset(b, 0, sizeof(b)); }
+
+	void turn(int16_t frame[8], uint8_t bits[49])
+	{
+		IMBE_PARAM* p = &voice.my_imbe_param;
+		decode_frame_vector(p, frame);
+		v_uv_decode(p);
+		voice.sa_decode(p);
+		p->ref_pitch = Word16(within(p->b_vec[0], 0, PITCH_LAST) * 128 + 5056);
+		encode_ambe(p, b, &cur, &prev, &errors, false, 3.0F);
+		encode_49bit(bits, b);
+	}
+
+	int b[9];
+};
+
+struct ToP25 : State {
+	void turn(const uint8_t bits[49], int16_t frame[8])
+	{
+		int b[9];
+		for (int k = 0; k < 9; k++) {
+			b[k] = 0;
+			for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
+				b[k] = (b[k] << 1) | bits[BITS[k][i]];
+		}
+		if (mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b) >= 2)
+			mbe_useLastMbeParms(&cur, &prev);
+
+		IMBE_PARAM* p = &voice.my_imbe_param;
+		int pitch = within(int(::floorf(4.0F * float(M_PI) / cur.w0 - 39.0F)), 0, PITCH_LAST);
+		float w0 = 4.0F * float(M_PI) / (pitch + 39.5F);
+		int count = within(int((60647U * unsigned((2 * pitch + 81) >> 3)) >> 16), 9, 56);
+		p->b_vec[0] = pitch;
+		p->num_harms = count;
+		p->num_bands = count <= 36 ? (count + 2) / 3 : 12;
+
+		for (int n = 1; n <= count; n++) {
+			float at = ::fminf(::fmaxf(n * w0 / cur.w0, 1.0F), float(cur.L));
+			int low = int(at), high = low < cur.L ? low + 1 : low;
+			float part = at - low;
+			float level = ::expf((1.0F - part) * ::logf(cur.Ml[low] + 0.01F) + part * ::logf(cur.Ml[high] + 0.01F)) * voiceLevel;
+			p->sa[n - 1] = Word16(::fminf(::fmaxf(level, 1.0F), 32000.0F));
+		}
+
+		int voiced = 0;
+		for (int k = 0; k < p->num_bands; k++) {
+			int first = 3 * k + 1, last = k == p->num_bands - 1 ? count : 3 * k + 3;
+			float yes = 0.0F, no = 0.0F;
+			for (int n = first; n <= last; n++)
+				(cur.Vl[within(int(n * w0 / cur.w0 + 0.5F), 1, cur.L)] ? yes : no) += float(p->sa[n - 1]) * p->sa[n - 1];
+			voiced = (voiced << 1) | (yes > no);
+			for (int n = first; n <= last; n++)
+				p->v_uv_dsn[n - 1] = yes > no;
+		}
+		p->b_vec[1] = voiced;
+
+		voice.sa_encode(p);
+		encode_frame_vector(p, frame);
+		mbe_moveMbeParms(&cur, &prev);
+	}
+};
+
+struct MBEVocoder::Parts {
+	ToDMR down;
+	ToP25 up;
+};
+
+MBEVocoder::MBEVocoder() :
+m_parts(new Parts)
+{
+}
+
+MBEVocoder::~MBEVocoder()
+{
+	delete m_parts;
+}
+
+void MBEVocoder::setLevel(unsigned int level)
+{
+	voiceLevel = BASE_LEVEL * ::powf(10.0F, float(level) / 20.0F);
+}
+
+void MBEVocoder::decode_4400(int16_t* pcm, uint8_t* imbe)
+{
+	::memcpy(pcm, imbe, 11U);
+}
+
+void MBEVocoder::decode_2450(int16_t* pcm, uint8_t* ambe)
+{
+	::memcpy(pcm, ambe, 7U);
+}
+
+void MBEVocoder::encode_2450(int16_t* pcm, uint8_t* ambe)
+{
+	const uint8_t* in = (const uint8_t*)pcm;
+	int16_t frame[8];
+	uint8_t bits[49];
+	for (int w = 0, at = 0; w < 8; w++) {
+		frame[w] = 0;
+		for (int i = 0; i < WORDS[w]; i++, at++)
+			frame[w] = (frame[w] << 1) | ((in[at >> 3] >> (7 - (at & 7))) & 1);
+	}
+
+	m_parts->down.turn(frame, bits);
+
+	::memset(ambe, 0, 7U);
+	for (int i = 0; i < 49; i++)
+		ambe[i >> 3] |= (bits[i] & 1) << (7 - (i & 7));
+}
+
+void MBEVocoder::encode_4400(int16_t* pcm, uint8_t* imbe)
+{
+	const uint8_t* in = (const uint8_t*)pcm;
+	int16_t frame[8];
+	uint8_t bits[49];
+	for (int i = 0; i < 49; i++)
+		bits[i] = (in[i >> 3] >> (7 - (i & 7))) & 1;
+
+	m_parts->up.turn(bits, frame);
+
+	::memset(imbe, 0, 11U);
+	for (int w = 0, at = 0; w < 8; w++) {
+		for (int i = WORDS[w] - 1; i >= 0; i--, at++)
+			imbe[at >> 3] |= ((frame[w] >> i) & 1) << (7 - (at & 7));
+	}
+}
+"""),
+])
+OP25 = {"name": "op25", "url": "https://github.com/boatbod/op25.git", "commit": "3fbe8120ed38f4261cfd7c9b62d25d6e5a03d787", "folder": "op25/gr-op25_repeater/lib",
+        "only": r"/lib/(?:(?:ambe(?:_encoder|3600x2[24][05]0_const)?|mbelib(?:_const)?|op25_(?:golay|hamming|imbe_frame|yank)|p25p2_vf|rs)|imbe_vocoder/[a-z0-9_]+)\.(?:c|cc|h)$"}
 PROGRAMS = OrderedDict([
     ("host", {"name": "MMDVM-Host", "url": "https://github.com/g4klx/MMDVM-Host.git",
               "commit": "c0fde1d4252dfd75b849b92e86dd7d6a7e265b13",
@@ -266,7 +583,18 @@ PROGRAMS = OrderedDict([
                 "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2NXDN",
                 "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
                 "edits": NXLINK_EDITS,
-                "fix": "a caller without a DMR ID shows the room's number, not your own DMR ID"}),
+                "fix": "a caller without a DMR ID shows the room's number, not your own DMR ID, and your voice can be made louder"}),
+    ("p25", {"name": "P25Gateway", "url": "https://github.com/g4klx/P25Clients.git",
+             "commit": "0e549af0ff32ce2ca5c3f8ab499e75ee1f853241", "folder": "P25Gateway",
+             "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
+             "edits": P25_EDITS,
+             "fix": "it says when a room is linked and when it stops answering, and a room is told when this Pi leaves it",
+             "lack": "The page can't tell when a P25 room is linked."}),
+    ("p25link", {"name": "DMR2P25", "url": "https://github.com/juribeparada/MMDVM_CM.git",
+                 "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2P25",
+                 "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
+                 "edits": P25LINK_EDITS, "files": P25_VOICE, "parts": (OP25,),
+                 "fix": "the voice is carried across without turning it into sound, the caller's own DMR ID is shown, a call that breaks off is ended, and it no longer keeps a processor busy"}),
 ])
 HOTSPOT_KEYS = ("host", "net")
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")
@@ -279,6 +607,8 @@ STEPS = OrderedDict([
     ("link", ("Build DMR2YSF", "Turns DMR into YSF and back")),
     ("nxdn", ("Build NXDNGateway", "Joins the NXDN rooms")),
     ("nxlink", ("Build DMR2NXDN", "Turns DMR into NXDN and back")),
+    ("p25", ("Build P25Gateway", "Joins the P25 rooms")),
+    ("p25link", ("Build DMR2P25", "Turns DMR into P25 and back, with the voice coder of OP25")),
     ("boot", ("Start at boot", "Both services on")),
 ])
 BUILD_FREE_MB = 500
@@ -1801,10 +2131,10 @@ def bm_net():
 def default_settings():
     return {"server": {"https": True, "allow_wan": False},
             "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "nxid": "", "nxend": "", "cwid": 10, "limit": 180},
-            "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), bridge_net(YSF), bridge_net(NXDN, False)],
+            "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), bridge_net(YSF), *[bridge_net(bridge, False) for bridge in BRIDGES[1:]]],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True, "slow": "auto"}
+            "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True, "slow": "auto", "levels": {bridge.name: 0 for bridge in BRIDGES if bridge.level}}
 
 
 def _text(value, limit=200):
@@ -1951,20 +2281,26 @@ def by_server(nets):
     return list(groups.values())
 
 
-def kept_prefixes():
-    return OrderedDict([(TGIF_PREFIX, "TGIF")] + [(bridge.prefix, bridge.name) for bridge in BRIDGES])
+def lent_prefixes(nets):
+    on = [bridge_of(net) for net in nets if net.get("on") is not False]
+    return OrderedDict([(bridge.prefix, bridge.name) for bridge in BRIDGES if bridge.lends and bridge not in on])
 
 
-def prefix_fits(net, prefix):
+def kept_prefixes(nets):
+    lent = lent_prefixes(nets)
+    return OrderedDict([(TGIF_PREFIX, "TGIF")] + [(bridge.prefix, bridge.name) for bridge in BRIDGES if bridge.prefix not in lent])
+
+
+def prefix_fits(net, prefix, nets):
     owner = bridge_of(net)
     if owner:
         return prefix == owner.prefix
-    return prefix not in kept_prefixes() or (prefix == TGIF_PREFIX and is_tgif(net))
+    return prefix not in kept_prefixes(nets) or (prefix == TGIF_PREFIX and is_tgif(net))
 
 
 def free_prefix(nets, net=None):
-    used = [n.get("prefix") for n in nets]
-    return next((n for n in PREFIXES if n not in used and prefix_fits(net or {}, n)), None)
+    used, lent = [n.get("prefix") for n in nets if not bridge_of(n)], lent_prefixes(nets)
+    return next((n for n in sorted(PREFIXES, key=lambda n: n in lent) if n not in used and prefix_fits(net or {}, n, nets)), None)
 
 
 def move_prefixes(rows, say):
@@ -1972,11 +2308,11 @@ def move_prefixes(rows, say):
     nets = [row for row in rows if isinstance(row, dict)]
     for group in sorted(by_server(nets), key=lambda group: group[0].get("prefix") != TGIF_PREFIX):
         was = group[0].get("prefix")
-        if was not in kept_prefixes() or any(prefix_fits(net, was) for net in group):
+        if was not in kept_prefixes(nets) or any(prefix_fits(net, was, nets) for net in group):
             continue
         new = free_prefix(nets, group[0])
         if new is not None:
-            say(_text(group[0].get("name"), 24), "prefix %d is kept for %s" % (was, kept_prefixes()[was]), "moved to prefix %d" % new)
+            say(_text(group[0].get("name"), 24), "prefix %d is kept for %s" % (was, kept_prefixes(nets)[was]), "moved to prefix %d" % new)
             for net in group:
                 net["prefix"] = new
     return rows
@@ -2018,14 +2354,14 @@ def put_net(nets, raw, was="", saved=False):
     stays = old is not None and server_of(old) == server_of(net)
     free = free_prefix(others, net)
     if not mates and free is None and not stays and not saved:
-        raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %s." % _spell(["%d is kept for %s" % row for row in kept_prefixes().items()]))
+        raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %s." % _spell(["%d is kept for %s" % row for row in kept_prefixes(others).items()]))
     prefix = mates[0]["prefix"] if mates and not stays else _choice(raw.get("prefix", 0), range(10), "the prefix")
     same = next((n for n in others if n["prefix"] == prefix and n not in mates and not bridge_of(n)), None)
-    fits = any(prefix_fits(n, prefix) for n in [net] + mates) or saved or (free is None and stays)
+    fits = any(prefix_fits(n, prefix, others) for n in [net] + mates) or saved or (free is None and stays)
     if (same or not fits) and old and prefix == old["prefix"] and free is not None:
         prefix, same, fits = free, None, True
     if not fits:
-        raise SettingsError("Prefix %d is kept for %s. Pick another one." % (prefix, kept_prefixes()[prefix]))
+        raise SettingsError("Prefix %d is kept for %s. Pick another one." % (prefix, kept_prefixes(others)[prefix]))
     if same:
         raise SettingsError("%s already uses %s. Each server needs its own." % (same["name"], "prefix %d" % prefix if prefix else "no prefix"))
     net.update(password=word, prefix=prefix, on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
@@ -2148,6 +2484,12 @@ def clean_settings(raw, say=left_out):
     out["open"] = _text(raw.get("open"), 24)
     out["ids_daily"] = raw.get("ids_daily") is not False
     out["slow"] = raw["slow"] if raw.get("slow") in SLOW_CHOICES else "auto"
+    levels = raw.get("levels") if isinstance(raw.get("levels"), dict) else {}
+    for name in [name for name in out["levels"] if name in levels]:
+        try:
+            out["levels"][name] = _choice(levels[name], LEVELS, "the voice level")
+        except SettingsError as exc:
+            say("levels.%s" % name, exc, "left at 0")
     skip = raw.get("node_skip")
     out["node_skip"] = [name for name in (_text(item, 24) for item in skip[:50]) if name] if isinstance(skip, list) else []
     return out
@@ -2506,8 +2848,9 @@ def net_rules(net, names, tune, quiet):
     elif tune["net"] in names and tg:
         rows.append(("TGRewrite", "2,9,2,%s,1" % tg))
     if net["prefix"]:
-        rows.append(("TGRewrite", "2,%d000001,2,1,999999" % net["prefix"]))
-        return rows + ([("TGRewrite", "2,%d000000,2,%s,1" % (net["prefix"], OFF_TG))] if bridge_of(net) else [])
+        bridge = bridge_of(net)
+        rows.append(("TGRewrite", "2,%d000001,2,1,%d" % (net["prefix"], bridge.span if bridge else 999999)))
+        return rows + ([("TGRewrite", "2,%d000000,2,%s,1" % (net["prefix"], OFF_TG))] if bridge else [])
     return rows + [("PassAllTG", 2), ("PassAllPC", 2)]
 
 
@@ -2589,6 +2932,11 @@ def ysf_link_sections(settings):
     ]
 
 
+def voice_level(settings, bridge):
+    level = settings["levels"][bridge.name]
+    return [(bridge.level, level)] if level else []
+
+
 def nxdn_sections(settings):
     return [
         ("General", [("Callsign", nx_name(settings["radio"])), ("Suffix", "ND"), ("RptProtocol", "Icom"), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.link),
@@ -2611,14 +2959,41 @@ def nxdn_link_sections(settings):
         ("NXDN Network", [("GatewayAddress", "127.0.0.1"), ("GatewayPort", NXDN.gate), ("LocalAddress", "127.0.0.1"), ("LocalPort", NXDN.link),
                           ("DefaultID", settings["radio"]["nxid"] or NX_LAST), ("Daemon", 0)]),
         ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.back), ("LocalAddress", "127.0.0.1"),
-                         ("LocalPort", NXDN.udp), ("Debug", 0)]),
+                         ("LocalPort", NXDN.udp), ("Debug", 0)] + voice_level(settings, NXDN)),
         ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
         ("NXDN Id Lookup", [("File", nx_ids(settings)), ("Time", 24)]),
         ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2NXDN")]),
     ]
 
 
-BRIDGE_PAGES = dict(zip(BRIDGE_INIS, (ysf_sections, ysf_link_sections, nxdn_sections, nxdn_link_sections)))
+def p25_sections(settings):
+    return [
+        ("General", [("Callsign", settings["radio"]["call"]), ("RptAddress", "127.0.0.1"), ("RptPort", P25.link), ("LocalPort", P25.gate), ("Debug", 0), ("Daemon", 0)]),
+        program_info(settings),
+        ("Voice", [("Enabled", 0)]),
+        ("APRS", [("Enable", 0)]),
+        ("Id Lookup", [("Name", OWN_ID_PATH), ("Time", 24)]),
+        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        program_mqtt("p25-gateway"),
+        ("Network", [("Port", P25.out), ("HostsFile1", P25.run), ("HostsFile2", "/dev/null"), ("ReloadTime", 0), ("ParrotPort", 0), ("P252DMRPort", 0),
+                     ("RFHangTime", 0), ("NetHangTime", 0), ("Debug", 0)]),
+        ("GPSD", [("Enable", 0)]),
+        ("Remote Commands", [("Enable", 0)]),
+    ]
+
+
+def p25_link_sections(settings):
+    return [
+        ("P25 Network", [("Callsign", settings["radio"]["call"]), ("LocalAddress", "127.0.0.1"), ("LocalPort", P25.link), ("DstAddress", "127.0.0.1"),
+                         ("DstPort", P25.gate), ("Debug", 0)]),
+        ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", P25.back), ("LocalAddress", "127.0.0.1"),
+                         ("LocalPort", P25.udp), ("Debug", 0)] + voice_level(settings, P25)),
+        ("DMR Id Lookup", [("File", OWN_ID_PATH), ("Time", 24)]),
+        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2P25")]),
+    ]
+
+
+BRIDGE_PAGES = dict(zip(BRIDGE_INIS, (ysf_sections, ysf_link_sections, nxdn_sections, nxdn_link_sections, p25_sections, p25_link_sections)))
 
 
 def ini_page(name, settings, port=None):
@@ -3111,7 +3486,8 @@ def _last_port():
 
 
 def edits_id(prog):
-    return "-" + hashlib.sha256(repr(prog["edits"]).encode()).hexdigest()[:8] if "edits" in prog else ""
+    ours = "".join(repr(prog[key]) for key in ("edits", "files", "parts") if key in prog)
+    return "-" + hashlib.sha256(ours.encode()).hexdigest()[:8] if ours else ""
 
 
 def bridge_wanted(settings, bridge):
@@ -3875,7 +4251,7 @@ def step_tools(job):
 
 
 def edit_source(job, prog, src):
-    texts = {}
+    texts = dict(prog.get("files", {}))
     try:
         for name, edits in prog["edits"]:
             with os.fdopen(os.open(os.path.join(src, name), os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8", newline="") as fh:
@@ -3893,7 +4269,7 @@ def edit_source(job, prog, src):
             raise JobError("%s can't be built: %s." % (prog["name"], exc))
         job.say("%s is built as it is (%s). %s" % (prog["name"], exc, prog["lack"]))
         return
-    job.say("Changed %s: %s." % (" and ".join(texts), prog["fix"]))
+    job.say("Changed %s: %s." % (_spell([*texts]), prog["fix"]))
 
 
 def put_program(made, path, owner):
@@ -3948,7 +4324,7 @@ def source_pieces(job, prog, src):
     if lacking() is None:
         get(GitProgress(), "--depth", "1", "origin", commit)
     code, out, why = job.read([*git, "ls-tree", "-r", "-z", commit, "--", folder or "."], builder=True)
-    files = {name: line.split()[2] for line, _tab, name in (row.partition("\t") for row in out.split("\0") if row) if SOURCE_RE.search(name)}
+    files = {name: line.split()[2] for line, _tab, name in (row.partition("\t") for row in out.split("\0") if row) if re.search(prog.get("only", SOURCE_RE), name)}
     lack = lacking()
     if code or lack is None or not files:
         raise Refused(why.strip() or "git could not read the download.")
@@ -3977,6 +4353,15 @@ def source_get(job, prog, src):
             raise JobError("%s could not be downloaded from GitHub. The output says why." % prog["name"])
 
 
+def source_ready(job, prog):
+    src = os.path.join(BUILD_DIR, prog["name"])
+    source_get(job, prog, src)
+    commit = job.read(["git", "-C", src, "rev-parse", "HEAD"], builder=True)[1].strip()
+    if not re.match(r"^[0-9a-f]{40}$", commit) or (prog["commit"] and commit != prog["commit"]):
+        raise JobError("The download of %s is not the version that was asked for." % prog["name"])
+    return src, commit
+
+
 def step_build(job, key):
     prog = PROGRAMS[key]
     if job.state["action"] != "rebuild" and os.path.isfile(program_path(key)) and job.state["commits"].get(key) == prog["commit"] + edits_id(prog):
@@ -3990,11 +4375,8 @@ def step_build(job, key):
     free = os.statvfs(BUILD_DIR)
     if free.f_bavail * free.f_frsize < BUILD_FREE_MB * 1048576:
         raise JobError("Building needs %d MB free on the SD card." % BUILD_FREE_MB)
-    src = os.path.join(BUILD_DIR, prog["name"])
-    source_get(job, prog, src)
-    commit = job.read(["git", "-C", src, "rev-parse", "HEAD"], builder=True)[1].strip()
-    if not re.match(r"^[0-9a-f]{40}$", commit) or (prog["commit"] and commit != prog["commit"]):
-        raise JobError("The download of %s is not the version that was asked for." % prog["name"])
+    src, commit = source_ready(job, prog)
+    parts = [source_ready(job, part)[0] for part in prog.get("parts", ())]
     folder = os.path.join(src, prog.get("folder", ""))
     if "edits" in prog:
         edit_source(job, prog, folder)
@@ -4020,7 +4402,8 @@ def step_build(job, key):
     job.say("Put %s in %s" % (prog["name"], program_path(key)))
     job.state["commits"][key] = commit + edits_id(prog)
     job.state["versions"][key] = " ".join(said.split())[:120] if code == 0 else ""
-    shutil.rmtree(src, ignore_errors=True)
+    for path in (src, *parts):
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def step_boot(job):
@@ -4389,7 +4772,7 @@ class Watch:
         elif lost:
             num = str(int(lost.group(1)))
             room = None if num == OFF_TG else {"state": "warn", "text": "%s is not loaded. Pick it on the Gateway tab." % pick_text(num, bridge.name), "since": ts, "stuck": True}
-        elif said.startswith("Unable to load/parse JSON file"):
+        elif said.startswith("Unable to load/parse "):
             room = {"state": "warn", "text": ROOMS_UNREAD % (gate, bridge.mode), "since": ts, "stuck": True, "unread": True}
         elif said.startswith(("Disconnect", "Unlinking from ", gate + "-")) and not (said.endswith("is starting") and room and room.get("unread")):
             room = None
@@ -4663,7 +5046,7 @@ def settings_view():
             "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), rooms=rooms_about(settings, bridge_of(net)),
                           ready=not bridge_of(net) or bridge_ready(bridge_of(net))) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [[name, list(servers)] for name, servers in NET_HINTS], "most": MOST_USE, "prefix": free_prefix(settings["nets"]),
-            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "tgif": TGIF_PREFIX, "kept": list(kept_prefixes().items()),
+            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "tgif": TGIF_PREFIX, "kept": list(kept_prefixes(settings["nets"]).items()), "lent": list(lent_prefixes(settings["nets"]).items()),
             "installed": hotspot_complete(), "lists": lists_mark(settings)}
 
 
@@ -4717,18 +5100,42 @@ def save_settings(body):
     return hotspot_apply(old, whole=True)
 
 
+def bridge_level(bridge, level):
+    level = _choice(level, LEVELS, "the voice level")
+    change_settings(lambda new: new["levels"].update({bridge.name: level}))
+    log_event("%s: voice level %s" % (bridge.name, "+%d dB" % level if level else "as it comes"))
+    settings, said = settings_now(), "Your voice goes to the %s rooms %s." % (bridge.mode, "%d dB louder" % level if level else "as it comes")
+    if not settings_missing(settings) and hotspot_complete() and bridge_used(settings, bridge):
+        with HOTSPOT_LOCK:
+            write_bridge_files(settings, bridge)
+            done = _systemctl("try-restart", bridge.units[1])
+        if done.returncode != 0:
+            return 500, "Saved, but %s could not be restarted: %s" % (bridge.name, _why(done))
+        if bridge.name in old_programs(job_now()):
+            return 200, "Saved. It works once %s is built again: press Update on the Install card, on the Edit tab." % bridge.name
+        said += " Wait 15 seconds before you talk."
+    return 200, said
+
+
 def bridge_switch(bridge, on):
     if not isinstance(on, bool):
         raise SettingsError("Turn %s on or off." % bridge.name)
 
+    moved = []
+
     def edit(new):
+        bridge_row(new, bridge)["on"] = on
+        if on:
+            new["nets"] = move_prefixes(new["nets"], lambda *row: moved.append(row))
         rival = prefix_rival(new, bridge)
         if on and rival:
             raise SettingsError("%s stays off: %s" % (bridge.name, rival))
-        bridge_row(new, bridge)["on"] = on
     old = change_settings(edit)
     log_event("%s: turned %s" % (bridge.name, "on" if on else "off"))
     said = "%s is %s." % (bridge.name, "on" if on else "off")
+    for name, why, what in moved:
+        left_out(name, why, what)
+        said += " %s was %s, so dial that first on the handheld now." % (name, what)
     if on and not rooms_now(bridge) and ids_start(bridge.lists)[0] == 200:
         said += " The room list is on its way."
     if on and bridge.name in bridges_missing(settings_now()):
@@ -4741,6 +5148,8 @@ def save_net(body):
     if bridge_named(was):
         if action != "save" or not isinstance(body.get("net"), dict):
             raise SettingsError("%s is turned on and off on its own card." % was)
+        if bridge_named(was).level and "level" in body["net"]:
+            return bridge_level(bridge_named(was), body["net"]["level"])
         return bridge_switch(bridge_named(was), body["net"].get("on"))
     said = {"save": "Saved.", "remove": "Removed %s and its favorites." % was, "forget": "Forgot the password for %s." % was}
     if action not in said:
@@ -5088,7 +5497,7 @@ def job_told():
 def keeper_loop():
     beat, said = 0, {}
     while True:
-        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("YSF and NXDN rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("Rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
             if beat % every:
                 continue
             try:
@@ -9026,7 +9435,7 @@ def ysf_rooms(text):
     return rows
 
 
-def nxdn_rooms(text):
+def json_rooms(text):
     rows = OrderedDict()
     try:
         found = json.loads(text)["reflectors"]
@@ -9041,7 +9450,7 @@ def nxdn_rooms(text):
             host = str(ipaddress.IPv4Address(row.get("ipv4")))
         except ValueError:
             continue
-        if 0 < number <= NXDN.last and 0 < port < 65536 and str(number) != OFF_TG:
+        if 0 < number <= 65535 and 0 < port < 65536 and str(number) != OFF_TG:
             name = fold_text(row.get("name"))
             rows.setdefault(str(number), (str(number), name or by or "Room %d" % number, ", ".join(filter(None, (name and by, land.upper()))), host, port, land))
     return rows
@@ -9052,7 +9461,7 @@ def fold_text(value):
     return " ".join(re.sub(r"[^ -~]|[|\[\]#;=\"]", " ", text).split())
 
 
-ROOM_READERS = {YSF.name: ysf_rooms, NXDN.name: nxdn_rooms}
+ROOM_READERS = {bridge.name: ysf_rooms if bridge is YSF else json_rooms for bridge in BRIDGES}
 
 
 @functools.lru_cache(maxsize=len(BRIDGES))
@@ -9093,7 +9502,7 @@ def rooms_view(asked, bridge):
 def rooms_json(settings, bridge):
     mine = [row for row in settings["favs"] + settings["tunes"] if row["net"] == bridge.name]
     rows = [room_find(bridge, num) for num in sorted({(row.get("num") or row.get("tg")) for row in mine} - {OFF_TG}, key=int)]
-    if bridge is NXDN:
+    if bridge is not YSF:
         return json.dumps({"reflectors": [{"designator": int(row[0]), "name": row[1], "port": row[4], "ipv4": row[3], "ipv6": None} for row in filter(None, rows)]}, indent=1) + "\n"
     return json.dumps({"reflectors": [{"designator": number, "country": name[:2], "name": name[3:], "use_xx_prefix": False, "user_count": "000",
                                        "description": about or name, "port": port, "ipv4": host, "ipv6": None}
@@ -9103,7 +9512,7 @@ def rooms_json(settings, bridge):
 def rooms_about(settings, bridge):
     if not bridge:
         return None
-    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "own": nx_own(settings["radio"]) if bridge is NXDN else None}
+    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "own": nx_own(settings["radio"]) if bridge is NXDN else None, "level": settings["levels"].get(bridge.name)}
 
 
 def nx_name(radio):
@@ -9166,6 +9575,7 @@ def ids_get():
 
 LISTS = OrderedDict([("hosts", ("pistar.uk", HOSTS_PATH, lambda: hosts_get())), ("rooms", ("pistar.uk", YSF.path, lambda: rooms_get(YSF))),
                      ("nxrooms", ("pistar.uk", NXDN.path, lambda: rooms_get(NXDN))), ("nxids", ("pistar.uk", NXIDS_PATH, lambda: nxids_get())),
+                     ("p25rooms", ("pistar.uk", P25.path, lambda: rooms_get(P25))),
                      ("ids", ("radioid.net", IDS_PATH, lambda: ids_get()))])
 
 
@@ -9445,7 +9855,7 @@ class Handler(BaseHTTPRequestHandler):
     def get_log(self):
         text = log_view(self._query("which"))
         if text is None:
-            self._say(400, "Pick Radio, Networks, YSF, NXDN or This page.")
+            self._say(400, "Pick Radio, Networks, %s or This page." % ", ".join(bridge.mode for bridge in BRIDGES))
         else:
             self._json(200, {"ok": True, "text": text})
 
@@ -9678,6 +10088,8 @@ input,select{width:100%;font-size:16px;color:var(--text);background:var(--bg);bo
 .pick button{flex:1 1 80px;font-size:15px;font-weight:700;min-height:44px;border-radius:4px;cursor:pointer;color:var(--text);background:var(--surface2);border:1px solid var(--border2)}
 .pick button[aria-pressed=true]{color:#1b1300;background:var(--amber);border-color:var(--amber)}
 .cardhead .pick button{flex:0 0 auto;font-size:13px;padding:0 12px}
+.pick.four{display:grid;grid-template-columns:repeat(4,1fr)}
+@media (max-width:620px){.pick.four{grid-template-columns:1fr 1fr}}
 dl{margin:0}
 dl>div{display:flex;justify-content:space-between;gap:12px;padding:9px 16px;border-bottom:1px solid var(--border)}
 dt{color:var(--soft);flex:none}
@@ -9959,7 +10371,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </form></section>
 <section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 <section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
-<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF and NXDN rooms, and the NXDN IDs, come from the same site while DMR2YSF or DMR2NXDN is on. The daily update runs at night, while nobody talks.</p></div></div></section>
+<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF, NXDN and P25 rooms, and the NXDN IDs, come from the same site while DMR2YSF, DMR2NXDN or DMR2P25 is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
 <section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
@@ -9984,8 +10396,11 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <dt>DMRGateway</dt><dd>Joins the DMR networks. &copy; Jonathan Naylor G4KLX, Adrian Musceac YO8RZZ and Ian Wraith. <a href="https://github.com/g4klx/DMRGateway" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/DMRGateway/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
 <dt>YSFGateway</dt><dd>Joins the YSF rooms. &copy; Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Robert H. Morelos-Zaragoza and DV Developer Group DJ0ABR. <a href="https://github.com/g4klx/YSFClients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/YSFClients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
 <dt>NXDNGateway</dt><dd>Joins the NXDN rooms. &copy; Jonathan Naylor G4KLX. <a href="https://github.com/g4klx/NXDNClients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/NXDNClients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
+<dt>P25Gateway</dt><dd>Joins the P25 rooms. &copy; Jonathan Naylor G4KLX. <a href="https://github.com/g4klx/P25Clients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/P25Clients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
 <dt>DMR2YSF</dt><dd>Between DMR and YSF. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza, with Doug McLain AD8DP. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2YSF/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here.</dd>
 <dt>DMR2NXDN</dt><dd>Between DMR and NXDN. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2NXDN/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here.</dd>
+<dt>DMR2P25</dt><dd>Between DMR and P25. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Doug McLain AD8DP, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2 or later: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2P25/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here. It is built with the voice coder of OP25, so the finished program on this Pi is under GNU GPL version 3.</dd>
+<dt>OP25</dt><dd>The voice coder in DMR2P25. &copy; 2009 Pavel Yazev (IMBE), 2013-2016 Max H. Parke KA1RBI (AMBE), and the mbelib author, 2010. This copy is kept by <a href="https://github.com/boatbod/op25" target="_blank" rel="noopener noreferrer">boatbod</a>. GNU GPL version 3 or later: <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">license text</a>. The mbelib part: ISC license. Patents may apply to these voice coders.</dd>
 </dl>
 <h3>Used by these programs</h3>
 <dl class="cred">
@@ -9996,8 +10411,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </dl>
 <h3>Lists and data</h3>
 <dl class="cred">
-<dt>Pi-Star host files</dt><dd>DMR servers, YSF and NXDN rooms, and NXDN IDs. &copy; Andy Taylor MW0MWZ, <a href="https://www.pistar.uk/" target="_blank" rel="noopener noreferrer">pistar.uk</a>. The DMR list is from an idea by M0GLJ. No license is stated.</dd>
-<dt>DVRef</dt><dd>Reflector data in the YSF and NXDN lists provided by <a href="https://dvref.com/" target="_blank" rel="noopener noreferrer">DVRef</a>: <a href="https://dvref.com/aup/" target="_blank" rel="noopener noreferrer">terms of use</a>.</dd>
+<dt>Pi-Star host files</dt><dd>DMR servers, YSF, NXDN and P25 rooms, and NXDN IDs. &copy; Andy Taylor MW0MWZ, <a href="https://www.pistar.uk/" target="_blank" rel="noopener noreferrer">pistar.uk</a>. The DMR list is from an idea by M0GLJ. No license is stated.</dd>
+<dt>DVRef</dt><dd>Reflector data in the YSF, NXDN and P25 lists provided by <a href="https://dvref.com/" target="_blank" rel="noopener noreferrer">DVRef</a>: <a href="https://dvref.com/aup/" target="_blank" rel="noopener noreferrer">terms of use</a>.</dd>
 <dt>radioid.net</dt><dd>The DMR user IDs, from <a href="https://radioid.net/" target="_blank" rel="noopener noreferrer">RadioID.net</a>. No license was found.</dd>
 <dt>Last heard</dt><dd>From the public pages of BrandMeister, TGIF, FreeDMR, FreeSTAR, QuadNet, AmComm, ADN and Ham United. Each network owns its data.</dd>
 </dl>
@@ -10234,7 +10649,8 @@ function netCard(n){
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
   g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.rooms&&n.on)box.append(finder(n).box);box.append(g);
   if(n.rooms){const num=(savedOn(n.name)[0]||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. Type the room's number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
-  else if(n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
+  if(n.rooms&&n.on&&n.rooms.level!==null)box.append(levelBox(n));
+  if(!n.rooms&&n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
 }
 function placeForm(){
@@ -10251,6 +10667,12 @@ function drawCards(){
 function showLists(){hotLine();keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
 async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
 function bridgeSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
+function levelBox(n){
+  const d=el("div","under"),l=el("div","lab","Your voice in the "+n.rooms.mode+" rooms"),p=el("div","pick four"),h=el("p","hint","Raise it when the rooms say you are too quiet. The voice you hear stays the same."),id="lv-"+n.rooms.mode;
+  l.id=id;h.id=id+"-note";h.style.marginTop="6px";p.setAttribute("role","group");p.setAttribute("aria-labelledby",l.id);p.setAttribute("aria-describedby",h.id);
+  const draw=()=>pickRow(p,[[0,"As it comes"],[3,"+3 dB"],[6,"+6 dB"],[9,"+9 dB"]],n.rooms.level,(v)=>{if(v!==n.rooms.level)act(p,async()=>{const r=await api("/api/net",{action:"save",was:n.name,net:{level:v}}),had=p.contains(document.activeElement);n.rooms.level=v;draw();if(had)p.querySelector("[aria-pressed=true]").focus({preventScroll:true});return r;});});
+  draw();d.append(l,p,h);return d;
+}
 const finders={};
 function finder(n){
   if(!finders[n.name]){
@@ -10284,14 +10706,15 @@ const mates=()=>{const at=serverOf($("naddr").value);return saved.nets.filter((x
 const forTgif=(with_)=>[$("nname").value].concat(with_.map((x)=>x.name)).some((x)=>/^\s*tgif/i.test(x))||/(^|\.)tgif\.network(:|$)/i.test($("naddr").value.trim());
 function fillPre(open){
   const n=saved.nets.find((x)=>x.name===editing),with_=mates(),stays=n&&serverOf(n.address)===serverOf($("naddr").value),was=Number($("npre").value);
-  const used=saved.nets.filter((x)=>x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),kept=saved.kept.filter(([p])=>p!==saved.tgif).map(([p])=>p),tgif=forTgif(with_),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>n&&p===n.prefix&&p!==saved.tgif||!used.includes(p)&&!kept.includes(p)&&(p!==saved.tgif||tgif));
+  const used=saved.nets.filter((x)=>!x.rooms&&x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),kept=saved.kept.filter(([p])=>p!==saved.tgif).map(([p])=>p),tgif=forTgif(with_),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>n&&p===n.prefix&&p!==saved.tgif||!used.includes(p)&&!kept.includes(p)&&(p!==saved.tgif||tgif));
   fill($("npre"),free.map((p)=>[p,p?String(p):"None"]));
   $("npre").value=[open||!free.includes(was)||(tgif&&!n&&was&&was===saved.prefix)?null:was,n?n.prefix:null,tgif&&saved.prefix?saved.tgif:null,saved.prefix,free[0]].find((p)=>p!==null&&free.includes(p));
   preNote();
 }
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";
   const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";
-  else if(!forTgif([]))$("prenote").textContent+=" "+saved.kept.map(([p,who],i)=>p+(i?" for ":" is kept for ")+who).join(", ").replace(/, ([^,]*)$/," and $1")+".";}
+  else if(!forTgif([]))$("prenote").textContent+=" "+saved.kept.map(([p,who],i)=>p+(i?" for ":" is kept for ")+who).join(", ").replace(/, ([^,]*)$/," and $1")+".";
+  const lent=saved.lent.find((x)=>String(x[0])===p);if(lent)$("prenote").textContent+=" "+lent[1]+" uses "+p+" when it is on. If you turn it on, this network gets another prefix.";}
 function wordNote(){const n=$("nname").value.trim().toLowerCase(),given=givenWord&&$("nword").value===givenWord,from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(given?(inList($("naddr").value)?"This password came with the server list.":"Most networks use this password.")+" If the network gave you your own, type that one.":n.startsWith("brandmeister")||isBm($("naddr").value)?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":forTgif([])?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
 let givenWord="";
 const OWN="|";

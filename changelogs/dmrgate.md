@@ -1,6 +1,31 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_17_2_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_18_0_20261228.py`. Newest entries first.
+
+## 0.18.0 (2026-12-28)
+
+**DMR2P25: P25 rooms on your DMR handheld, and a louder voice for the P25 and NXDN rooms.**
+
+- **DMR2P25** is a card on the Edit tab below DMR2NXDN, off until you press Turn on, and it works the same way:
+  search a room, save it as a favorite, then pick it on the Gateway tab. Its two programs, P25Gateway and DMR2P25,
+  are built when you press Update on the Install card.
+- **It uses prefix 1.** Room 22022 is 1022022 on the handheld, and 1000000 leaves the room.
+- **The voice goes from one mode to the other directly.** DMR2P25 as published turns the voice into sound and codes
+  it again; here the parts of the voice are carried across. That part comes from the OP25 project, so DMR2P25 as built
+  on your Pi is under the GNU GPL version 3. The Credits card names everyone.
+- **DMR2P25 is changed before it is built,** in the same places as DMR2NXDN: a caller without a DMR ID no longer
+  shows with somebody else's, and it is signed in again within seconds when it is restarted alone.
+- **Your voice in the rooms** (on the DMR2NXDN and DMR2P25 cards while they are on): as it comes, or 3, 6 or 9 dB
+  louder. Use it when the rooms, or a parrot, say that you are too quiet. What you hear stays the same. A change
+  restarts that one program, so wait 15 seconds before you talk. A voice that is loud already gains less in the P25
+  rooms, because there is a top to what P25 can carry.
+- **DMR2NXDN has to be built again once** for this, if you use it: press Update on the Install card. It keeps running
+  as before until then.
+- **A prefix that is not in use is free.** While DMR2NXDN or DMR2P25 is off, its prefix (9 or 1) can be used by a DMR
+  network; it is offered last. Turning the mode on takes the prefix back, moves that network to a free one and says so.
+- The System tab has a P25 log with Copy, and the two services. Reset and Remove cover P25 as well.
+
+DMR2YSF and the DMR networks are as they were.
 
 ## 0.17.2 (2026-12-28)
 
