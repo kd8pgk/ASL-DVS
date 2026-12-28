@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "66fb3cbbdb24fa1ff09f44a4df392b9c9fbbe3e9",
-   "commit": "1ea2778a125f1947819cf3e2f4239b3589c2b0d0",
-   "file": "44helper_v0_1_115_20261225.py",
-   "landed": "2026-12-25T07:26:39Z",
-   "promoted": "2026-12-28T07:26:39Z",
+   "blob": "d3b885883ef8239ed3af8a1d44d0deecc0f1b14d",
+   "commit": "2bcbb48ef2298c171e21bc4f8663e029ea2fbfc9",
+   "file": "44helper_v0_1_116_20261225.py",
+   "landed": "2026-12-25T12:33:33Z",
+   "promoted": "2026-12-28T12:33:33Z",
    "reason": "count",
-   "version": "0.1.115"
+   "version": "0.1.116"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
@@ -101,13 +101,13 @@
    "version": "0.24.0"
   },
   "nodetalker": {
-   "blob": "d9a9fae5bfed9427b7af3ae63f3a4c891ac2d6d2",
-   "commit": "4d3d96e13d62f98d3f0c8fea5a1c6ff2130555e8",
-   "file": "nodetalker_v0_17_18_20261224.py",
-   "landed": "2026-12-24T01:13:15Z",
-   "promoted": "2026-12-27T01:13:15Z",
+   "blob": "b6729f352cb5670cb2dd9be35d2f667a3baad354",
+   "commit": "2bcbb48ef2298c171e21bc4f8663e029ea2fbfc9",
+   "file": "nodetalker_v0_17_19_20261225.py",
+   "landed": "2026-12-25T12:33:33Z",
+   "promoted": "2026-12-28T12:33:33Z",
    "reason": "count",
-   "version": "0.17.18"
+   "version": "0.17.19"
   },
   "pibrary": {
    "blob": "ea691bac710b868c0c91b9c4fe2ed236e35bc121",
