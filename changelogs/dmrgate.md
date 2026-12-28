@@ -1,6 +1,67 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_4_4_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_5_0_20261228.py`. Newest entries first.
+
+## 0.5.0 (2026-12-28)
+
+The Edit tab works like Node Controller's Edit page, in this page's own look.
+
+- **Each network has its own card with its favorites under it.** BrandMeister's are
+  under BrandMeister, TGIF's under TGIF, and so on. The one long list is gone.
+- **You type right in the rows.** Each network shows ten rows, each with a name and a
+  talkgroup number, in two columns. A full network gets a **10 more rows** button. A
+  phone shows the filled rows and one empty one. The limit stays 60 favorites in all.
+- **One Save and one Reload** for all the favorites. Rows that are not saved yet are
+  amber, and a bar at the bottom of the screen says "Changes not saved yet". What you
+  typed is kept while the page refreshes, when you open another tab, and when you save
+  a network's settings. Reload asks before it drops changes.
+- The arrow moves a row up and the red X clears it, as before, but only Save writes it.
+- **Hide and Show** on each network, copied from Node Controller. A network that is
+  turned off starts hidden.
+- **Settings** opens the network's server, password, prefix and on/off inside its own
+  card. Its **Save network** button restarts the hotspot; saving favorites does not.
+- **The hotspot password is shown in plain text there**, the saved one too, as on Node
+  Controller's Edit page. Anyone logged in to this page can read it. It is no longer a
+  password box, so browsers do not offer to save or fill it. The logs and Copy all
+  still hide it, and the login screen is as before.
+- The top of each card shows the network's state, its prefix and how many favorites it
+  has. A network with a prefix says how its numbers look on the handheld.
+- Several numbers typed the handheld's way (5009050 for TGIF 9050) can be saved at once.
+  Each is corrected, and the message names up to three of them.
+- **The Install card on the Radio tab has Hide and Show.** It starts hidden once the
+  hotspot programs are installed, and opens by itself for an install, an update or a
+  failed step.
+- **The Gateway tab lists the favorites of one network at a time:** the one chosen in
+  the box above them. It opens on the network in use.
+- **Save** on the Gateway tab puts the number in the next empty row of its network on
+  the Edit tab, ready for a name.
+- Saved favorites are kept.
+
+A pick that does nothing now says why:
+
+- **A clear warning when the handheld is not on TG 9.** A pick only works on TG 9.
+  When the handheld keys up on another talkgroup after a pick, the Gateway tab says
+  so in amber, names the talkgroup the handheld used, and asks to change it to TG 9.
+  Before, this was one line of small grey text. The signal path marks the handheld
+  the same way and shows the number that is on the handheld.
+- The warning also covers a pick of the same talkgroup the handheld calls directly.
+  With TGIF 9050 picked, its calls come out on TG 9, so a handheld left on TG 5009050
+  may stay silent.
+- Right after a pick, the page says which talkgroup the handheld was last on, when
+  that was not TG 9.
+- **The handheld's number for a talkgroup is understood.** 5009050 typed for TGIF is
+  picked or saved as 9050, and the page says so. This is only done for a network with
+  that prefix: on BrandMeister the number stays as typed, and private calls are never
+  changed. Favorites that are already saved are left as they are.
+- A number that looks like one with a digit missing, such as 509050 on TGIF, is still
+  picked as typed, with a note that 9050 may be the one you want.
+- **Last Heard messages in plain words.** A site that does not answer was logged as
+  `_ssl.c:975: The handshake operation timed out`. It now reads "Last Heard:
+  BrandMeister: No answer from the feed address", so it is not taken for the hotspot's
+  own sign-in.
+- **Copy all** says which talkgroup the handheld last keyed up on.
+
+No new build of the hotspot programs is needed.
 
 ## 0.4.4 (2026-12-28)
 

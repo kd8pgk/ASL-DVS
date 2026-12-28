@@ -12,6 +12,7 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -197,12 +198,11 @@ class Settings(Base):
         self.assertEqual((s["favs"], s["tunes"]), ([{"label": "TG 31665", "num": "31665", "net": "TGIF"}], [{"net": "TGIF", "tg": "31665", "at": 5}]))
         self.assertEqual((s["radio"]["freq"], s["radio"]["cc"], s["radio"]["call"], s["radio"]["power"], s["server"]["https"]), ("438.800", 4, "", 0, True))
 
-    def test_the_page_never_gets_the_password(self):
+    def test_only_the_edit_tab_gets_the_password(self):
         self.fill()
-        for view in (self.m.settings_view(), self.m.status_view()):
-            self.assertNotIn(json.dumps(WORD)[1:-1], json.dumps(view))
+        self.assertNotIn(json.dumps(WORD)[1:-1], json.dumps(self.m.status_view()))
         self.assertEqual(self.m.settings_view()["nets"], [{"name": "BrandMeister", "address": "3104.master.brandmeister.network:62031", "url": "",
-                                                           "has_password": True, "prefix": 0, "on": True, "node": False}])
+                                                           "has_password": True, "password": WORD, "prefix": 0, "on": True, "node": False}])
 
     def test_empty_password_keeps_the_saved_one_and_forget_drops_it(self):
         self.fill()
@@ -281,6 +281,37 @@ class Networks(Base):
         self.assertEqual({c[0] for c in self.calls}, {"restart"})
         self.assertEqual({c[1:] for c in self.calls}, {("dmrgateway.service",)})
         self.assertEqual(self.m.load_settings()["tunes"][-1]["tg"], "4000")
+
+    def test_the_handheld_s_number_for_a_talkgroup_is_understood(self):
+        self.two()
+        self.installed()
+        self.assertEqual(self.m.tune({"net": "TGIF", "tg": "5009050"}),
+                         (200, "TG 9050 is picked. 5009050 is its number on the handheld. Key up once on TG 9 to start it."))
+        self.assertEqual(self.rules()["TGIF"][0], "TGRewrite=2,9,2,9050,1")
+        self.assertEqual(self.m.tune({"net": "TGIF", "tg": "509050"}),
+                         (200, "TG 509050 is picked. If you meant TG 9050, type 9050. Key up once on TG 9 to start it."))
+        self.assertEqual(self.rules()["TGIF"][0], "TGRewrite=2,9,2,509050,1")
+        for net, tg, picked in (("TGIF", "9050", "TG 9050"), ("TGIF", "505", "TG 505"), ("TGIF", "500000", "TG 500000"), ("TGIF", "5000000", "TG 5000000"), ("TGIF", "8009050", "TG 8009050"),
+                                ("TGIF", "5050001#", "Private 5050001"), ("BrandMeister", "5009050", "TG 5009050"), ("BrandMeister", "509050", "TG 509050")):
+            self.assertEqual(self.m.tune({"net": net, "tg": tg}), (200, picked + " is picked. Key up once on TG 9 to start it."))
+            self.assertEqual(self.m.tune_now(self.m.load_settings())["tg"], tg)
+
+    def test_a_typed_favorite_gets_the_talkgroup_s_own_number(self):
+        self.two()
+        self.m.settings_now()["favs"] = [{"label": "Old", "num": "5000777", "net": "TGIF"}]
+        ecr = {"num": "5009050", "net": "tgif", "label": "ECR"}
+        rows = [dict(fav) for fav in self.m.settings_now()["favs"]]
+        self.assertEqual(self.m.save_favs({"favs": rows + [ecr]}), (200, "Saved as TG 9050. 5009050 is its number on the handheld."))
+        kept = [{"label": "Old", "num": "5000777", "net": "TGIF"}, {"label": "ECR", "num": "9050", "net": "TGIF"}]
+        self.assertEqual(self.m.load_settings()["favs"], kept)
+        self.assertEqual(self.m.save_favs({"favs": kept[::-1]}), (200, "Saved."))
+        with self.assertRaisesRegex(self.m.SettingsError, "TG 9050 on TGIF is already a favorite"):
+            self.m.save_favs({"favs": kept + [ecr]})
+        self.assertEqual(self.m.save_favs({"favs": [{"num": "509050", "net": "TGIF"}, {"num": "5009050", "net": "BrandMeister"}]}),
+                         (200, "Saved as TG 509050. If you meant TG 9050, type 9050."))
+        self.assertEqual([(fav["num"], fav["label"]) for fav in self.m.load_settings()["favs"]], [("5009050", "TG 5009050"), ("509050", "TG 509050")])
+        self.assertEqual(self.m.save_favs({"favs": [{"num": "5009050", "net": "TGIF"}, {"num": "5031665", "net": "TGIF"}]}),
+                         (200, "Saved as TG 9050. 5009050 is its number on the handheld. Saved as TG 31665. 5031665 is its number on the handheld."))
 
     def follow(self, calls=(), now=None, active="active"):
         self.m.WATCH.refresh = lambda limit: {"now": now, "calls": [{"way": way, "from": "1234567", "to": to, "at": at, "secs": 2.0, "loss": None} for way, to, at in calls]}
@@ -477,6 +508,11 @@ class Networks(Base):
             with self.assertRaises(self.m.SettingsError):
                 self.m.save_favs({"favs": bad})
         self.assertEqual(len(self.m.settings_now()["favs"]), 3)
+        self.m.save_favs({"favs": [{"num": n, "net": net} for n, net in ((7, "TGIF"), (91, "BrandMeister"), (5, "TGIF"), (3100, "BrandMeister"))]})
+        self.assertEqual([(fav["net"], fav["num"]) for fav in self.m.load_settings()["favs"]],
+                         [("BrandMeister", "91"), ("BrandMeister", "3100"), ("TGIF", "7"), ("TGIF", "5")])
+        self.m.load_conf({"text": "[DMR_SERVERS]\nBrandMeister|x|3102.master.brandmeister.network:62031|\n[DMR_BRANDMEISTER]\nTexas|3148\n"})
+        self.assertEqual([fav["num"] for fav in self.m.load_settings()["favs"]], ["91", "3100", "3148", "7", "5"])
         self.m.save_favs({"favs": []})
         self.assertEqual(self.m.load_settings()["favs"], [])
 
@@ -550,7 +586,7 @@ class NodeController(Base):
             ("DMR+", "87.98.234.22:62030", "passw0rd", 8, False, "DMR+")])
         self.assertTrue(self.m.settings_view()["node"])
         self.assertEqual([n["node"] for n in self.m.settings_view()["nets"]], [True, True, True])
-        self.assertNotIn("tgif-word", json.dumps(self.m.settings_view()))
+        self.assertNotIn("tgif-word", json.dumps(self.m.status_view()))
         self.assertEqual(len(self.m.settings_now()["favs"]), 4)
         self.assertFalse(self.m.node_sync())
         self.assertFalse(self.m.node_sync(force=True))
@@ -999,11 +1035,15 @@ class Status(Base):
         self.assertFalse(tune()["pending"])
         self.call(time.time(), "RF", "1234567", "TG 5000777")
         self.assertEqual(tune()["dial"], {"net": "TGIF", "tg": "777", "name": ""})
+        keyed = lambda: self.m.status_view()["tune"]["keyed"]
+        self.assertEqual(keyed()["on"], "TG 5000777")
+        self.assertRegex(self.m.log_view("all"), r"\nHandheld: last keyed up on TG 5000777 at [0-9:]{8}\n")
         self.call(time.time(), "RF", "1234567", "9990")
         self.assertEqual(tune()["dial"], {"net": "BrandMeister", "tg": "9990#", "name": "Parrot (echo test)"})
+        self.assertEqual(keyed()["on"], "Private 9990")
         self.call(time.time(), "network", "3112345", "TG 9")
         self.m.tune({"net": "BrandMeister", "tg": "3100"})
-        self.assertEqual((tune()["pending"], tune()["dial"]), (True, None))
+        self.assertEqual((tune()["pending"], tune()["dial"], keyed()["on"]), (True, None, "Private 9990"))
         self.call(time.time(), "network", "3112345", "TG 9")
         self.assertFalse(tune()["pending"])
         self.assertEqual([(c["place"]["net"], c["place"]["tg"]) for c in self.m.status_view()["calls"]],
@@ -1129,7 +1169,7 @@ class Status(Base):
         text = self.m.log_view("all")
         heads = [line for line in text.splitlines() if line.startswith("== ")]
         self.assertEqual(heads, ["== Network states ==", "== Last Heard states ==", "== Radio log ==", "== Networks log ==", "== This page's log =="])
-        for words in ("DMR_1701_Gateway " + self.m.VERSION, "TG 9 is TG 9050 on TGIF, picked at ", "Network in use: TGIF", "BrandMeister: Signed in since ", ", quiet\n",
+        for words in ("DMR_1701_Gateway " + self.m.VERSION, "TG 9 is TG 9050 on TGIF, picked at ", "Handheld: no key-up heard yet", "Network in use: TGIF", "BrandMeister: Signed in since ", ", quiet\n",
                       "TGIF: Signing in\n", "received RF voice header", "Password: (hidden)", "Talkgroup: TG 9050 on TGIF", "Read only while the Last Heard tab is open."):
             self.assertIn(words, text)
         self.assertNotIn(WORD, text)
@@ -1322,16 +1362,17 @@ class Install(Base):
 
     def test_progress_reaches_the_page(self):
         write(self.path("wait-MMDVM-Host"), "")
-        seen, end = set(), time.time() + 20
+        seen, done = set(), threading.Event()
         self.m._pid_is_job = lambda pid: bool(pid)
 
         def watch():
-            while time.time() < end and not (seen and not self.m.job_load()["running"]):
+            while not done.wait(0.05):
                 seen.add(self.m.job_progress(self.m.job_now()))
-                time.sleep(0.05)
         eye = threading.Thread(target=watch)
+        self.addCleanup(done.set)
         eye.start()
         self.assertEqual(self.m.hotspot_job("install"), 0)
+        done.set()
         eye.join()
         self.assertTrue([text for text in seen if "Building" in text and "file 2 of 2" in text], seen)
         self.assertEqual(self.m.job_progress(self.m.job_now()), "")
@@ -1670,18 +1711,35 @@ class Heard(Base):
         self.assertEqual(texts["TGIF"], "None of its talkgroups are in your favorites.")
         self.assertEqual(texts["Home"], "This network has no public list this page can read.")
 
+    def test_a_site_that_does_not_answer_is_told_in_plain_words(self):
+        said = []
+        self.m.log_event = said.append
+
+        def late(self):
+            raise ssl.SSLError("_ssl.c:975: The handshake operation timed out")
+        with unittest.mock.patch.object(self.m.WSClient, "connect", late), unittest.mock.patch.object(self.m.Feed, "retry_wait", lambda feed: feed.stopping.set()):
+            self.m.SocketIOFeed("BrandMeister", {"url": "wss://feed.example/"}).run()
+        self.assertEqual(said, ["Last Heard: BrandMeister: No answer from the feed address"])
+        self.m.log("A dashboard page could not be read to the end (%s)", "x")
+        self.assertEqual(said[-1], "Last Heard: A dashboard page could not be read to the end (x)")
+
     def test_no_call_sign_is_sent_to_the_sites(self):
         self.assertEqual(self.m.USER_AGENT, "dmrgate/" + self.m.VERSION)
 
 
 class Copies(Base):
+    def theirs(self, tool, name):
+        text = read(max(glob.glob(os.path.join(ROOT, tool + "_v*.py")), key=lambda p: [int(n) for n in re.findall(r"_v(\d+)_(\d+)_(\d+)_", os.path.basename(p))[0]]))
+        i = text.index("\nfunction %s(" % name) + 1
+        return text[i:text.index("\n}\n", i) + 2]
+
     def test_the_copy_buttons_are_44helper_s_own(self):
-        helper = sorted(glob.glob(os.path.join(ROOT, "44helper_v*.py")), key=lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))[1:4]])[-1]
-        text = read(helper)
         for name in ("askText", "copyTextToClipboard", "pasteCmd"):
-            i = text.index("\nfunction %s(" % name) + 1
-            theirs = text[i:text.index("\n}\n", i) + 2].encode("ascii").decode("unicode_escape")
-            self.assertIn("\n" + theirs + "\n", self.m.PAGE, name)
+            self.assertIn("\n" + self.theirs("44helper", name).encode("ascii").decode("unicode_escape") + "\n", self.m.PAGE, name)
+
+    def test_hide_and_show_are_node_controller_s_own(self):
+        for name in ("toggleEdSection", "applyEdCollapsed"):
+            self.assertIn("\n" + self.theirs("nodecontrol_pi02w", name) + "\n", self.m.PAGE, name)
 
 
 class Web(Base):
@@ -1764,7 +1822,8 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
   const out = { errors: [], spill: {}, wide: {}, dialog: {}, toast: null };
   const spill = () => [...document.querySelectorAll("button")].filter((b) => b.offsetParent && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent)
-    .concat([...document.querySelectorAll(".card")].filter((c) => c.offsetParent && c.scrollWidth > c.clientWidth + 1).map((c) => "card " + c.querySelector("h2").textContent));
+    .concat([...document.querySelectorAll(".card")].filter((c) => c.offsetParent && c.scrollWidth > c.clientWidth + 1).map((c) => "card " + c.querySelector("h2").textContent))
+    .concat([...document.querySelectorAll(".slot")].filter((x) => x.offsetParent && x.scrollWidth > x.clientWidth + 1).map(() => "row"));
   const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round); };
   for (const [w, h] of [[320, 300], [390, 844], [768, 900], [1280, 900]]) {
     const page = await browser.newPage({ viewport: { width: w, height: h } });
@@ -1776,10 +1835,10 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.first = await page.evaluate(() => document.querySelector("nav [aria-selected=true]").id);
     for (const tab of ["gateway", "heard", "radio", "edit", "system"]) {
       await page.click("#tab-" + tab);
-      if (tab === "edit") await page.click("#nets .item:nth-child(2) button");
+      if (tab === "edit") await page.click("[data-net=TGIF]");
       if (tab === "system") await page.waitForSelector(".svc");
       if (tab === "heard") await page.waitForSelector("#heard .tgb");
-      if (tab === "radio") { await page.click("#insteps summary"); await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent)); }
+      if (tab === "radio") { out.shut = [await page.isVisible("#inbody"), await page.textContent("[data-fold=inbody]")]; await page.click("[data-fold=inbody]"); await page.click("#insteps summary"); await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent)); }
       out.spill[w + tab] = await page.evaluate(spill);
       out.wide[w + tab] = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     }
@@ -1799,6 +1858,14 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.waitForSelector("#toast:not([hidden])");
       out.said = await page.textContent("#toast");
       out.toast = await page.evaluate(box, "#toast");
+      await page.click("#tab-edit");
+      await page.fill("[aria-label='BrandMeister favorite 5, name']", "No number");
+      await page.click("#esave");
+      await page.waitForFunction(() => /needs its talkgroup number/.test(document.getElementById("toast").textContent));
+      out.over = await page.evaluate(box, "#toast");
+      out.gap = await page.evaluate(() => { const bar = document.getElementById("savebar").getBoundingClientRect(); return [bar.bottom <= innerHeight, bar.top - document.getElementById("toast").getBoundingClientRect().bottom]; });
+      await page.click("[aria-label='Clear BrandMeister favorite 5']");
+      await page.click("#tab-radio");
       await page.click("#rundo");
       out.undone = await page.inputValue("#freq");
       await page.click("#power button:nth-child(1)");
@@ -1808,12 +1875,20 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     }
     if (w === 1280) {
       const said = async (work) => { await page.evaluate(() => { document.getElementById("toast").hidden = true; }); await work(); await page.waitForSelector("#toast:not([hidden])"); return page.textContent("#toast"); };
-      const names = () => page.$$eval("#flist .item b", (x) => x.map((n) => n.textContent));
+      const card = (name) => page.locator("#nets .card", { has: page.locator("[data-net='" + name + "']") });
+      const names = (name) => card(name).locator(".slot:not(.blank)").evaluateAll((x) => x.map((r) => [...r.querySelectorAll("input")].map((n) => n.value).join(" ")));
+      const field = (what) => page.getByLabel(what, { exact: true });
       await page.click("#tab-gateway");
       out.air = await page.textContent("#air");
       out.path = await page.$$eval(".stop", (x) => x.map((n) => n.textContent));
-      out.tuned = await said(() => page.click("#favs .fav:nth-child(5)"));
-      await page.waitForSelector("#favs .fav:nth-child(5)[aria-pressed=true]");
+      const list = async () => [await page.inputValue("#tnet"), ...await page.$$eval("#favs > *", (x) => x.map((n) => n.className === "fav" ? n.textContent : "(" + n.textContent + ")"))];
+      out.lists = [await list()];
+      await page.selectOption("#tnet", "TGIF");
+      out.lists.push(await list());
+      await page.waitForTimeout(3500);
+      out.lists.push(await list());
+      out.tuned = await said(() => page.click("#favs .fav:nth-child(1)"));
+      await page.waitForSelector("#favs .fav:nth-child(1)[aria-pressed=true]");
       out.pend = await page.textContent("#pend");
       out.quiet = await page.textContent("#path");
       await page.selectOption("#tnet", "BrandMeister");
@@ -1823,14 +1898,48 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.tx = await said(() => page.click("#txoff"));
       await page.fill("#tnum", "3148");
       await page.click("#tsave");
-      await page.fill("#fname", "Texas");
-      await page.click("#fadd");
-      await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 6);
-      await page.click("#flist .item:nth-child(6) button:nth-of-type(1)");
-      await page.waitForFunction(() => document.querySelector("#flist .item:nth-child(5) b").textContent === "Texas");
-      await page.click("#flist .item:nth-child(1) .red");
-      await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 5);
-      out.names = await names();
+      out.name = [await page.textContent("#toast"), await page.evaluate(() => document.activeElement.getAttribute("aria-label"))];
+      await page.keyboard.type("Texas");
+      out.dirty = [await page.textContent("#enote"), await page.isDisabled("#esave"), await page.evaluate(() => getComputedStyle(document.getElementById("savebar")).position)];
+      await field("Move BrandMeister favorite 5 up").click();
+      out.moved = await page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+      await field("Clear BrandMeister favorite 1").click();
+      await field("TGIF favorite 2, talkgroup number").fill("50x09050");
+      await field("TGIF favorite 3, name").fill("No number");
+      out.nonum = await said(() => page.click("#esave"));
+      out.spot = await page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+      await field("Clear TGIF favorite 3").click();
+      await page.waitForTimeout(3500);
+      out.kept = [await names("BrandMeister"), await names("TGIF")];
+      out.held = [await said(() => page.click("#ffile")), await said(() => page.click("#fnode"))];
+      out.esaid = await said(() => page.click("#esave"));
+      await page.waitForFunction(() => !document.querySelector("#savebar.dirty"));
+      out.names = [await names("BrandMeister"), await names("TGIF"), await page.textContent("#enote")];
+      out.flat = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).favs.map((f) => f.net + " " + f.label));
+      await field("TGIF favorite 1, name").fill("Mothership now");
+      await page.click("#ereload");
+      await page.click("#askno");
+      out.stays = await field("TGIF favorite 1, name").inputValue();
+      out.open = await page.isVisible("#nform");
+      await page.fill("#nname", "TGIF two");
+      await said(() => page.click("#nsave"));
+      out.renamed = [await names("TGIF two"), await page.textContent("#enote"), await page.isHidden("#nform")];
+      await page.click("[data-net='TGIF two']");
+      await page.fill("#nname", "TGIF");
+      await said(() => page.click("#nsave"));
+      await page.click("#ereload");
+      await page.click("#askyes");
+      await page.waitForFunction(() => !document.querySelector("#savebar.dirty"));
+      out.reloaded = await names("TGIF");
+      await card("TGIF").getByRole("button", { name: "Hide" }).click();
+      out.hid = [await field("TGIF favorite 1, name").isVisible(), await page.getAttribute("[data-fold=eds-TGS-TGIF]", "aria-expanded"), await page.textContent("[data-fold=eds-TGS-TGIF]")];
+      await page.click("[data-fold=eds-TGS-TGIF]");
+      for (let n = 3; n <= 10; n++) await field("TGIF favorite " + n + ", talkgroup number").fill(String(700 + n));
+      await card("TGIF").getByRole("button", { name: "10 more rows" }).click();
+      out.rows = [await card("TGIF").locator(".slot").count(), await page.evaluate(() => document.activeElement.getAttribute("aria-label")), (await names("TGIF")).length];
+      await page.click("#ereload");
+      await page.click("#askyes");
+      await page.waitForFunction(() => !document.querySelector("#savebar.dirty"));
       await page.click("#nadd");
       out.prefix = await page.inputValue("#npre");
       await page.fill("#nname", "FreeDMR");
@@ -1838,14 +1947,16 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.nopass = await said(() => page.click("#nsave"));
       await page.fill("#nword", "secret-word");
       await said(() => page.click("#nsave"));
-      await page.click("#nets .item:nth-child(3) button");
-      out.pw = [await page.inputValue("#nword"), await page.getAttribute("#nword", "placeholder"), (await page.content()).includes("secret-word")];
+      await page.click("[data-net=FreeDMR]");
+      out.pw = [await page.inputValue("#nword"), await page.getAttribute("#nword", "type"), await page.getAttribute("#nword", "autocomplete"), await page.$$eval("#p-edit input[type=password]", (x) => x.length)];
+      await page.fill("#nword", "");
+      out.pw.push(await said(() => page.click("#nsave")));
       await page.click("#ndrop");
       await page.click("#askyes");
-      await page.waitForFunction(() => document.querySelectorAll("#nets .item").length === 2);
-      out.from = [await page.isVisible("#fnode"), await page.textContent("#nets .item:nth-child(2) small")];
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 2);
+      out.from = [await page.isVisible("#fnode"), await card("TGIF").locator("small").textContent()];
       out.file = await said(() => page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from("[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\n[DMR_TGIF]\nNew one|77\n") }));
-      await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 6);
+      await page.waitForFunction(() => document.querySelectorAll("#nets .slot:not(.blank)").length === 7);
       out.copied = await said(() => page.click("#fnode"));
       await page.click("#tab-heard");
       const heard = () => page.$$eval("#heard tr", (x) => x.map((n) => [...n.children].slice(1).map((c) => c.innerText.replace(/\s+/g, " ").trim()).join(" | ")));
@@ -1858,7 +1969,6 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.asked = await page.textContent("#ask");
       out.connected = await said(() => page.click("#askyes"));
       await page.click("#tab-radio");
-      await page.click("#insteps[open] summary, #insteps:not([open]) summary");
       out.nothing = await said(() => page.click("#in-reset"));
     }
     await page.close();
@@ -1897,6 +2007,32 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.stop = await page.textContent("#ask");
   await page.click("#askyes");
   await page.waitForFunction(() => !document.getElementById("in-go").hidden);
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+"""
+
+
+ASTRAY_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], seen: [], list: [] };
+  await Promise.all(input.states.map(async (state, i) => {
+    const page = await (await browser.newContext({ viewport: { width: 320, height: 420 } })).newPage();
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    await page.route("**/api/status", (r) => r.fulfill({ json: state }));
+    await page.goto(input.url);
+    await page.waitForSelector("#pend:not([hidden])");
+    out.list[i] = [await page.inputValue("#tnet"), await page.textContent("#favs")];
+    out.seen[i] = await page.evaluate(() => { const p = document.getElementById("pend"), h = document.querySelector(".stop");
+      return [p.textContent, p.className, h.querySelector("div").textContent, h.querySelector("small").textContent, h.querySelector(".dot").className, document.documentElement.scrollWidth - innerWidth]; });
+  }));
   console.log(JSON.stringify(out));
   await browser.close();
 })();
@@ -2060,6 +2196,40 @@ class Page(Web):
         return out
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_handheld_that_is_not_on_tg_9_is_told(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.save_favs({"favs": [{"num": "9050", "net": "TGIF", "label": "ECR"}]})
+        self.m.Watch.read = lambda watch, args: None
+        states = []
+
+        def key(to):
+            for words in ("voice header from 1234567 to " + to, "end of voice transmission from 1234567 to %s, 0.1 seconds" % to):
+                self.m.WATCH.feed("mmdvmhost.service", time.time(), "M: 2026-12-28 02:34:13.000 DMR Slot 2, received RF " + words)
+        key("TG 5009050")
+        for tg in ("23426", "9050"):
+            self.m.tune({"net": "TGIF", "tg": tg})
+            states.append(self.m.status_view())
+            key("TG 5009050")
+            states.append(self.m.status_view())
+        key("TG 9")
+        key("TG 5000777")
+        states.append(self.m.status_view())
+        out = self.browse(ASTRAY_JS, states=states)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["list"], [["TGIF", "9050ECR"]] * 5)
+        first = "Your handheld was last on TG 5009050. Change it to TG 9 and key up once."
+        again = "Your handheld keyed up on TG 5009050, not on TG 9. %s Change the handheld to TG 9 and key up once."
+        ready, stray = ["TG 9, slot 2", "Leave it on this talkgroup", "dot ", 0], ["TG 5009050", "Change it to TG 9", "dot warn", 0]
+        self.assertEqual(out["seen"], [
+            ["TG 23426 on TGIF is picked. " + first, "say", *ready],
+            [again % "TG 23426 on TGIF has not started.", "say", *stray],
+            ["TG 9050 ECR on TGIF is picked. " + first, "say", *ready],
+            [again % "TG 9050 ECR on TGIF now comes out on TG 9, so the handheld may stay silent.", "say", *stray],
+            ["The handheld last keyed TG 777 on TGIF. Go back to TG 9 for TG 9050 ECR on TGIF.", "say soft", "TG 5000777", "Last keyed there", "dot ", 0]])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
         self.installed()
@@ -2078,7 +2248,7 @@ class Page(Web):
         self.assertEqual(out["errors"], [])
         self.assertEqual({k: v for k, v in out["spill"].items() if v}, {})
         self.assertEqual({k: v for k, v in out["wide"].items() if v > 0}, {})
-        for size, edges in list(out["dialog"].items()) + [("toast", out["toast"])]:
+        for size, edges in list(out["dialog"].items()) + [("toast", out["toast"]), ("over", out["over"])]:
             self.assertGreaterEqual(min(edges), 8, (size, edges))
         self.assertIn("satellite segment", out["sat"])
         self.assertIn("Outside the satellite segments", out["fine"])
@@ -2091,11 +2261,28 @@ class Page(Web):
         self.assertEqual(out["off"], "Key up once on TG 9 to finish disconnecting.")
         self.assertIn("Transmit is off", out["tx"])
         self.assertIn("1 of 2 networks signed in, BrandMeister is quiet", out["quiet"])
-        self.assertEqual(out["names"], ["North America", "Worldwide", "Parrot (echo test)", "Texas", "Mothership"])
+        self.assertTrue(out["gap"][0] and out["gap"][1] >= 0, out["gap"])
+        self.assertEqual(out["lists"], [["BrandMeister", "3100USA", "93North America", "91Worldwide", "9990Parrot (echo test)"], ["TGIF", "31665Mothership"], ["TGIF", "31665Mothership"]])
+        self.assertEqual(out["shut"], [False, "Show"])
+        self.assertEqual(out["name"], ["Give it a name, then press Save.", "BrandMeister favorite 5, name"])
+        self.assertEqual(out["dirty"], ["Changes not saved yet.", False, "sticky"])
+        self.assertEqual(out["moved"], "Move BrandMeister favorite 4 up")
+        self.assertEqual((out["nonum"], out["spot"]), ("No number on TGIF needs its talkgroup number.", "TGIF favorite 3, talkgroup number"))
+        bm = ["North America 93", "Worldwide 91", "Texas 3148", "Parrot (echo test) 9990#"]
+        self.assertEqual(out["kept"], [bm, ["Mothership 31665", " 5009050"]])
+        self.assertEqual(out["held"], ["Save your favorites first, or press Reload to drop the changes."] * 2)
+        self.assertEqual(out["esaid"], "Saved as TG 9050. 5009050 is its number on the handheld.")
+        self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "2 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
+        self.assertEqual(out["flat"], ["BrandMeister North America", "BrandMeister Worldwide", "BrandMeister Texas", "BrandMeister Parrot (echo test)", "TGIF Mothership", "TGIF TG 9050"])
+        self.assertEqual((out["stays"], out["open"]), ("Mothership now", True))
+        self.assertEqual(out["renamed"], [["Mothership now 31665", "TG 9050 9050"], "Changes not saved yet.", True])
+        self.assertEqual(out["reloaded"], ["Mothership 31665", "TG 9050 9050"])
+        self.assertEqual(out["hid"], [False, "false", "Show"])
+        self.assertEqual(out["rows"], [20, "TGIF favorite 11, name", 10])
         self.assertEqual((out["prefix"], out["nopass"]), ("8", "Type the hotspot password for FreeDMR."))
-        self.assertEqual(out["pw"], ["", "Saved. Type to change it", False])
+        self.assertEqual(out["pw"], ["secret-word", "text", "off", 0, "Type the password, or press Forget password."])
         self.assertEqual(out["file"], "Added 1 favorite and 0 networks.")
-        self.assertEqual(out["from"], [True, "tgif.network, from Node Controller"])
+        self.assertEqual(out["from"], [True, "Signing in, prefix 5, 2 favorites, from Node Controller"])
         self.assertEqual(out["copied"], "Added 1 favorite and 0 networks.")
         self.assertEqual(out["said"], "The DM-1701 covers 136-174 and 400-480 MHz.")
         self.assertEqual(out["mine"], ["KA1QRM Pat | Worldwide TG 91, BrandMeister | Now", "W4QSO Pat | Mothership TG 31665, TGIF | 0:21"])
