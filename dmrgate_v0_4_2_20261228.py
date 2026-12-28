@@ -17,6 +17,7 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -30,8 +31,8 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.4.1"
-DATE_STR = "2026-12-27"
+VERSION = "0.4.2"
+DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
 
@@ -1574,7 +1575,7 @@ def _choice(value, allowed, what):
         raise SettingsError("Pick %s from the list." % what)
     try:
         value = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise SettingsError("Pick %s from the list." % what)
     if value not in allowed:
         raise SettingsError("Pick %s from the list." % what)
@@ -1693,7 +1694,7 @@ def tg_text(num):
 
 
 def clean_tune(raw):
-    if not isinstance(raw, dict) or type(raw.get("at")) not in (int, float):
+    if not isinstance(raw, dict) or type(raw.get("at")) not in (int, float) or not 0 <= raw["at"] < 1e11:
         raise SettingsError("it does not hold a talkgroup")
     return {"net": _text(raw.get("net"), 24), "tg": check_tg(raw.get("tg")), "at": raw["at"]}
 
@@ -1804,7 +1805,8 @@ def tune_now(settings):
 
 
 def open_net(settings):
-    net = find_net(used_nets(settings), settings["open"] or tune_now(settings)["net"])
+    nets = used_nets(settings)
+    net = find_net(nets, settings["open"]) or find_net(nets, tune_now(settings)["net"])
     return net["name"] if net else ""
 
 
@@ -1926,13 +1928,17 @@ def gateway_ini(settings):
     ])
 
 
+def ini_path(name):
+    return os.path.join(CONFIG_DIR, name)
+
+
 def program_path(key):
     return os.path.join(PROGRAM_DIR, "bin", PROGRAMS[key]["name"])
 
 
 def hotspot_units():
     def unit(text, after, key, ini):
-        path = os.path.join(CONFIG_DIR, ini)
+        path = ini_path(ini)
         return """%s
 [Unit]
 Description=%s
@@ -1987,6 +1993,10 @@ def other_hotspot():
     return ""
 
 
+def _why(done):
+    return (done.stderr or done.stdout).strip()[-300:] or "%s failed" % " ".join(done.args)
+
+
 def dvs_now():
     names = [name for name in DVS_UNITS if any(os.path.lexists(os.path.join(folder, name)) for folder in UNIT_DIRS)]
     if not names:
@@ -2024,7 +2034,7 @@ def dvs_off(say):
     if done.returncode == 0:
         say("Turned off DVSwitch: %s" % names)
     else:
-        say("DVSwitch could not be turned off (%s): %s" % (names, (done.stderr or done.stdout).strip()[-200:]))
+        say("DVSwitch could not be turned off (%s): %s" % (names, _why(done)))
 
 
 def dvs_back(say):
@@ -2035,7 +2045,7 @@ def dvs_back(say):
             done = _systemctl(verb, *names)
             text = ", ".join(name.split(".")[0] for name in names)
             say("DVSwitch: %s %s" % (verb, text) if done.returncode == 0 else
-                "DVSwitch could not be turned back on (%s %s): %s" % (verb, text, (done.stderr or done.stdout).strip()[-200:]))
+                "DVSwitch could not be turned back on (%s %s): %s" % (verb, text, _why(done)))
     DVS_SEEN["at"] = 0
     try:
         os.remove(DVS_PATH)
@@ -2064,19 +2074,34 @@ def dvs_note(running):
     return ""
 
 
-def write_hotspot_files(settings, port=None):
+HOTSPOT_LOCK = threading.RLock()
+
+
+def write_ini(name, text):
+    make_config_dir()
+    atomic_write(ini_path(name), text, mode=0o600, skip_same=True)
+
+
+def write_host_file(settings, port=None):
     if port is None:
         radio = find_radio()
         port = radio["port"] if radio else _last_port()
-    make_config_dir()
-    atomic_write(os.path.join(CONFIG_DIR, HOST_INI), mmdvm_ini(settings, port), mode=0o600, skip_same=True)
-    atomic_write(os.path.join(CONFIG_DIR, NET_INI), gateway_ini(settings), mode=0o600, skip_same=True)
+    write_ini(HOST_INI, mmdvm_ini(settings, port))
+
+
+def write_net_file(settings):
+    write_ini(NET_INI, gateway_ini(settings))
+
+
+def write_hotspot_files(settings, port=None):
+    write_host_file(settings, port)
+    write_net_file(settings)
 
 
 def drop_hotspot_files():
     gone = []
     for name in (HOST_INI, NET_INI):
-        path = os.path.join(CONFIG_DIR, name)
+        path = ini_path(name)
         try:
             os.remove(path)
             gone.append(path)
@@ -2087,7 +2112,7 @@ def drop_hotspot_files():
 
 def _last_port():
     try:
-        with open(os.path.join(CONFIG_DIR, HOST_INI), encoding="utf-8") as fh:
+        with open(ini_path(HOST_INI), encoding="utf-8") as fh:
             found = re.search(r"^UARTPort=(/dev/\S+)$", fh.read(), re.M)
         if found:
             return found.group(1)
@@ -2104,46 +2129,36 @@ def hotspot_complete():
     return programs_ready() and all(unit_owner(name) == "ours" for name in (HOST_UNIT, NET_UNIT))
 
 
-HOTSPOT_LOCK = threading.Lock()
-
-
-def host_file_old(settings):
+def file_old(name, text):
     try:
-        with open(os.path.join(CONFIG_DIR, HOST_INI), encoding="utf-8") as fh:
-            return fh.read() != mmdvm_ini(settings, _last_port())
-    except OSError:
-        return False
-
-
-def net_file_old(settings):
-    try:
-        with open(os.path.join(CONFIG_DIR, NET_INI), encoding="utf-8") as fh:
-            return fh.read() != gateway_ini(settings)
+        with open(ini_path(name), encoding="utf-8") as fh:
+            return fh.read() != text
     except OSError:
         return False
 
 
 def networks_restart():
     with HOTSPOT_LOCK:
-        both = host_file_old(settings_now())
+        settings, port = settings_now(), _last_port()
+        both = file_old(HOST_INI, mmdvm_ini(settings, port))
         if both:
-            write_hotspot_files(settings_now(), _last_port())
-        make_config_dir()
-        atomic_write(os.path.join(CONFIG_DIR, NET_INI), gateway_ini(settings_now()), mode=0o600, skip_same=True)
+            write_host_file(settings, port)
+        write_net_file(settings)
         done = _systemctl("restart", NET_UNIT)
         if both and done.returncode == 0:
             done = _systemctl("try-restart", HOST_UNIT)
         WATCH.hurry()
-    return "" if done.returncode == 0 else (done.stderr or done.stdout).strip()[-300:] or "systemctl restart failed"
+    return "" if done.returncode == 0 else _why(done)
 
 
 def hotspot_start(settings, say=None):
     dvs_off(say or (lambda text: log_event(text, "warn")))
-    write_hotspot_files(settings)
-    for args in (("enable", NET_UNIT, HOST_UNIT), ("restart", NET_UNIT, HOST_UNIT)):
-        done = _systemctl(*args)
-        if done.returncode != 0:
-            return (done.stderr or done.stdout).strip()[-300:] or "systemctl %s failed" % args[0]
+    with HOTSPOT_LOCK:
+        write_hotspot_files(settings)
+        for verb in ("enable", "restart"):
+            done = _systemctl(verb, NET_UNIT, HOST_UNIT)
+            if done.returncode != 0:
+                return _why(done)
     return ""
 
 
@@ -2272,7 +2287,7 @@ def job_spawn(action):
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return "The job could not be started: %s" % exc
-    return "" if done.returncode == 0 else "The job could not be started: " + (done.stderr or done.stdout).strip()[-300:]
+    return "" if done.returncode == 0 else "The job could not be started: " + _why(done)
 
 
 _JOB_START = threading.Lock()
@@ -2316,7 +2331,7 @@ def job_stop():
         return 409, "Nothing is running."
     done = _systemctl("stop", JOB_UNIT + ".service", timeout=60)
     if done.returncode != 0:
-        return 500, "It could not be stopped: " + (done.stderr or done.stdout).strip()[-300:]
+        return 500, "It could not be stopped: " + _why(done)
     log_event("Hotspot programs: stopped from the page")
     return 200, stop_text(job["action"])
 
@@ -2737,15 +2752,26 @@ def edit_source(job, prog, src):
     job.say("Changed two lines of %s, so that it signs in at once after a talkgroup change." % name)
 
 
+def put_program(made, path, owner):
+    with os.fdopen(os.open(made, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+        found = os.fstat(src.fileno())
+        if not stat.S_ISREG(found.st_mode) or found.st_uid != owner:
+            raise OSError("it is not the file that was built")
+        os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+        with open(path + ".new", "wb") as out:
+            shutil.copyfileobj(src, out)
+    os.chmod(path + ".new", 0o755)
+    os.replace(path + ".new", path)
+
+
 def step_build(job, key):
     prog = PROGRAMS[key]
     if job.state["action"] != "rebuild" and os.path.isfile(program_path(key)) and job.state["commits"].get(key):
         job.say("%s is already built." % prog["name"])
         return
-    owner = []
-    if os.geteuid() == 0:
-        who = pwd.getpwnam("nobody")
-        owner = ["-o", str(who.pw_uid), "-g", str(who.pw_gid)]
+    root = os.geteuid() == 0
+    who = pwd.getpwnam("nobody") if root else pwd.getpwuid(os.geteuid())
+    owner = ["-o", str(who.pw_uid), "-g", str(who.pw_gid)] if root else []
     if job.run(["install", "-d", "-m", "700", *owner, BUILD_DIR]) != 0:
         raise JobError("The build folder could not be made.")
     free = os.statvfs(BUILD_DIR)
@@ -2784,9 +2810,11 @@ def step_build(job, key):
     if code < 0 or code in (126, 127):
         job.write(why.strip())
         raise JobError("%s was built but does not run on this Pi." % prog["name"])
-    path = program_path(key)
-    if job.run(["install", "-D", "-m", "755", made, path + ".new"]) != 0 or job.run(["mv", "-f", path + ".new", path]) != 0:
-        raise JobError("%s could not be put in its folder." % prog["name"])
+    try:
+        put_program(made, program_path(key), who.pw_uid)
+    except OSError as exc:
+        raise JobError("%s could not be put in its folder: %s" % (prog["name"], exc))
+    job.say("Put %s in %s" % (prog["name"], program_path(key)))
     job.state["commits"][key] = commit
     job.state["versions"][key] = " ".join(said.split())[:120] if code == 0 else ""
     shutil.rmtree(src, ignore_errors=True)
@@ -2801,7 +2829,7 @@ def step_boot(job):
         job.say("Wrote %s" % os.path.join(UNIT_DIR, name))
     done = _systemctl("daemon-reload")
     if done.returncode != 0:
-        raise JobError("systemd could not read the new services: " + (done.stderr or done.stdout).strip()[-200:])
+        raise JobError("systemd could not read the new services: " + _why(done))
     settings = load_settings()
     if settings_missing(settings):
         job.mark("boot", "wait")
@@ -2854,7 +2882,7 @@ def hotspot_job(action):
 def hotspot_pieces():
     return ([name for name in (HOST_UNIT, NET_UNIT) if unit_owner(name) == "ours"],
             [path for path in (PROGRAM_DIR, BUILD_DIR) if os.path.isdir(path)],
-            [path for path in (os.path.join(CONFIG_DIR, name) for name in (HOST_INI, NET_INI)) if os.path.exists(path)])
+            [path for path in (ini_path(HOST_INI), ini_path(NET_INI)) if os.path.exists(path)])
 
 
 def remove_hotspot(say):
@@ -3006,7 +3034,7 @@ FIRMWARE_RE = re.compile(r"protocol version: *\d+, description: *(.+)")
 NET_SAYS = (
     ("Logged into the master successfully", "ok", "Signed in"),
     ("Login to the master has failed", "bad", "The sign-in was refused. Check the hotspot password and your DMR ID."),
-    ("Could not lookup the address of the master", "bad", "The server's name was not found. Check the internet connection and the server name."),
+    ("Could not lookup the address of the master", "bad", "The server's name was not found. Check the internet connection and the server name. The other networks cannot stay signed in until it is found."),
     ("Connection to the master has timed out", "bad", "The server does not answer. Trying again."),
     ("Master is closing down", "bad", "The server closed the connection. Trying again."),
     ("Socket has failed", "bad", "The connection broke. Trying again."),
@@ -3025,10 +3053,30 @@ def _day(ts):
     return time.strftime("%Y-%m-%d", time.localtime(ts))
 
 
+def journal_rows(units, args):
+    names = [part for unit in units for part in ("-u", unit)]
+    text = _run(["journalctl", "-q", *names, "-o", "json", "--output-fields=MESSAGE,_SYSTEMD_UNIT", *args], timeout=20)
+    if text is None:
+        return None
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+            ts = int(row["__REALTIME_TIMESTAMP"]) / 1e6
+        except (ValueError, KeyError, TypeError):
+            continue
+        said = row.get("MESSAGE")
+        if isinstance(said, list):
+            said = bytes(n for n in said if isinstance(n, int) and 0 <= n < 256).decode("utf-8", "replace")
+        rows.append((row.get("_SYSTEMD_UNIT"), ts, said if isinstance(said, str) else "", row.get("__CURSOR") or ""))
+    return rows
+
+
 class Watch:
     def __init__(self):
         self.lock = threading.Lock()
         self.cursor = ""
+        self.empty_at = 0
         self.polled = 0.0
         self.firmware = ""
         self.ready = True
@@ -3119,20 +3167,26 @@ class Watch:
             self.now = None
 
     def read(self, args):
-        text = _run(["journalctl", "-q", "-u", HOST_UNIT, "-u", NET_UNIT, "-o", "json",
-                     "--output-fields=MESSAGE,_SYSTEMD_UNIT", *args], timeout=20)
-        for line in (text or "").splitlines():
-            try:
-                row = json.loads(line)
-                ts = int(row["__REALTIME_TIMESTAMP"]) / 1e6
-            except (ValueError, KeyError, TypeError):
-                continue
-            self.cursor = row.get("__CURSOR") or self.cursor
-            said = row.get("MESSAGE")
-            if isinstance(said, list):
-                said = bytes(n for n in said if isinstance(n, int) and 0 <= n < 256).decode("utf-8", "replace")
-            if isinstance(said, str):
-                self.feed(row.get("_SYSTEMD_UNIT"), ts, said)
+        rows = journal_rows((HOST_UNIT, NET_UNIT), args)
+        for unit, ts, said, cursor in rows or ():
+            self.cursor = cursor or self.cursor
+            if said:
+                self.feed(unit, ts, said)
+        return rows is not None
+
+    def catch_up(self, now):
+        if self.cursor:
+            self.read(["--after-cursor=" + self.cursor])
+            return
+        if self.empty_at:
+            self.empty_at = min(self.empty_at, int(now))
+            self.read(["--since=@%d" % self.empty_at])
+            return
+        for words, count in (("protocol version:", 1), ("DMRGateway-.* is starting|Logged into the master", 40)):
+            self.read(["-b", "-n", str(count), "-g", words])
+        self.cursor = ""
+        if self.read(["-n", "4000"]):
+            self.empty_at = int(now)
 
     def hurry(self):
         with self.lock:
@@ -3143,13 +3197,7 @@ class Watch:
             now = time.time()
             if now - self.polled >= 2:
                 self.polled = now
-                if self.cursor:
-                    self.read(["--after-cursor=" + self.cursor])
-                else:
-                    for words, count in (("protocol version:", 1), ("DMRGateway-.* is starting|Logged into the master", 40)):
-                        self.read(["-b", "-n", str(count), "-g", words])
-                    self.cursor = ""
-                    self.read(["-n", "4000"])
+                self.catch_up(now)
             self.roll(now)
             if self.now and now - self.now["at"] > limit + 15:
                 self.now = None
@@ -3315,7 +3363,7 @@ def hotspot_apply(old, said="Saved.", whole=False):
         done = _systemctl("disable", "--now", HOST_UNIT, NET_UNIT)
         drop_hotspot_files()
         if done.returncode != 0:
-            return 500, "Saved, but the hotspot could not be stopped: " + (done.stderr or done.stdout).strip()[-200:]
+            return 500, "Saved, but the hotspot could not be stopped: " + _why(done)
         return 200, "%s The hotspot is off until you add %s." % (said, _spell(missing))
     if not whole and gateway_ini(old) == gateway_ini(new):
         return 200, said
@@ -3575,32 +3623,45 @@ def keep_port():
     if not radio or os.path.realpath(radio["port"]) == os.path.realpath(_last_port()):
         return False
     log_event("The radio is on another port now: %s" % radio["port"])
-    with SETTINGS_LOCK:
-        write_hotspot_files(settings, radio["port"])
-    _systemctl("try-restart", HOST_UNIT)
+    with HOTSPOT_LOCK:
+        write_host_file(settings_now(), radio["port"])
+        _systemctl("try-restart", HOST_UNIT)
     return True
 
 
 def keyed_net(settings, calls):
     since = tune_now(settings)["at"]
-    keyed = [call for call in calls if call["way"] == "in" and call["to"] and call["at"] >= since]
+    keyed = [call for call in calls if call["way"] == "in" and call["to"].startswith("TG ") and call["at"] >= since]
     return place(settings, keyed[-1]["to"], keyed[-1]["at"])["net"] if keyed else ""
+
+
+def in_a_call(settings, now):
+    if not now or now["way"] == "in" or not now["to"].startswith("TG "):
+        return bool(now)
+    return place(settings, now["to"], now["at"])["net"] == open_net(settings)
 
 
 def keep_net():
     settings, job = settings_now(), job_now()
     if len(used_nets(settings)) < 2 or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
         return False
-    seen = WATCH.refresh(settings["radio"]["limit"])
+    limit = settings["radio"]["limit"]
+    seen = WATCH.refresh(limit)
     if seen["now"] and seen["now"]["way"] == "in":
         return False
     name = keyed_net(settings, seen["calls"])
     if name and name != open_net(settings):
-        change_settings(lambda new: new.update(open=name))
-        log_event("The handheld keyed up on %s. The other networks are quiet now." % name)
-    if not net_file_old(settings_now()) or units_state()[NET_UNIT]["active"] not in ("active", "activating"):
-        return False
-    bad = networks_restart()
+        change_settings(lambda new: new.update(open=keyed_net(new, seen["calls"]) or new["open"]))
+        if open_net(settings_now()) == name:
+            log_event("The handheld keyed up on %s. The other networks are quiet now." % name)
+    with HOTSPOT_LOCK:
+        settings = settings_now()
+        if not file_old(NET_INI, gateway_ini(settings)) or units_state()[NET_UNIT]["active"] not in ("active", "activating"):
+            return False
+        WATCH.hurry()
+        if in_a_call(settings, WATCH.refresh(limit)["now"]):
+            return False
+        bad = networks_restart()
     if bad:
         log_event("The networks could not be restarted: %s" % bad, "err")
     return True
@@ -3641,11 +3702,13 @@ def service_action(unit, action):
             return 409, "Add %s first." % _spell(missing)
         if unit == HOST_UNIT:
             dvs_off(lambda text: log_event(text, "warn"))
-        write_hotspot_files(settings_now())
-    done = _systemctl(action, unit)
+    with HOTSPOT_LOCK:
+        if action != "stop":
+            (write_host_file if unit == HOST_UNIT else write_net_file)(settings_now())
+        done = _systemctl(action, unit)
     log_event("%s: %s" % (unit, action))
     if done.returncode != 0:
-        return 500, "systemctl %s failed: %s" % (action, (done.stderr or done.stdout).strip()[-200:])
+        return 500, "systemctl %s failed: %s" % (action, _why(done))
     return 200, {"start": "Started.", "restart": "Restarting.", "stop": "Stopped."}[action]
 
 
@@ -3852,15 +3915,17 @@ def sd_state():
 def _sd_test_run(disk):
     tone, text = "bad", ""
     try:
-        size = int(read_sys(os.path.join(SYS_DIR, "block", disk, "size"))) * 512
+        size = int(read_sys(os.path.join(SYS_DIR, "block", disk, "size")) or 0) * 512
+        if size <= 0:
+            raise ValueError("its size is not known")
         fd = os.open(os.path.join(DEV_DIR, disk), os.O_RDONLY)
         try:
-            piece, count, got = 4 * 1048576, 64, 0
+            piece, count, got = min(size, 4 * 1048576), 64, 0
             began = time.monotonic()
             for i in range(count):
                 at = (size - piece) * i // max(1, count - 1) // 4096 * 4096
                 os.posix_fadvise(fd, at, piece, os.POSIX_FADV_DONTNEED)
-                got += len(os.pread(fd, piece, max(0, at)))
+                got += len(os.pread(fd, piece, at))
             secs = max(0.01, time.monotonic() - began)
         finally:
             os.close(fd)
@@ -3923,32 +3988,26 @@ def log_all():
     return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
 
 
+def hide_words(text):
+    for word in sorted({net["password"] for net in settings_now()["nets"]} - {""}, key=len, reverse=True):
+        text = text.replace(word, "(hidden)")
+    return text
+
+
 def log_view(which):
     if which == "all":
         return log_all()
     if which == "page":
         with _log_lock:
             rows = [(stamp[11:], text) for stamp, _level, text in list(_log)[-200:]]
-        return "\n".join("%s  %s" % row for row in rows)
-    unit = LOG_VIEWS.get(which)
-    if unit is None:
+    elif which in LOG_VIEWS:
+        found = journal_rows((LOG_VIEWS[which],), ["-n", "200"])
+        if found is None:
+            return "The system log could not be read."
+        rows = [(time.strftime("%H:%M:%S", time.localtime(ts)), STAMP_RE.sub("", said)) for _unit, ts, said, _cursor in found if said]
+    else:
         return None
-    text = _run(["journalctl", "-q", "-u", unit, "-n", "200", "-o", "json", "--output-fields=MESSAGE"], 20)
-    if text is None:
-        return "The system log could not be read."
-    out = []
-    for line in text.splitlines():
-        try:
-            row = json.loads(line)
-            said, ts = row["MESSAGE"], int(row["__REALTIME_TIMESTAMP"]) / 1e6
-        except (ValueError, KeyError, TypeError):
-            continue
-        if isinstance(said, str):
-            out.append("%s  %s" % (time.strftime("%H:%M:%S", time.localtime(ts)), STAMP_RE.sub("", said)))
-    text = "\n".join(out)
-    for word in sorted({net["password"] for net in settings_now()["nets"]} - {""}, key=len, reverse=True):
-        text = text.replace(word, "(hidden)")
-    return text
+    return hide_words("\n".join("%s  %s" % row for row in rows))
 
 
 USER_AGENT = "dmrgate/" + VERSION
