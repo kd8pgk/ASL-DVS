@@ -1318,6 +1318,37 @@ class Status(Base):
         self.assertEqual((s["today"]["sent"], s["today"]["longest"], s["today"]["calls"], s["last"]["loss"]), (40.0, 40.0, 2, 2.0))
         self.assertEqual([(c["from"], c["way"], c["secs"]) for c in s["calls"]], [("3112345", "out", 40.0), ("N0CALL", "in", 3.6)])
 
+    def test_a_lost_handheld_is_told_until_a_call_ends_well(self):
+        self.installed()
+        self.two()
+        self.plug_in()
+        self.up()
+        lost = lambda: self.m.status_view()["lost"]
+        say = lambda at, words: self.m.WATCH.feed("mmdvmhost.service", at, "M: 2026-12-28 09:29:37.000 DMR Slot 2, " + words)
+        now = time.time()
+        self.assertIsNone(lost())
+        say(now - 60, "received RF voice header from 1234567 to TG 9")
+        self.assertIsNone(lost())
+        say(now - 58, "RF voice transmission lost from 1234567 to TG 9, 1.1 seconds, BER: 7.0%")
+        self.assertEqual(lost(), {"at": now - 60, "secs": 1.1})
+        self.assertTrue(self.m.status_view()["last"]["cut"])
+        self.assertRegex(self.m.log_view("all"), r"\nHandheld: last keyed up on TG 9 at [0-9:]{8}, signal lost after 1\.1 seconds\n")
+        say(now - 56, "received network voice header from 9990 to TG 9")
+        say(now - 54, "network watchdog has expired, 2.6 seconds, 55% packet loss, BER: 1.4%")
+        self.assertFalse(self.m.status_view()["last"]["cut"])
+        self.assertEqual(lost()["secs"], 1.1)
+        self.up(host="inactive")
+        self.assertIsNone(lost())
+        self.up()
+        say(now - 30, "received RF voice header from 1234567 to TG 9")
+        self.assertRegex(self.m.log_view("all"), r"\nHandheld: last keyed up on TG 9 at [0-9:]{8}\n")
+        say(now - 25, "received RF end of voice transmission from 1234567 to TG 9, 4.6 seconds, BER: 0.1%")
+        self.assertIsNone(lost())
+        say(now - 20, "RF voice transmission lost from 1234567 to TG 9, 2.8 seconds, BER: 6.7%")
+        self.assertEqual(lost()["secs"], 2.8)
+        self.m.LOST_SEC = 10
+        self.assertIsNone(lost())
+
     def call(self, at, way, who, to):
         head = "M: 2026-12-27 12:00:05.000 DMR Slot 2, received %s " % way
         self.m.WATCH.feed("mmdvmhost.service", at, head + "voice header from %s to %s" % (who, to))
@@ -2792,6 +2823,31 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+LOST_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], seen: [] };
+  await Promise.all(input.states.map(async (state, i) => {
+    const page = await (await browser.newContext({ viewport: { width: 320, height: 420 } })).newPage();
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    await page.route("**/api/status", (r) => r.fulfill({ json: state }));
+    await page.goto(input.url);
+    await page.waitForSelector(".stop");
+    out.seen[i] = await page.evaluate(() => { const w = document.getElementById("lost"), h = document.querySelector(".stop"), row = [...document.querySelectorAll("#facts > div")].find((d) => d.textContent.startsWith("Last call"));
+      return [w.textContent.replace(/ at \d.*?\. Only/, " at TIME. Only"), w.hidden, h.querySelector("small").textContent, h.querySelector(".dot").className, !!row && row.textContent.endsWith("signal lost"), document.documentElement.scrollWidth - innerWidth]; });
+  }));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+"""
+
+
 INSTALL_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -3219,7 +3275,7 @@ class Page(Web):
         self.m._gh_fetch_impl = Updated.fetch.__get__(self)
         self.asked, self.stable, name = [], {}, Updated.name("1.0.0")
         self.git = {name: version("1.0.0")}
-        real = self.m.status_view
+        real, was = self.m.status_view, self.m.VERSION
 
         def spawn(_unit, _option, _path):
             write(self.m.step_log("update"), "installer output\n")
@@ -3238,7 +3294,7 @@ class Page(Web):
         out = self.browse(UPDATES_JS, file=name)
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["order"], ["Network", "SD card", "Updates", "Library", "Power"])
-        self.assertEqual(out["start"], [["This page: Version 0.10.0", "On GitHub: Not checked yet", "Channel: Stable"], False, ["Stable true", "Testing false"]])
+        self.assertEqual(out["start"], [["This page: Version " + was, "On GitHub: Not checked yet", "Channel: Stable"], False, ["Stable true", "Testing false"]])
         self.assertEqual(out["found"][1:], ["On GitHub: Version 1.0.0. Not in the library", "Channel: Testing"])
         self.assertEqual(out["rows"], [["Version 1.0.0|Install|Edit|Download|Delete|Lock"], ["Version 1.0.0Locked|Install|Edit|Download|Delete off|Unlock"]])
         self.assertEqual(out["got"], [name, len(version("1.0.0"))])
@@ -3437,6 +3493,36 @@ class Page(Web):
             ["TG 9050 ECR on TGIF is picked. " + first, "say", *ready],
             [again % "TG 9050 ECR on TGIF now comes out on TG 9, so the handheld may stay silent.", "say", *stray],
             ["The handheld last keyed TG 777 on TGIF. Go back to TG 9 for TG 9050 ECR on TGIF.", "say soft", "TG 5000777", "Last keyed there", "dot ", 0]])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_lost_handheld_shows_on_the_page(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.Watch.read = lambda watch, args: None
+        up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
+        self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
+        states = []
+
+        def say(words):
+            self.m.WATCH.feed("mmdvmhost.service", time.time(), "M: 2026-12-28 09:29:37.000 DMR Slot 2, " + words)
+            states.append(self.m.status_view())
+        say("received RF voice header from 1234567 to TG 9")
+        say("RF voice transmission lost from 1234567 to TG 9, 1.1 seconds, BER: 7.0%")
+        say("received network voice header from 9990 to TG 9")
+        say("network watchdog has expired, 2.6 seconds, 55% packet loss, BER: 1.4%")
+        say("received RF voice header from 1234567 to TG 9")
+        say("received RF end of voice transmission from 1234567 to TG 9, 4.6 seconds, BER: 0.1%")
+        out = self.browse(LOST_JS, states=states)
+        text = ("The DM-1701 lost your handheld's signal at TIME. Only the first 1.1 seconds of that call went out. If the handheld is near the DM-1701, its signal may be too strong: "
+                "set it to its lowest power, move it farther away, or update RadioFoundry (a fix came on December 26, 2026). If it is far away, its signal may be too weak.")
+        self.assertEqual((out["errors"], out["seen"]), ([], [
+            ["", True, "Talking", "dot ok", False, 0],
+            [text, False, "Signal lost", "dot warn", True, 0],
+            [text, False, "Hears this call", "dot ok", True, 0],
+            [text, False, "Signal lost", "dot warn", False, 0],
+            [text, False, "Talking", "dot ok", False, 0],
+            ["", True, "Leave it on this talkgroup", "dot ", False, 0]]))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_in_a_browser(self):

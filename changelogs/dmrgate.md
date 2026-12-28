@@ -1,6 +1,24 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_10_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_10_1_20261228.py`. Newest entries first.
+
+## 0.10.1 (2026-12-28)
+
+A warning when the DM-1701 loses the handheld's signal in the middle of a call.
+
+- **The Gateway tab says so**, under the signal path: when it happened, how many seconds
+  of the call went out, and what to try. Before, only the radio log showed it, so a
+  parrot that played back one second looked like a network that dropped.
+- The most likely cause with a handheld in the same room is a signal that is too strong.
+  RadioFoundry builds before December 26, 2026 stop hearing a strong signal about a
+  second into the call, until the handheld unkeys. On the first node a 40 dB attenuator
+  cured it, on TGIF and on Ham United.
+- The warning goes away after the next call from the handheld that ends as it should, or
+  after 15 minutes.
+- The signal path marks the handheld in amber with "Signal lost", and **Last call** in the
+  DM-1701 card says "signal lost" too.
+- **Copy all** says after how many seconds the signal was lost.
+- No new build of the hotspot programs is needed.
 
 ## 0.10.0 (2026-12-28)
 
