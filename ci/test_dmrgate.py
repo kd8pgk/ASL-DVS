@@ -3437,6 +3437,8 @@ class Ysf(Base):
     def setUp(self):
         super().setUp()
         self.m.ROOMS_LEAST = 5
+        run = self.m._run
+        self.m._run = lambda cmd, *more: "" if cmd[0] == "systemctl" else run(cmd, *more)
         self.asked = []
         self.m._gh_fetch_impl = lambda url, limit, head=None: self.asked.append(url) or ROOM_LIST
         self.m.Watch.read = lambda watch, args: None
