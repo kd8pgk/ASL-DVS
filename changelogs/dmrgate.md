@@ -1,6 +1,59 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_11_1_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_13_0_20261228.py`. Newest entries first.
+
+## 0.13.0 (2026-12-28)
+
+A network is picked from lists instead of typed.
+
+- **Name** is a list of the networks in the DMR host file of Pi-Star: BrandMeister, TGIF, FreeDMR,
+  FreeSTAR, ADN, AmComm, Ham United, QuadNet and DMR+ first, then the smaller networks, whose
+  servers are grouped by name. The last choice, **Type my own**, takes any name. A second network of
+  the same kind gets a number behind its name, which can be changed.
+- **Server** lists only the servers of the picked network, and ends in **Type my own** too. A
+  network with one server is filled in.
+- **Password:** empty for BrandMeister and TGIF, which give you your own. For the others it is the
+  one the host file has for that server, or `passw0rd`. A password you typed is never replaced.
+- The host file (about 80 KB) is fetched by itself when a network's settings are opened, and the
+  YSF room list when you press in **Find a room**. You can type meanwhile, and when a list does not
+  come the card says why.
+- **A new install starts with BrandMeister, TGIF (prefix 5) and DMR2YSF (prefix 7).** Nothing is on
+  the air until your call sign, your DMR ID and a password are in. DMR2YSF is on there, so Install
+  builds its two programs too; Turn off on its card leaves them out. A node that is set up already
+  keeps its own list.
+- Networks taken over from Node Controller fill the empty TGIF row, whatever their name is there.
+- **Settings** of a network without a password puts the cursor in the password box.
+- **The Gateway tab shows the network that is tuned** when you come back from Last Heard, or from any
+  other tab. While you are on the Gateway tab, the list stays on the network you picked.
+- A server that is in the host file twice is counted once.
+
+## 0.12.0 (2026-12-28)
+
+YSF (System Fusion) rooms on your DMR handheld, through DMR2YSF, the way WPSD and Pi-Star do it.
+
+- **DMR2YSF** is a new card on the Edit tab, always there and off until you press **Turn on**.
+  The list of YSF rooms (pistar.uk, about 1,800 rooms) then downloads by itself, and the Radio tab
+  offers **Update**, which builds two more programs, YSFGateway and DMR2YSF. The programs
+  that are there already stay as they are, and no more system packages are needed.
+- **Find a room** searches the list by name, number or country; press a room to add it to the
+  favorites. On the Gateway tab, pick DMR2YSF and a room, and Connect and Disconnect work as they do
+  for a talkgroup. Only the rooms in your favorites and the one that is picked are loaded.
+- **Prefix 7 is kept for YSF:** 7000052 on the handheld goes to room 00052, and 7000000 leaves the
+  room. **Prefix 5 is kept for TGIF.** A network saved with one of them moves to a free prefix, and
+  the page's log says so.
+- The card shows the room it is linked to. A room that stops answering is called again every 2
+  minutes.
+- A caller whose call sign has no DMR ID shows with the call sign on this page. The handheld shows
+  the room's number for that caller, not your own ID.
+- A Pi with less than 900 MB of memory gives DMR2YSF only your own ID, since the whole list takes
+  about 46 MB there. Callers then show the room's number on the handheld, and their call sign here.
+- The YSF log is under Logs on the System tab and in Copy all; the two services are on the Services
+  card; YSFGateway.ini and DMR2YSF.ini are in the config file editor. Turn off, Reset and
+  uninstall take the services and their files away.
+- Small fixes to the two programs while they are built: a room's number works without a talkgroup
+  list, a disconnect always goes through, a call right after a change of room keeps its start, a
+  room is told when this Pi leaves it, and DMR2YSF is signed in again after a restart.
+- **Not yet tried on the air:** this was tested with the real programs and a stand-in room.
 
 ## 0.11.1 (2026-12-28)
 

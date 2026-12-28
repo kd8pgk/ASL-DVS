@@ -40,10 +40,10 @@ from collections import OrderedDict, deque
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import zip_longest
+from itertools import takewhile, zip_longest
 from pathlib import Path
 
-VERSION = "0.11.1"
+VERSION = "0.13.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -58,6 +58,9 @@ CONFIG_DIR = os.environ.get("DMRGATE_CONFIG_DIR", "/etc/asl_dvs/dmrgate")
 CONF_PATH = os.path.join(CONFIG_DIR, "dmrgate.json")
 HOST_INI = "MMDVM-Host.ini"
 NET_INI = "DMRGateway.ini"
+YSF_INI = "YSFGateway.ini"
+LINK_INI = "DMR2YSF.ini"
+YSF_INIS = (YSF_INI, LINK_INI)
 RUN_DIR = os.environ.get("DMRGATE_RUN_DIR", "/run/asl_dvs/dmrgate")
 STATE_DIR = os.environ.get("DMRGATE_STATE_DIR", "/var/lib/asl_dvs/dmrgate")
 PROGRAM_DIR = os.environ.get("DMRGATE_PROGRAM_DIR", "/usr/local/lib/asl_dvs/dmrgate/hotspot")
@@ -84,16 +87,28 @@ MAX_JSON_BYTES = 65536
 RADIO_USB = ("1fc9", "0094")
 HOST_UNIT = "mmdvmhost.service"
 NET_UNIT = "dmrgateway.service"
-UNITS = (HOST_UNIT, NET_UNIT, SERVICE_NAME)
+YSF_UNIT = "dmrgate-ysf.service"
+LINK_UNIT = "dmrgate-dmr2ysf.service"
+HOTSPOT_UNITS = (HOST_UNIT, NET_UNIT)
+YSF_UNITS = (YSF_UNIT, LINK_UNIT)
 UNIT_MARK = "# Written by DMR_1701_Gateway. Changes here are replaced."
 JOB_UNIT = "dmrgate-install"
 NET_PORT = 62031
 HOST_UDP = 62052
 GATE_UDP = 62051
+LINK_UDP, LINK_BACK, LINK_YSF, YSF_UDP, YSF_OUT = 62053, 62054, 62055, 62056, 62057
+YSF_NAME = "DMR2YSF"
+YSF_ADDRESS = "127.0.0.1:%d" % LINK_UDP
+YSF_PREFIX = 7
+TGIF_PREFIX = 5
+ROOM_MAX = 99999
+ROOMY_MB = 900
 BM_NAME = "BrandMeister"
 BM_SERVERS = ("3102.master.brandmeister.network", "3103.master.brandmeister.network", "3104.master.brandmeister.network")
-NET_HINTS = ((BM_NAME, BM_SERVERS[2]), ("TGIF", "tgif.network"), ("FreeDMR", ""), ("FreeSTAR", ""), ("ADN", ""), ("QuadNet", ""),
-             ("AmComm", ""), ("Ham United", ""))
+NET_HINTS = ((BM_NAME, BM_SERVERS[::-1]), ("TGIF", ("tgif.network",)), ("FreeDMR", ()), ("FreeSTAR", ()), ("ADN", ()), ("AmComm", ()),
+             ("Ham United", ()), ("QuadNet", ()), ("DMR+", ()))
+MAIN_NETS = tuple(name for name, _servers in NET_HINTS)
+MOST_USE = "passw0rd"
 PREFIXES = (0, 5, 8, 4, 7, 6, 2, 1, 9, 3)
 FAV_MAX = 60
 DMR_NET_MAX = 10
@@ -174,6 +189,27 @@ GATEWAY_EDITS = (
          "\t\tm_retryTimer.start();\n\t\treturn true;\n"),
         ("void CDMRNetwork::clock(unsigned int ms)\n{", "void CDMRNetwork::clock(unsigned int ms)\n{" + GATEWAY_LOOKUP))),
 )
+YSF_EDITS = (
+    ("YSFGateway.cpp", (
+        ("\t\t\tm_linkType = LINK_TYPE::NONE;\n\t\t}\n\n\t\tif (ms < 5U)",
+         "\t\t\tm_linkType = LINK_TYPE::NONE;\n\n\t\t\tif (!m_current.empty())\n\t\t\t\treconnectReflector(\"timer\", m_current);\n\t\t}\n\n\t\tif (ms < 5U)"),
+        ("\tif (m_ysfNetwork != nullptr) {\n\t\tm_ysfNetwork->clearDestination();\n\t\tdelete m_ysfNetwork;",
+         "\tif (m_ysfNetwork != nullptr) {\n\t\tm_ysfNetwork->writeUnlink(3U);\n\t\tm_ysfNetwork->clearDestination();\n\t\tdelete m_ysfNetwork;"))),
+)
+LINK_EDITS = (
+    ("DMR2YSF.cpp", (
+        ("\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG)\n\t\t\t\t\t\tbreak;\n",
+         "\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG) {\n\t\t\t\t\t\tm_dmrLastDT = DataType;\n\t\t\t\t\t\tbreak;\n\t\t\t\t\t}\n"),
+        ("\tif (id == m_lastTG)\n\t\treturn;\n\n\tif (id == m_tgUnlink)\n\t\tsendYSFDisc();\n",
+         "\tif (id == m_tgUnlink) {\n\t\tsendYSFDisc();\n\t\tm_lastTG = 0U;\n\t\treturn;\n\t}\n\n\tif (id == m_lastTG)\n\t\treturn;\n"),
+        ("\tLogMessage(\"DMR TG not found in TGList\");\n", "\tsendYSFConn(id);\n"),
+        ("\t\tid = m_defsrcid;\n", "\t\tid = m_dstid;\n"))),
+    ("MMDVMNetwork.cpp", (
+        ("::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n",
+         "::memcmp(m_buffer, \"RPTPING\", 7U) == 0 && m_configLen == 0U) {\n\t\t\tunsigned char nak[10U];\n\t\t\t::memcpy(nak + 0U, \"MSTNAK\", 6U);\n"
+         "\t\t\t::memcpy(nak + 6U, m_buffer + 7U, 4U);\n\t\t\tm_socket.write(nak, 10U, m_rptAddress, m_rptPort);\n"
+         "\t\t} else if (::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n"),)),
+)
 PROGRAMS = OrderedDict([
     ("host", {"name": "MMDVM-Host", "url": "https://github.com/g4klx/MMDVM-Host.git",
               "commit": "c0fde1d4252dfd75b849b92e86dd7d6a7e265b13",
@@ -181,14 +217,31 @@ PROGRAMS = OrderedDict([
     ("net", {"name": "DMRGateway", "url": "https://github.com/g4klx/DMRGateway.git",
              "commit": "45135141068e2f3581806c5c1600237841daa93e",
              "make": ("CFLAGS=-O2 -Wall -std=c++0x -MMD -MD -pthread", "LDFLAGS="),
-             "edits": GATEWAY_EDITS}),
+             "edits": GATEWAY_EDITS,
+             "fix": "it signs in at once after a talkgroup change, and a server name that is not found no longer stops the other networks",
+             "lack": "Changing the talkgroup takes 10 seconds longer, and a server name that is not found stops all the networks."}),
+    ("ysf", {"name": "YSFGateway", "url": "https://github.com/g4klx/YSFClients.git",
+             "commit": "2aaaa24188781aa687d10332ba63bcdd918c06e2", "folder": "YSFGateway",
+             "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
+             "edits": YSF_EDITS,
+             "fix": "a room that stops answering is called again by itself, and a room is told when this Pi leaves it",
+             "lack": "A room that stops answering has to be picked again."}),
+    ("link", {"name": "DMR2YSF", "url": "https://github.com/juribeparada/MMDVM_CM.git",
+              "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2YSF",
+              "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
+              "edits": LINK_EDITS,
+              "fix": "every room is reached by its number, a disconnect always goes through, and the first call after a change of room starts as it should"}),
 ])
+HOTSPOT_KEYS = ("host", "net")
+YSF_KEYS = ("ysf", "link")
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")
 STEPS = OrderedDict([
     ("radio", ("Find the radio", "USB ID 1FC9:0094")),
     ("tools", ("Get the build tools", "Debian packages, and the local message broker")),
     ("host", ("Build MMDVM-Host", "Runs the radio")),
     ("net", ("Build DMRGateway", "Joins the DMR networks")),
+    ("ysf", ("Build YSFGateway", "Joins the YSF rooms")),
+    ("link", ("Build DMR2YSF", "Turns DMR into YSF and back")),
     ("boot", ("Start at boot", "Both services on")),
 ])
 BUILD_FREE_MB = 500
@@ -1684,14 +1737,18 @@ def parse_fav_conf(text, fav_limit=FAV_MAX, net_limit=DMR_NET_MAX):
     return {"favs": favs, "nets": nets, "cfg": cfg, "bad": bad, "more": more}
 
 
+def blank_net(name, server, prefix):
+    return {"name": name, "password": "", "address": "%s:%d" % (server, NET_PORT), "url": "", "prefix": prefix, "on": True, "node": ""}
+
+
 def bm_net():
-    return {"name": BM_NAME, "password": "", "address": "%s:%d" % (BM_SERVERS[2], NET_PORT), "url": "", "prefix": 0, "on": True, "node": ""}
+    return blank_net(BM_NAME, BM_SERVERS[2], 0)
 
 
 def default_settings():
     return {"server": {"https": True, "allow_wan": False},
             "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "cwid": 10, "limit": 180},
-            "nets": [bm_net()],
+            "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), ysf_net()],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
             "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True}
@@ -1759,6 +1816,18 @@ def check_radio(body, cur):
     return new
 
 
+def ysf_net(on=True):
+    return {"name": YSF_NAME, "password": "not-needed", "address": YSF_ADDRESS, "url": "", "prefix": YSF_PREFIX, "on": on, "node": ""}
+
+
+def is_ysf(net):
+    return net.get("address") == YSF_ADDRESS
+
+
+def ysf_there(settings):
+    return next((net for net in settings["nets"] if is_ysf(net)), None)
+
+
 def check_tg(value):
     text = _text(value, 12)
     if not re.match(r"^[0-9]{1,8}#?$", text) or not 0 < int(text.rstrip("#")) < 1 << 24:
@@ -1774,9 +1843,17 @@ def net_tg(net, tg):
 def tg_note(net, typed, tg):
     if tg != typed:
         return "%s is its number on the handheld." % typed
+    if is_ysf(net):
+        return "" if tg == OFF_TG or room_find(tg) or not rooms_now() else "It is not in the room list."
     if net["prefix"] and re.match(r"^%d0[0-9]{4}$" % net["prefix"], tg) and int(tg[1:]):
         return "If you meant %s, type %d." % (tg_text(tg[1:].lstrip("0")), int(tg[1:]))
     return ""
+
+
+def check_room(tg):
+    if tg.endswith("#") or int(tg) > ROOM_MAX or tg == OFF_TG:
+        raise SettingsError("A YSF room has a number of up to 5 digits.")
+    return tg
 
 
 def find_net(nets, name):
@@ -1786,6 +1863,10 @@ def find_net(nets, name):
 
 def is_bm(net):
     return net["name"].lower().startswith("brandmeister") or net["address"].split(":")[0].endswith("brandmeister.network")
+
+
+def is_tgif(net):
+    return str(net.get("name") or "").lower().startswith("tgif") or ("." + _srv_host(net.get("address"))).endswith(".tgif.network")
 
 
 def server_of(net):
@@ -1800,16 +1881,40 @@ def by_server(nets):
     return list(groups.values())
 
 
-def free_prefix(nets):
-    return next((n for n in PREFIXES if n not in [net["prefix"] for net in nets]), 0)
+def prefix_fits(net, prefix):
+    return (prefix == YSF_PREFIX) == is_ysf(net) and (prefix != TGIF_PREFIX or is_tgif(net))
+
+
+def free_prefix(nets, net=None):
+    used = [n.get("prefix") for n in nets]
+    return next((n for n in PREFIXES if n not in used and prefix_fits(net or {}, n)), None)
+
+
+def move_prefixes(rows, say):
+    rows = [dict(row) if isinstance(row, dict) else row for row in rows]
+    nets = [row for row in rows if isinstance(row, dict)]
+    for group in sorted(by_server(nets), key=lambda group: group[0].get("prefix") != TGIF_PREFIX):
+        was = group[0].get("prefix")
+        if was not in (YSF_PREFIX, TGIF_PREFIX) or any(prefix_fits(net, was) for net in group):
+            continue
+        new = free_prefix(nets, group[0])
+        if new is not None:
+            say(_text(group[0].get("name"), 24), "prefix %d is kept for %s" % (was, YSF_NAME if was == YSF_PREFIX else "TGIF"), "moved to prefix %d" % new)
+            for net in group:
+                net["prefix"] = new
+    return rows
 
 
 def put_net(nets, raw, was=""):
     if not isinstance(raw, dict):
         raise SettingsError("Type the network's name and address.")
+    if is_ysf(raw) and not was:
+        return [net for net in nets if not is_ysf(net)] + [ysf_net(raw.get("on") is not False)]
     old = find_net(nets, was) if was else None
     if was and old is None:
         raise SettingsError("%s is not in the list any more." % _text(was, 24))
+    if old and is_ysf(old):
+        raise SettingsError("%s is turned on and off on its own card." % YSF_NAME)
     word = raw.get("password") or (old["password"] if old else "")
     if word and (not isinstance(word, str) or not 4 <= len(word) <= 64 or any(not " " <= ch <= "~" for ch in word) or word != word.strip()):
         raise SettingsError("The hotspot password is 4 to 64 plain characters, with no space at either end.")
@@ -1821,22 +1926,28 @@ def put_net(nets, raw, was=""):
     except ValueError as exc:
         raise SettingsError("%s." % exc)
     others = [n for n in nets if n is not old]
+    if net["name"].lower() == YSF_NAME.lower():
+        raise SettingsError("The name %s is kept for the YSF rooms. Pick another name." % YSF_NAME)
     if find_net(others, net["name"]):
         raise SettingsError("%s is already in the list." % net["name"])
     mates = [n for n in others if server_of(n) == server_of(net)]
     if old is None and len(nets) >= NET_MAX:
         raise SettingsError("The list holds %d networks." % NET_MAX)
-    if not mates and len(by_server(others)) >= len(PREFIXES):
-        raise SettingsError("The list holds networks on %d different servers." % len(PREFIXES))
+    if not mates and free_prefix(others, net) is None:
+        raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %d is kept for TGIF and %d for YSF." % (TGIF_PREFIX, YSF_PREFIX))
     stays = old is not None and server_of(old) == server_of(net)
     prefix = mates[0]["prefix"] if mates and not stays else _choice(raw.get("prefix", 0), range(10), "the prefix")
     same = next((n for n in others if n["prefix"] == prefix and n not in mates), None)
-    if same and old and prefix == old["prefix"]:
-        prefix, same = free_prefix(others), None
+    fits = any(prefix_fits(n, prefix) for n in [net] + mates)
+    if (same or not fits) and old and prefix == old["prefix"]:
+        prefix, same, fits = free_prefix(others, net), None, True
+    if not fits:
+        raise SettingsError("Prefix %d is kept for %s. Pick another one." % (prefix, YSF_NAME if prefix == YSF_PREFIX else "TGIF"))
     if same:
         raise SettingsError("%s already uses %s. Each server needs its own." % (same["name"], "prefix %d" % prefix if prefix else "no prefix"))
     net.update(password=word, prefix=prefix, on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
-    return [net if n is old else dict(n, prefix=prefix) if n in mates else n for n in nets] + ([] if old else [net])
+    nets = [net if n is old else dict(n, prefix=prefix) if n in mates else n for n in nets] + ([] if old else [net])
+    return [n for n in nets if not is_ysf(n)] + [n for n in nets if is_ysf(n)]
 
 
 def put_fav(favs, nets, raw, typed=False):
@@ -1846,12 +1957,14 @@ def put_fav(favs, nets, raw, typed=False):
     net = find_net(nets, raw.get("net"))
     if typed and net:
         num = net_tg(net, num)
+    if net and is_ysf(net):
+        num = check_room(num)
     try:
-        fav = _norm_fav({"mode": "DMR", "num": num, "net": raw.get("net"), "label": raw.get("label") or tg_text(num)}, nets)
+        fav = _norm_fav({"mode": "DMR", "num": num, "net": raw.get("net"), "label": raw.get("label") or pick_text(num, net and net["name"])}, nets)
     except ValueError as exc:
         raise SettingsError("%s." % exc)
     if any(f["num"] == num and f["net"] == fav["net"] for f in favs):
-        raise SettingsError("%s on %s is already a favorite." % (tg_text(num), fav["net"]))
+        raise SettingsError("%s on %s is already a favorite." % (pick_text(num, fav["net"]), fav["net"]))
     if len(favs) >= FAV_MAX:
         raise SettingsError("The list holds %d favorites." % FAV_MAX)
     return favs + [{key: fav[key] for key in ("label", "num", "net")}]
@@ -1859,6 +1972,10 @@ def put_fav(favs, nets, raw, typed=False):
 
 def tg_text(num):
     return "Private " + num[:-1] if num.endswith("#") else "TG " + num
+
+
+def pick_text(num, net):
+    return "Room " + num.zfill(5) if net == YSF_NAME and num != OFF_TG else tg_text(num)
 
 
 def clean_tune(raw):
@@ -1886,7 +2003,7 @@ def ini_value(value):
 
 def clean_edit(raw):
     row = {key: raw.get(key) for key in ("file", "part", "key", "was", "now")} if isinstance(raw, dict) else dict.fromkeys(("file", "part", "key", "was", "now"))
-    if (row["file"] not in (HOST_INI, NET_INI) or not isinstance(row["part"], str) or not INI_PART.fullmatch(row["part"]) or
+    if (row["file"] not in (HOST_INI, NET_INI, *YSF_INIS) or not isinstance(row["part"], str) or not INI_PART.fullmatch(row["part"]) or
             not isinstance(row["key"], str) or not INI_KEY.fullmatch(row["key"]) or not isinstance(row["was"], str) or
             not re.fullmatch(r"([0-9a-f]{16})?", row["was"]) or not (ini_value(row["now"]) or (row["now"] is None and row["was"]))):
         raise SettingsError("it does not hold a changed line")
@@ -1919,7 +2036,7 @@ def clean_settings(raw, say=left_out):
         raw = dict(raw, nets=[dict(bm_net(), address=raw["bm"].get("server"), password=raw["bm"].get("password"))])
     if isinstance(raw.get("nets"), list):
         plain = [server_of(net) for net in raw["nets"] if isinstance(net, dict) and net.get("prefix") == 0]
-        raw = dict(raw, nets=[dict(net, prefix=0) if isinstance(net, dict) and server_of(net) in plain else net for net in raw["nets"]])
+        raw = dict(raw, nets=move_prefixes([dict(net, prefix=0) if isinstance(net, dict) and server_of(net) in plain else net for net in raw["nets"]], say))
     for part, put in (("nets", lambda item: put_net(out["nets"], item)), ("favs", lambda item: put_fav(out["favs"], out["nets"], item)),
                       ("tunes", lambda item: out["tunes"] + [clean_tune(item)]), ("edits", lambda item: (out["edits"] + [clean_edit(item)])[:EDITS_MAX])):
         if not isinstance(raw.get(part), list):
@@ -1930,6 +2047,8 @@ def clean_settings(raw, say=left_out):
                 out[part] = put(item)
             except SettingsError as exc:
                 say("one of the %s" % part, exc)
+    if not ysf_there(out):
+        out["nets"].append(ysf_net(False))
     names = [net["name"] for net in out["nets"]]
     out["favs"] = [fav for fav in out["favs"] if fav["net"] in names]
     out["tunes"] = out["tunes"][-TUNES_KEPT:]
@@ -1989,13 +2108,13 @@ def settings_missing(settings):
     if not settings["radio"]["id"]:
         out.append("your DMR ID")
     if not used_nets(settings):
-        need = next((net["name"] for net in settings["nets"] if net["on"]), "")
+        need = next((net["name"] for net in settings["nets"] if net["on"] and not is_ysf(net)), "")
         out.append("your %s hotspot password" % need if need else "a DMR network that is turned on")
     return out
 
 
 def used_nets(settings):
-    return [net for net in settings["nets"] if net["on"] and net["password"]]
+    return [net for net in settings["nets"] if net["on"] and net["password"] and (not is_ysf(net) or ysf_ready())]
 
 
 def net_links(settings):
@@ -2012,6 +2131,7 @@ def main_net(settings):
     return next((net["name"] for net, _names in net_links(settings) if not net["prefix"]), "")
 
 
+SIGNED_IN = ("ok", "warn")
 KEY_WAIT = 20
 KEY_LOCK = threading.Lock()
 KEYED = {"at": -1.0}
@@ -2057,7 +2177,7 @@ def held_nets(settings, calls):
 
 def signed_in(settings, name):
     seen = WATCH.refresh(settings["radio"]["limit"])
-    return next((row["state"] for row in net_states(settings, units_state(), seen) if row["name"] == name), "") == "ok"
+    return next((row["state"] for row in net_states(settings, units_state(), seen) if row["name"] == name), "") in SIGNED_IN
 
 
 def leave_net(settings, target):
@@ -2103,7 +2223,7 @@ def key_pick(pick):
         if (now["net"], now["tg"]) != (net, pick["tg"]):
             return 409, "The pick changed, so nothing was sent. Press Start again."
         state = next(row for row in net_states(settings, units_state(), seen) if row["name"] == net)
-        if state["state"] == "ok":
+        if state["state"] in SIGNED_IN:
             break
         if time.time() > end:
             return 409, "Nothing was sent: %s is not signed in yet. Try again when its dot is green." % net
@@ -2120,8 +2240,8 @@ def key_pick(pick):
         log_event("Start: the key-up could not be sent: %s" % exc, "err")
         return 500, "The key-up could not be sent: %s" % exc
     KEYED["at"] = (OFFS if pick["tg"] == OFF_TG else KEYS)[net] = time.time()
-    log_event("Start: keyed up on %s on %s from this page" % (tg_text(pick["tg"]), net))
-    return 200, "The disconnect is sent to %s." % net if pick["tg"] == OFF_TG else "Keyed up on %s on %s for you. Leave the handheld on TG 9 to hear it." % (tg_text(pick["tg"]), net)
+    log_event("Start: keyed up on %s on %s from this page" % (pick_text(pick["tg"], net), net))
+    return 200, "The disconnect is sent to %s." % net if pick["tg"] == OFF_TG else "Keyed up on %s on %s for you. Leave the handheld on TG 9 to hear it." % (pick_text(pick["tg"], net), net)
 
 
 def no_key(pick):
@@ -2129,7 +2249,7 @@ def no_key(pick):
         return 409, "Install the hotspot programs first, on the Radio tab."
     if not pick["tg"]:
         return 409, "Pick a talkgroup first."
-    if pick["tg"] == "9":
+    if pick["tg"] == "9" and pick["net"] != YSF_NAME:
         return 409, "Start can't be used for TG 9 itself. Key up once on the handheld."
     if units_state()[HOST_UNIT]["active"] != "active":
         return 409, "Transmit is off. Press Transmit on first."
@@ -2170,7 +2290,7 @@ def tune_cycle(body):
         leave_rest(rest)
         settings, now = settings_now(), WATCH.refresh(settings["radio"]["limit"])["now"]
         if now and now["way"] == "out" and held_off(settings, pick, now):
-            return 200, "%s on %s is connected. Someone is talking on it now." % (tg_text(pick["tg"]), pick["net"])
+            return 200, "%s on %s is connected. Someone is talking on it now." % (pick_text(pick["tg"], pick["net"]), pick["net"])
         return key_pick(pick)
     finally:
         KEY_LOCK.release()
@@ -2276,7 +2396,8 @@ def net_rules(net, names, tune, quiet):
     elif tune["net"] in names and tg:
         rows.append(("TGRewrite", "2,9,2,%s,1" % tg))
     if net["prefix"]:
-        return rows + [("TGRewrite", "2,%d000001,2,1,999999" % net["prefix"])]
+        rows.append(("TGRewrite", "2,%d000001,2,1,999999" % net["prefix"]))
+        return rows + ([("TGRewrite", "2,%d000000,2,%s,1" % (net["prefix"], OFF_TG))] if is_ysf(net) else [])
     return rows + [("PassAllTG", 2), ("PassAllPC", 2)]
 
 
@@ -2286,7 +2407,7 @@ def net_sections(settings):
     in_use = open_net(settings)
     for n, ((net, names), tag) in enumerate(zip(links, link_tags(links)), 1):
         host, _, port = net["address"].rpartition(":")
-        out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + net_rules(net, names, tune_now(settings), silent(settings) or in_use not in ["", *names]) +
+        out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + ([("Local", LINK_BACK)] if is_ysf(net) else []) + net_rules(net, names, tune_now(settings), silent(settings) or in_use not in ["", *names]) +
                     [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)]))
     return out
 
@@ -2313,9 +2434,48 @@ def gateway_sections(settings):
     ]
 
 
+def link_ids(settings):
+    r = settings["radio"]
+    found = ids_find(r["id"]) if _hc_meminfo().get("MemTotal", 0) >= ROOMY_MB else None
+    return IDS_PATH if found and found[0] == r["call"] else OWN_ID_PATH
+
+
+def ysf_sections(settings):
+    r = settings["radio"]
+    hz = freq_hz(settings)
+    return [
+        ("General", [("Callsign", r["call"]), ("Suffix", "ND"), ("Id", hotspot_id(settings)), ("RptAddress", "127.0.0.1"), ("RptPort", LINK_YSF),
+                     ("LocalAddress", "127.0.0.1"), ("LocalPort", YSF_UDP), ("WiresXCommandPassthrough", 0), ("Debug", 0), ("Daemon", 0)]),
+        ("Info", [("RXFrequency", hz), ("TXFrequency", hz), ("Power", 1), ("Latitude", "0.0"), ("Longitude", "0.0"), ("Height", 0),
+                  ("Name", "Hotspot"), ("Description", "DMR_1701_Gateway")]),
+        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        ("APRS", [("Enable", 0)]),
+        ("MQTT", [("Address", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", "ysf-gateway")]),
+        ("Network", [("InactivityTimeout", 0), ("Revert", 0), ("Debug", 0)]),
+        ("YSF Network", [("Enable", 1), ("Port", YSF_OUT), ("Hosts", ROOMS_JSON), ("ReloadTime", 0)]),
+        ("FCS Network", [("Enable", 0)]),
+        ("GPSD", [("Enable", 0)]),
+        ("Remote Commands", [("Enable", 0)]),
+    ]
+
+
+def link_sections(settings):
+    r = settings["radio"]
+    return [
+        ("YSF Network", [("Callsign", r["call"]), ("GatewayAddress", "127.0.0.1"), ("GatewayPort", YSF_UDP), ("LocalAddress", "127.0.0.1"),
+                         ("LocalPort", LINK_YSF), ("DT1", "1,34,97,95,43,3,17,0,0,0"), ("DT2", "0,0,0,0,108,32,28,32,3,8"), ("Daemon", 0), ("Debug", 0)]),
+        ("DMR Network", [("Id", r["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", LINK_BACK), ("LocalAddress", "127.0.0.1"),
+                         ("LocalPort", LINK_UDP), ("DefaultDstTG", 9), ("TGUnlink", OFF_TG), ("Debug", 0)]),
+        ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
+        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2YSF")]),
+    ]
+
+
 def ini_page(name, settings, port=None):
     if name == HOST_INI:
         return [(head, head, rows) for head, rows in host_sections(settings, port or _last_port())]
+    if name in YSF_INIS:
+        return [(head, head, rows) for head, rows in (ysf_sections if name == YSF_INI else link_sections)(settings)]
     nets = iter(net_links(settings))
     return [(head, NET_HEAD + server_of(next(nets)[0]) if head.startswith(NET_HEAD) else head, rows) for head, rows in gateway_sections(settings)]
 
@@ -2344,12 +2504,16 @@ def with_edits(name, page, edits):
     return [(head, rows) for head, _part, rows in parts if rows], used
 
 
+def ini_text(name, settings, port=None):
+    return INI_HEAD + _ini(with_edits(name, ini_page(name, settings, port), settings["edits"])[0])
+
+
 def mmdvm_ini(settings, port):
-    return INI_HEAD + _ini(with_edits(HOST_INI, ini_page(HOST_INI, settings, port), settings["edits"])[0])
+    return ini_text(HOST_INI, settings, port)
 
 
 def gateway_ini(settings):
-    return INI_HEAD + _ini(with_edits(NET_INI, ini_page(NET_INI, settings), settings["edits"])[0])
+    return ini_text(NET_INI, settings)
 
 
 def edits_known(settings):
@@ -2367,7 +2531,7 @@ def edits_now(settings):
     if not edits or settings_missing(settings):
         return edits
     held = edits_away(settings)
-    for name in (NET_INI, HOST_INI):
+    for name in (NET_INI, HOST_INI, *YSF_INIS):
         held = held + with_edits(name, ini_page(name, settings), edits)[1]
     return [edit for edit in edits if edit in held]
 
@@ -2435,6 +2599,7 @@ def line_diff(name, part, rows, typed):
 CONF_FILE = os.path.basename(CONF_PATH)
 FILE_MAX = 48000
 FILES = OrderedDict([(NET_INI, "The networks, their passwords and talkgroup rules"), (HOST_INI, "The radio: frequency, color code, power and time limit"),
+                     (YSF_INI, "The YSF rooms"), (LINK_INI, "DMR to YSF and back"),
                      (CONF_FILE, "This page's own settings, favorites and passwords")])
 
 
@@ -2444,7 +2609,7 @@ def file_text(name, settings):
     missing = settings_missing(settings)
     if missing:
         raise SettingsError("Add %s first. %s is written from your settings." % (_spell(missing), name))
-    return (gateway_ini(settings) if name == NET_INI else mmdvm_ini(settings, _last_port()))[len(INI_HEAD):]
+    return ini_text(name, settings)[len(INI_HEAD):]
 
 
 def file_changed(name, settings):
@@ -2454,7 +2619,7 @@ def file_changed(name, settings):
 def files_view():
     settings = settings_now()
     return {"ok": True, "files": [{"name": name, "about": about, "path": ini_path(name), "exists": os.path.isfile(ini_path(name)),
-                                   "changed": file_changed(name, settings)} for name, about in FILES.items()]}
+                                   "changed": file_changed(name, settings)} for name, about in FILES.items() if name not in YSF_INIS or ysf_wanted(settings)]}
 
 
 def file_view(name):
@@ -2524,15 +2689,14 @@ def program_path(key):
     return os.path.join(PROGRAM_DIR, "bin", PROGRAMS[key]["name"])
 
 
-def hotspot_units():
-    def unit(text, after, key, ini):
-        path = ini_path(ini)
-        return """%s
+def unit_text(text, key, ini, after=(), wants=(), more=""):
+    path = ini_path(ini)
+    return """%s
 [Unit]
 Description=%s
-After=network-online.target mosquitto.service%s
-Wants=network-online.target%s
-ConditionPathExists=%s
+After=%s
+Wants=%s
+%sConditionPathExists=%s
 StartLimitIntervalSec=0
 
 [Service]
@@ -2553,12 +2717,26 @@ StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
-""" % (UNIT_MARK, text, after, after, path, "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path,
-            program_path(key), ini)
+""" % (UNIT_MARK, text, " ".join(("network-online.target", "mosquitto.service", *after)), " ".join(("network-online.target", *wants)), more, path,
+       "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path, program_path(key), ini)
+
+
+def hotspot_units():
     return OrderedDict([
-        (NET_UNIT, unit("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "", "net", NET_INI)),
-        (HOST_UNIT, unit("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", " " + NET_UNIT, "host", HOST_INI)),
+        (NET_UNIT, unit_text("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "net", NET_INI, after=(LINK_UNIT,))),
+        (HOST_UNIT, unit_text("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", "host", HOST_INI, (NET_UNIT,), (NET_UNIT,))),
     ])
+
+
+def ysf_units():
+    return OrderedDict([
+        (YSF_UNIT, unit_text("YSFGateway: joins the YSF rooms (DMR_1701_Gateway)", "ysf", YSF_INI)),
+        (LINK_UNIT, unit_text("DMR2YSF: turns DMR into YSF and back (DMR_1701_Gateway)", "link", LINK_INI, (YSF_UNIT,), (YSF_UNIT,), "PartOf=%s\n" % YSF_UNIT)),
+    ])
+
+
+def our_units(names):
+    return [name for name in names if unit_owner(name) == "ours"]
 
 
 def unit_owner(name):
@@ -2575,7 +2753,7 @@ def unit_owner(name):
 
 
 def other_hotspot():
-    for name in (HOST_UNIT, NET_UNIT):
+    for name in HOTSPOT_UNITS:
         if unit_owner(name) == "other":
             return "Another program on this Pi already has a service called %s, so the hotspot programs can't be installed next to it." % name
     return ""
@@ -2686,10 +2864,59 @@ def write_hotspot_files(settings, port=None):
     write_net_file(settings)
 
 
+def ysf_files(settings):
+    return OrderedDict([(ini_path(name), ini_text(name, settings)) for name in YSF_INIS] +
+                       [(ROOMS_JSON, rooms_json(settings)), (OWN_ID_PATH, "%s\t%s\n" % (settings["radio"]["id"], settings["radio"]["call"]))])
+
+
+def ysf_old(settings):
+    if not ysf_used(settings):
+        return False
+    for path, text in ysf_files(settings).items():
+        try:
+            with open(path, encoding="utf-8") as fh:
+                if fh.read() != text:
+                    return True
+        except OSError:
+            return True
+    return False
+
+
+def write_ysf_files(settings):
+    make_config_dir()
+    os.makedirs(STATE_DIR, mode=0o711, exist_ok=True)
+    for path, text in ysf_files(settings).items():
+        atomic_write(path, text, mode=0o600 if path.endswith(".ini") else 0o644, skip_same=True)
+
+
+def ysf_run(settings, force=False):
+    ours = our_units(YSF_UNITS)
+    if not ysf_used(settings):
+        if ours and os.path.exists(ini_path(LINK_INI)):
+            _systemctl("disable", "--now", *ours)
+            drop_files([ini_path(name) for name in YSF_INIS])
+        return
+    if not force and not ysf_old(settings):
+        return
+    write_ysf_files(settings)
+    for verb in ("enable", "restart"):
+        done = _systemctl(verb, *YSF_UNITS)
+        if done.returncode != 0:
+            log_event("The YSF programs could not be started: %s" % _why(done), "err")
+            return
+
+
 def drop_hotspot_files():
+    return drop_files(hotspot_files())
+
+
+def hotspot_files():
+    return [ini_path(name) for name in (HOST_INI, NET_INI, *YSF_INIS)] + [ROOMS_JSON, OWN_ID_PATH]
+
+
+def drop_files(paths):
     gone = []
-    for name in (HOST_INI, NET_INI):
-        path = ini_path(name)
+    for path in paths:
         try:
             os.remove(path)
             gone.append(path)
@@ -2713,17 +2940,37 @@ def edits_id(prog):
     return "-" + hashlib.sha256(repr(prog["edits"]).encode()).hexdigest()[:8] if "edits" in prog else ""
 
 
+def ysf_wanted(settings):
+    return bool(ysf_there(settings) and ysf_there(settings)["on"])
+
+
+def keys_wanted(settings):
+    return HOTSPOT_KEYS + (YSF_KEYS if ysf_wanted(settings) else ())
+
+
 def old_programs(job):
     return [prog["name"] for key, prog in PROGRAMS.items()
-            if job["commits"].get(key) and job["commits"][key] != prog["commit"] + edits_id(prog) and os.path.isfile(program_path(key))]
+            if key in keys_wanted(settings_now()) and job["commits"].get(key) and job["commits"][key] != prog["commit"] + edits_id(prog) and os.path.isfile(program_path(key))]
 
 
 def programs_ready():
-    return all(os.path.isfile(program_path(key)) for key in PROGRAMS)
+    return all(os.path.isfile(program_path(key)) for key in HOTSPOT_KEYS)
 
 
 def hotspot_complete():
-    return programs_ready() and all(unit_owner(name) == "ours" for name in (HOST_UNIT, NET_UNIT))
+    return programs_ready() and all(unit_owner(name) == "ours" for name in HOTSPOT_UNITS)
+
+
+def ysf_ready():
+    return all(os.path.isfile(program_path(key)) for key in YSF_KEYS) and all(unit_owner(name) == "ours" for name in YSF_UNITS)
+
+
+def ysf_used(settings):
+    return ysf_wanted(settings) and ysf_ready()
+
+
+def ysf_missing(settings):
+    return ysf_wanted(settings) and hotspot_complete() and not ysf_ready()
 
 
 def file_old(name, text):
@@ -2734,13 +2981,15 @@ def file_old(name, text):
         return False
 
 
-def networks_restart():
+def networks_restart(rooms=True):
     with HOTSPOT_LOCK:
         settings, port = settings_now(), _last_port()
         both = file_old(HOST_INI, mmdvm_ini(settings, port))
         if both:
             write_host_file(settings, port)
         write_net_file(settings)
+        if rooms:
+            ysf_run(settings)
         done = _systemctl("restart", NET_UNIT)
         if both and done.returncode == 0:
             done = _systemctl("try-restart", HOST_UNIT)
@@ -2752,6 +3001,7 @@ def hotspot_start(settings, say=None):
     dvs_off(say or (lambda text: log_event(text, "warn")))
     with HOTSPOT_LOCK:
         write_hotspot_files(settings)
+        ysf_run(settings, True)
         for verb in ("enable", "restart"):
             done = _systemctl(verb, NET_UNIT, HOST_UNIT)
             if done.returncode != 0:
@@ -2812,7 +3062,7 @@ def job_leftovers(job):
     pieces = os.path.isdir(BUILD_DIR) or (bool(job["action"]) and not job["ok"])
     if hotspot_complete():
         return pieces
-    return pieces or os.path.isdir(PROGRAM_DIR) or any(unit_owner(name) == "ours" for name in (HOST_UNIT, NET_UNIT))
+    return pieces or os.path.isdir(PROGRAM_DIR) or bool(our_units(HOTSPOT_UNITS + YSF_UNITS))
 
 
 def step_log(key):
@@ -2839,7 +3089,10 @@ def job_progress(job):
 
 def job_steps(job, radio, units):
     out = []
+    ysf = ysf_wanted(settings_now())
     for key, (name, note) in STEPS.items():
+        if key in YSF_KEYS and not ysf:
+            continue
         state = job["steps"].get(key, "")
         if job["running"] and state == "run":
             pass
@@ -2854,7 +3107,7 @@ def job_steps(job, radio, units):
         elif key == "tools" and hotspot_complete() and state not in ("fail", "stop"):
             state = "ok"
         elif key == "boot":
-            on = [units.get(name, {}).get("enabled") for name in (HOST_UNIT, NET_UNIT)]
+            on = [units.get(name, {}).get("enabled") for name in HOTSPOT_UNITS + (YSF_UNITS if ysf else ())]
             if hotspot_complete() and all(on):
                 state = "ok"
             elif hotspot_complete() and state not in ("fail", "stop"):
@@ -2910,7 +3163,7 @@ def job_start(action):
                 return 409, why
             if action == "install" and hotspot_complete():
                 return 409, "The hotspot programs are already installed."
-            if action == "update" and not (hotspot_complete() and old_programs(job)):
+            if action == "update" and not (hotspot_complete() and (old_programs(job) or ysf_missing(settings_now()))):
                 return 409, "There is nothing to update."
         new = dict(_job_blank(), action=action, running=True, started=time.time(),
                    commits=job["commits"], versions=job["versions"])
@@ -3352,11 +3605,11 @@ def edit_source(job, prog, src):
             with os.fdopen(os.open(os.path.join(src, name), os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
     except (OSError, ValueError) as exc:
-        job.say("%s is built as it is (%s). Changing the talkgroup takes 10 seconds longer, "
-                "and a server name that is not found stops all the networks." % (prog["name"], exc))
+        if "lack" not in prog:
+            raise JobError("%s can't be built: %s." % (prog["name"], exc))
+        job.say("%s is built as it is (%s). %s" % (prog["name"], exc, prog["lack"]))
         return
-    job.say("Changed %s: it signs in at once after a talkgroup change, and a server name that is not found "
-            "no longer stops the other networks." % " and ".join(texts))
+    job.say("Changed %s: %s." % (" and ".join(texts), prog["fix"]))
 
 
 def put_program(made, path, owner):
@@ -3400,20 +3653,21 @@ def step_build(job, key):
     commit = job.read(["git", "-C", src, "rev-parse", "HEAD"], builder=True)[1].strip()
     if not re.match(r"^[0-9a-f]{40}$", commit) or (prog["commit"] and commit != prog["commit"]):
         raise JobError("The download of %s is not the version that was asked for." % prog["name"])
+    folder = os.path.join(src, prog.get("folder", ""))
     if "edits" in prog:
-        edit_source(job, prog, src)
+        edit_source(job, prog, folder)
     jobs = build_jobs()
-    make = ["make", "-C", src, "--no-print-directory", "-j%d" % jobs, *prog["make"]]
+    make = ["make", "-C", folder.rstrip("/"), "--no-print-directory", "-j%d" % jobs, *prog["make"]]
     files = job.read([*make, "-n"], builder=True)[1].count(" -c ")
     job.say("Building %s %s, %d at a time." % (prog["name"], commit[:7], jobs))
     if job.run(make, builder=True, timeout=4 * 3600, meter=MakeProgress(files) if files else None, stall=BUILD_STALL_SEC) != 0:
         if re.search(r"\bKilled\b|out of memory|virtual memory exhausted", _job_log(job.path)[-6000:]):
             raise JobError("The Pi ran out of memory while building %s. Stop other programs, then try again." % prog["name"])
         raise JobError("%s did not build. The output says why." % prog["name"])
-    made = os.path.join(src, prog["name"])
+    made = os.path.join(folder, prog["name"])
     if os.path.islink(made) or not os.path.isfile(made):
         raise JobError("The build of %s made no program." % prog["name"])
-    code, said, why = job.read([made, "-v"], builder=True, cwd=src)
+    code, said, why = job.read([made, "-v"], builder=True, cwd=folder)
     if code < 0 or code in (126, 127):
         job.write(why.strip())
         raise JobError("%s was built but does not run on this Pi." % prog["name"])
@@ -3431,13 +3685,16 @@ def step_boot(job):
     why = other_hotspot()
     if why:
         raise JobError(why)
-    for name, text in hotspot_units().items():
+    settings = load_settings()
+    units = hotspot_units()
+    if ysf_wanted(settings):
+        units.update(ysf_units())
+    for name, text in units.items():
         atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
         job.say("Wrote %s" % os.path.join(UNIT_DIR, name))
     done = _systemctl("daemon-reload")
     if done.returncode != 0:
         raise JobError("systemd could not read the new services: " + _why(done))
-    settings = load_settings()
     if settings_missing(settings):
         job.mark("boot", "wait")
         return
@@ -3464,10 +3721,12 @@ def hotspot_job(action):
         radio = find_radio()
         job.mark("radio", "ok" if radio else "wait")
         job.say("Radio: %s" % (radio["port"] if radio else "not found. It can be plugged in later."))
-        for key, step in (("tools", step_tools), ("host", lambda j: step_build(j, "host")),
-                          ("net", lambda j: step_build(j, "net")), ("boot", step_boot)):
+        for key in ("tools", *keys_wanted(load_settings()), "boot"):
             job.begin(key)
-            step(job)
+            if key in PROGRAMS:
+                step_build(job, key)
+            else:
+                (step_tools if key == "tools" else step_boot)(job)
             if job.state["steps"][key] == "run":
                 job.mark(key, "ok")
         shutil.rmtree(BUILD_DIR, ignore_errors=True)
@@ -3487,9 +3746,13 @@ def hotspot_job(action):
 
 
 def hotspot_pieces():
-    return ([name for name in (HOST_UNIT, NET_UNIT) if unit_owner(name) == "ours"],
+    return (our_units(HOTSPOT_UNITS + YSF_UNITS),
             [path for path in (PROGRAM_DIR, BUILD_DIR) if os.path.isdir(path)],
-            [path for path in (ini_path(HOST_INI), ini_path(NET_INI)) if os.path.exists(path)])
+            [path for path in hotspot_files() if os.path.exists(path)])
+
+
+def ysf_half():
+    return [] if ysf_ready() else [path for path in map(program_path, YSF_KEYS) if os.path.isfile(path)]
 
 
 def remove_hotspot(say):
@@ -3516,7 +3779,7 @@ def reset_plan():
     keep = ["Your settings, networks and favorites", "The Debian packages"]
     if hotspot_complete():
         ours, files = [], []
-        folders = [path for path in folders if path == BUILD_DIR]
+        folders = [path for path in folders if path == BUILD_DIR] + ysf_half()
         keep.insert(0, "The installed programs and their services")
     gone = [os.path.join(UNIT_DIR, name) for name in ours] + folders + files
     if not hotspot_complete() and dvs_kept():
@@ -3529,6 +3792,8 @@ def hotspot_reset(job):
         if os.path.isdir(BUILD_DIR):
             shutil.rmtree(BUILD_DIR)
             job.say("Removed %s" % BUILD_DIR)
+        for path in drop_files(ysf_half()):
+            job.say("Removed %s" % path)
         job.say("The installed programs were left alone.")
     else:
         remove_hotspot(job.say)
@@ -3615,13 +3880,18 @@ def svc_classify(kv, now_mono):
 SVC_TONES = {"on": "ok", "warn": "warn", "fail": "bad", "off": "off"}
 
 
+def shown_units():
+    return HOTSPOT_UNITS + tuple(our_units(YSF_UNITS)) + (SERVICE_NAME,)
+
+
 def units_state():
     out = {}
-    info = svc_unit_info(UNITS, lambda args: _run(["systemctl", *args]))
+    names = shown_units()
+    info = svc_unit_info(names, lambda args: _run(["systemctl", *args]))
     now = time.clock_gettime(time.CLOCK_MONOTONIC)
-    for name in UNITS:
+    for name in names:
         kv = info.get(name, {})
-        if kv.get("ActiveState") == "failed" and name in (HOST_UNIT, NET_UNIT):
+        if kv.get("ActiveState") == "failed" and name != SERVICE_NAME:
             kv = dict(kv, ActiveState="inactive")
         state, text, found = svc_classify(kv, now)
         active = kv.get("ActiveState", "")
@@ -3630,6 +3900,9 @@ def units_state():
     return out
 
 
+YSF_HEARD_RE = re.compile(r"Received YSF Header: Src: ([A-Za-z0-9]\S{2,9})\s")
+YSF_CALL_RE = re.compile(r"(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"")
+YSF_NEAR = 5
 STAMP_RE = re.compile(r"^([DMIWEF]): \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ")
 CALL_START_RE = re.compile(r"DMR Slot \d, received (RF|network) (?:voice header|late entry) from (\S+) to (TG )?(\w+)")
 CALL_END_RE = re.compile(r"DMR Slot \d, (?:received )?(RF|network) (?:end of voice transmission|voice transmission lost|"
@@ -3696,6 +3969,9 @@ class Watch:
         self.last = None
         self.error = None
         self.nets = {}
+        self.room = None
+        self.called = ("", "")
+        self.heard = ("", 0)
         self.drops = {}
         self.net_since = 0
         self.calls = deque(maxlen=CALLS_KEPT)
@@ -3719,6 +3995,8 @@ class Watch:
         said = text[found.end():] if found else text
         if unit == NET_UNIT:
             self.feed_net(ts, said)
+        elif unit in YSF_UNITS:
+            self.feed_ysf(ts, said)
         elif unit == HOST_UNIT:
             self.feed_host(ts, level, said)
 
@@ -3736,6 +4014,26 @@ class Watch:
                 if not was or (state, shown) != (was["state"], was["text"]):
                     self.nets[name] = {"state": state, "text": shown, "since": ts}
                 return
+
+    def feed_ysf(self, ts, said):
+        found = YSF_HEARD_RE.match(said)
+        if found:
+            self.heard = (found.group(1), ts)
+            return
+        found = YSF_CALL_RE.match(said)
+        if found:
+            row = room_find(str(int(found.group(1))))
+            self.called = (found.group(2), row[1] if row else found.group(2))
+            self.room = {"state": "warn", "text": "Calling %s" % self.called[1], "since": ts}
+        elif said.startswith("Linked to "):
+            name = said[10:60].strip()
+            self.room = {"state": "ok", "text": "Linked to %s" % (self.called[1] if name == self.called[0] else name), "since": ts}
+        elif said.startswith("Link has failed"):
+            self.room = {"state": "warn", "text": "The room does not answer. It is called again every 2 minutes.", "since": ts}
+        elif said.startswith("Trying to find non existent YSF reflector"):
+            self.room = {"state": "warn", "text": "Room %s is not loaded. Pick it on the Gateway tab." % said.split()[-1][:6], "since": ts}
+        elif said.startswith(("Disconnect", "YSFGateway-")):
+            self.room = None
 
     def feed_host(self, ts, level, said):
         if level in ("E", "F"):
@@ -3755,6 +4053,8 @@ class Watch:
         if found:
             self.now = {"way": "in" if found.group(1) == "RF" else "out", "from": found.group(2)[:20],
                         "to": ("TG " if found.group(3) else "") + found.group(4), "at": ts}
+            if self.now["way"] == "out" and 0 <= ts - self.heard[1] < YSF_NEAR:
+                self.now["ysf"] = self.heard[0]
             return
         found = CALL_END_RE.search(said)
         if not found:
@@ -3774,12 +4074,14 @@ class Watch:
         loss = LOSS_RE.search(rest)
         self.last = {"way": way, "from": was["from"] if was else "", "to": was["to"] if was else "", "secs": secs,
                      "at": was["at"] if was else ts - secs, "loss": float(loss.group(1)) if loss else None, "cut": way == "in" and "voice transmission lost" in said}
+        if was and "ysf" in was:
+            self.last["ysf"] = was["ysf"]
         self.calls.append(self.last)
         if self.now and self.now["way"] == way:
             self.now = None
 
     def read(self, args):
-        rows = journal_rows((HOST_UNIT, NET_UNIT), args)
+        rows = journal_rows(HOTSPOT_UNITS + YSF_UNITS, args)
         for unit, ts, said, cursor in rows or ():
             self.cursor = cursor or self.cursor
             if said:
@@ -3794,7 +4096,8 @@ class Watch:
             self.empty_at = min(self.empty_at, int(now))
             self.read(["--since=@%d" % self.empty_at])
             return
-        for words, count in (("protocol version:", 1), ("DMRGateway-.* is starting|Logged into the master", 40)):
+        for words, count in (("protocol version:", 1), ("DMRGateway-.* is starting|Logged into the master", 40),
+                             ("YSFGateway-.* is starting|^[MW]: [-0-9]+ [:.0-9]+ (Linked to |Link has|Connect to |Disconnect |.re-.connection)", 4)):
             self.read(["-b", "-n", str(count), "-g", words])
         self.cursor = ""
         if self.read(["-n", "4000"]):
@@ -3816,6 +4119,7 @@ class Watch:
             return {"firmware": self.firmware, "ready": self.ready, "now": dict(self.now) if self.now else None,
                     "last": dict(self.last) if self.last else None, "error": dict(self.error) if self.error else None,
                     "nets": {name: dict(net) for name, net in self.nets.items()}, "drops": {name: list(at) for name, at in self.drops.items()}, "net_since": self.net_since,
+                    "room": dict(self.room) if self.room else None,
                     "calls": [dict(call) for call in self.calls], "today": dict(self.today)}
 
 
@@ -3826,13 +4130,16 @@ def _spell(items):
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
+YSF_BUILD = "Its two programs are not built yet. Press Update on the Radio tab."
+
+
 def next_step(settings, job, complete, radio, units, blocked):
     if blocked and not complete:
         return blocked
     if job["running"]:
         return "The install is running. You can close this page." if job["action"] != "reset" else "Resetting."
     if not complete:
-        return "Press Install on the Radio tab to build the two hotspot programs."
+        return "Press Install on the Radio tab to build the hotspot programs."
     missing = settings_missing(settings)
     if missing:
         where = "" if used_nets(settings) else " The network's password goes on the Edit tab."
@@ -3862,7 +4169,10 @@ def host_state(complete, radio, units, seen):
 
 def spot(settings, net, tg):
     names = [net] + next((names for _net, names in net_links(settings) if net in names), [])
-    return {"net": net, "tg": tg, "name": next((f["label"] for name in names for f in settings["favs"] if (f["net"], f["num"]) == (name, tg)), "")}
+    name = next((f["label"] for name in names for f in settings["favs"] if (f["net"], f["num"]) == (name, tg)), "")
+    if not name and net == YSF_NAME:
+        name = (room_find(tg) or ("", ""))[1]
+    return {"net": net, "tg": tg, "name": name}
 
 
 def place(settings, to, at):
@@ -3876,8 +4186,8 @@ def place(settings, to, at):
     if num.isdigit():
         prefix, rest = divmod(int(num), 1000000)
         for net, _names in net_links(settings):
-            if prefix and rest and net["prefix"] == prefix:
-                return spot(settings, net["name"], str(rest))
+            if prefix and net["prefix"] == prefix and (rest or is_ysf(net)):
+                return spot(settings, net["name"], str(rest or OFF_TG))
     return spot(settings, main, num)
 
 
@@ -3891,6 +4201,12 @@ def tune_view(settings, calls):
     keyed = [call for call in calls if call["way"] == "in" and call["to"]]
     out["keyed"] = {"on": tg_text(keyed[-1]["to"] + "#") if keyed[-1]["to"].isdigit() else keyed[-1]["to"], "at": keyed[-1]["at"]} if keyed else None
     return out
+
+
+def room_state(units, seen, now):
+    if units.get(YSF_UNIT, {}).get("active") in ("inactive", "failed"):
+        return {"state": "bad", "text": "YSFGateway is not running. Restart it on the System tab.", "since": 0}
+    return seen["room"] or dict(now, text="Ready, no room linked")
 
 
 def lost_call(calls):
@@ -3911,12 +4227,16 @@ def net_states(settings, units, seen, old=False):
             now = {"state": "off", "text": "Off", "since": 0}
         elif not net["password"]:
             now = {"state": "wait", "text": "Needs its password", "since": 0}
+        elif is_ysf(net) and not ysf_ready():
+            now = {"state": "wait", "text": YSF_BUILD if hotspot_complete() else "Not installed yet", "since": 0}
         elif active in (None, "", "inactive") or (active != "active" and (not now or now["state"] != "bad")):
             now = {"state": "off", "text": "Stopped", "since": 0}
         elif len([at for at in seen["drops"].get(tags.get(net["name"]), []) if time.time() - at < DROPS_SEC]) >= DROPS_TOLD:
             now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
         elif now and now["text"] == NAME_SAYS:
             now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(links) < 2 else NAME_OLD if old else NAME_NEW))
+        elif is_ysf(net) and now and now["state"] == "ok":
+            now = room_state(units, seen, now)
         out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags,
                         quiet=net["name"] in tags and (silent(settings) or in_use not in ["", *mates[net["name"]]]),
                         shares=mates[net["name"]][0] if net["name"] in tags and mates[net["name"]][0] != net["name"] else ""))
@@ -3924,7 +4244,7 @@ def net_states(settings, units, seen, old=False):
 
 
 def lists_mark(settings):
-    return line_mark(json.dumps([settings["nets"], settings["favs"], hosts_mark()], sort_keys=True))
+    return line_mark(json.dumps([settings["nets"], settings["favs"], hosts_mark(), file_stamp(ROOMS_PATH), ysf_ready()], sort_keys=True))
 
 
 def status_view():
@@ -3939,13 +4259,16 @@ def status_view():
         seen["now"] = None
     note = dvs_note(running)
     old = old_programs(job) if complete else []
-    update = UPDATE_SAYS % _spell(old) if old and not job["running"] else ""
+    update = "" if job["running"] else UPDATE_SAYS % _spell(old) if old else "%s: %s" % (YSF_NAME, YSF_BUILD) if ysf_missing(settings) else ""
     tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
             call["place"] = place(settings, call["to"], call["at"])
             if settings["radio"]["call"] and call["from"] == settings["radio"]["id"]:
                 call["from"] = settings["radio"]["call"]
+            heard = call.pop("ysf", "")
+            if heard and call["place"]["net"] == YSF_NAME and call["from"].isdigit() and int(call["from"]) <= ROOM_MAX:
+                call["from"] = heard
             ids_name(call)
     return {
         "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()), "lists": lists_mark(settings),
@@ -3965,9 +4288,9 @@ def status_view():
 def settings_view():
     settings = settings_now()
     return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
-            "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"])) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
-            "favs": settings["favs"], "known": [list(row) for row in NET_HINTS], "prefix": free_prefix(settings["nets"]),
-            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS), "hosts": hosts_now(),
+            "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), ysf=is_ysf(net), ready=not is_ysf(net) or ysf_ready()) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
+            "favs": settings["favs"], "known": [[name, list(servers)] for name, servers in NET_HINTS], "most": MOST_USE, "prefix": free_prefix(settings["nets"]),
+            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "ysf": YSF_NAME, "rooms": len(rooms_now()), "kept": {"tgif": TGIF_PREFIX, "ysf": YSF_PREFIX},
             "installed": hotspot_complete(), "lists": lists_mark(settings)}
 
 
@@ -3994,13 +4317,13 @@ def hotspot_apply(old, said="Saved.", whole=False):
     if (whole or missing) and job_now()["running"]:
         return 200, said + " The running install uses the new settings."
     if missing:
-        done = _systemctl("disable", "--now", HOST_UNIT, NET_UNIT)
+        done = _systemctl("disable", "--now", HOST_UNIT, NET_UNIT, *our_units(YSF_UNITS))
         drop_hotspot_files()
         if done.returncode != 0:
             return 500, "Saved, but the hotspot could not be stopped: " + _why(done)
         return 200, "%s The hotspot is off until you add %s." % (said, _spell(missing))
     port = _last_port()
-    if not whole and gateway_ini(old) == gateway_ini(new) and mmdvm_ini(old, port) == mmdvm_ini(new, port):
+    if not whole and all(ini_text(name, old, port) == ini_text(name, new, port) for name in (NET_INI, HOST_INI, *(YSF_INIS if ysf_used(new) else ()))):
         return 200, said
     bad = hotspot_start(new) if whole else networks_restart()
     if bad:
@@ -4021,8 +4344,25 @@ def save_settings(body):
     return hotspot_apply(old, whole=True)
 
 
+def ysf_switch(on):
+    if not isinstance(on, bool):
+        raise SettingsError("Turn %s on or off." % YSF_NAME)
+    old = change_settings(lambda new: ysf_there(new).update(on=on))
+    log_event("%s: turned %s" % (YSF_NAME, "on" if on else "off"))
+    said = "%s is %s." % (YSF_NAME, "on" if on else "off")
+    if on and not rooms_now() and ids_start(("rooms",))[0] == 200:
+        said += " The room list is on its way."
+    if on and ysf_missing(settings_now()):
+        said += " " + YSF_BUILD
+    return hotspot_apply(old, said)
+
+
 def save_net(body):
     action, was = body.get("action"), _text(body.get("was"), 24)
+    if was == YSF_NAME:
+        if action != "save" or not isinstance(body.get("net"), dict):
+            raise SettingsError("%s is turned on and off on its own card." % YSF_NAME)
+        return ysf_switch(body["net"].get("on"))
     said = {"save": "Saved.", "remove": "Removed %s and its favorites." % was, "forget": "Forgot the password for %s." % was}
     if action not in said:
         raise SettingsError("Pick Save, Forget password or Remove.")
@@ -4030,9 +4370,9 @@ def save_net(body):
     def edit(new):
         old = find_net(new["nets"], was)
         if action == "save":
-            at = new["nets"].index(old) if old else -1
-            new["nets"] = put_net(new["nets"], body.get("net"), was)
-            net = new["nets"][at]
+            before = new["nets"]
+            new["nets"] = put_net(before, body.get("net"), was)
+            net = new["nets"][before.index(old)] if old else fresh_net(before, new["nets"])
             if old is None and not net["password"]:
                 raise SettingsError("Type the hotspot password for %s." % net["name"])
             if old and old["node"]:
@@ -4059,6 +4399,11 @@ def save_net(body):
     return hotspot_apply(old, said[action])
 
 
+def fresh_net(before, nets):
+    names = [net["name"] for net in before]
+    return next(net for net in nets if net["name"] not in names)
+
+
 def by_network(favs, nets):
     order = [net["name"] for net in nets]
     return sorted(favs, key=lambda fav: order.index(fav["net"]))
@@ -4079,7 +4424,7 @@ def save_favs(body):
             if fresh:
                 num = favs[-1]["num"]
                 note = tg_note(find_net(new["nets"], favs[-1]["net"]), check_tg(row["num"]), num)
-                notes.extend(["Saved as %s. %s" % (tg_text(num), note)] if note else [])
+                notes.extend(["Saved as %s. %s" % (pick_text(num, favs[-1]["net"]), note)] if note else [])
         new["favs"] = by_network(favs, new["nets"])
     change_settings(edit)
     return 200, " ".join(notes[:3]) or "Saved."
@@ -4111,6 +4456,10 @@ def node_nets(text):
     return out
 
 
+def stands_in(net, source):
+    return server_of(net) == server_of(source) and (is_bm(net) or not net["password"])
+
+
 def merge_node(new, text):
     skip = [name.lower() for name in new["node_skip"]]
     added, changed, left, taken = [], [], [], []
@@ -4122,14 +4471,14 @@ def merge_node(new, text):
             continue
         mine = next((net for net in new["nets"] if net["node"].lower() == name.lower()), None)
         if mine is None:
-            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if is_bm(net) and is_bm(source) and not net["node"] and net["name"] not in taken), None)
+            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if stands_in(net, source) and not net["node"] and net["name"] not in taken), None)
             if mine:
                 taken.append(mine["name"])
             if mine and (mine["node"] or mine["password"]):
                 continue
         try:
             if mine is None:
-                new["nets"] = put_net(new["nets"], dict(source, prefix=free_prefix(new["nets"]), node=name))
+                new["nets"] = put_net(new["nets"], dict(source, prefix=free_prefix(new["nets"], source), node=name))
                 added.append(name)
             elif (mine["node"], mine["address"], mine["password"]) != (name, source["address"].lower(), source["password"]):
                 for net in new["nets"]:
@@ -4178,10 +4527,10 @@ def node_sync(force=False):
 
 def import_net(nets, source, taken):
     mine = next((net for net in nets if net["node"].lower() == source["name"].lower()), None) or find_net(nets, source["name"]) or \
-        next((net for net in nets if is_bm(net) and is_bm(source) and net["name"] not in taken and net["node"] not in taken), None)
+        next((net for net in nets if stands_in(net, source) and net["name"] not in taken and net["node"] not in taken), None)
     if mine is None:
-        nets = put_net(nets, dict(source, prefix=free_prefix(nets)))
-        return nets, nets[-1]["name"], True
+        before, nets = nets, put_net(nets, dict(source, prefix=free_prefix(nets, source)))
+        return nets, fresh_net(before, nets)["name"], True
     if source["password"] and not mine["password"]:
         nets = put_net(nets, dict(mine, password=source["password"], address=source["address"]), mine["name"])
     return nets, mine["name"], False
@@ -4264,15 +4613,19 @@ def tune(body):
         net = find_net(new["nets"], name)
         if net is None:
             raise SettingsError("Pick the network from the list.")
+        if is_ysf(net) and net["on"] and not ysf_ready():
+            raise SettingsError("%s: %s" % (YSF_NAME, YSF_BUILD))
         if net not in used_nets(new):
             raise SettingsError("%s %s on the Edit tab first." % ("Type the password for" if net["on"] else "Turn on", net["name"]))
         tg = net_tg(net, typed)
+        if is_ysf(net) and tg != OFF_TG and not room_find(check_room(tg)):
+            raise SettingsError("%s is not in the room list." % pick_text(tg, YSF_NAME) if rooms_now() else NO_ROOMS)
         note = tg_note(net, typed, tg)
         new["tunes"] = (new["tunes"] + [{"net": net["name"], "tg": tg, "at": time.time()}])[-TUNES_KEPT:]
         new["open"] = "" if tg == OFF_TG else net["name"]
     old = change_settings(edit)
-    log_event("Talkgroup: %s on %s" % (tg_text(tg), name))
-    return hotspot_apply(old, "This Pi is silent now. Press Start, or key up once on TG 9, to tell %s too." % name if tg == OFF_TG else "%s is picked. %sPress Start, or key up once on TG 9, to start it." % (tg_text(tg), note and note + " "))
+    log_event("Talkgroup: %s on %s" % (pick_text(tg, name), name))
+    return hotspot_apply(old, "This Pi is silent now. Press Start, or key up once on TG 9, to tell %s too." % name if tg == OFF_TG else "%s is picked. %sPress Start, or key up once on TG 9, to start it." % (pick_text(tg, name), note and note + " "))
 
 
 def keep_port():
@@ -4322,16 +4675,28 @@ def keep_net():
         WATCH.hurry()
         if in_a_call(settings, WATCH.refresh(limit)["now"]):
             return False
-        bad = networks_restart()
+        bad = networks_restart(rooms=False)
     if bad:
         log_event("The networks could not be restarted: %s" % bad, "err")
+    return True
+
+
+def keep_rooms():
+    settings = settings_now()
+    if settings_missing(settings) or job_now()["running"] or not ysf_old(settings):
+        return False
+    seen = WATCH.refresh(settings["radio"]["limit"])
+    if seen["room"] or seen["now"]:
+        return False
+    with HOTSPOT_LOCK:
+        ysf_run(settings_now())
     return True
 
 
 def keeper_loop():
     beat, said = 0, {}
     while True:
-        for what, check, every in (("Network in use", keep_net, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("User IDs", ids_keep, 100)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("YSF rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
             if beat % every:
                 continue
             try:
@@ -4345,7 +4710,7 @@ def keeper_loop():
         time.sleep(KEEP_SEC)
 
 
-SERVICE_ACTIONS = {HOST_UNIT: ("start", "restart", "stop"), NET_UNIT: ("start", "restart", "stop"), SERVICE_NAME: ("restart",)}
+SERVICE_ACTIONS = dict({unit: ("start", "restart", "stop") for unit in HOTSPOT_UNITS + YSF_UNITS}, **{SERVICE_NAME: ("restart",)})
 
 
 def service_action(unit, action):
@@ -4361,11 +4726,13 @@ def service_action(unit, action):
         missing = settings_missing(settings_now())
         if missing:
             return 409, "Add %s first." % _spell(missing)
+        if unit in YSF_UNITS and not ysf_used(settings_now()):
+            return 409, "Turn %s on first, on the Edit tab." % YSF_NAME
         if unit == HOST_UNIT:
             dvs_off(lambda text: log_event(text, "warn"))
     with HOTSPOT_LOCK:
         if action != "stop":
-            (write_host_file if unit == HOST_UNIT else write_net_file)(settings_now())
+            (write_host_file if unit == HOST_UNIT else write_net_file if unit == NET_UNIT else write_ysf_files)(settings_now())
         done = _systemctl(action, unit)
     log_event("%s: %s" % (unit, action))
     if done.returncode != 0:
@@ -4616,9 +4983,9 @@ def system_view():
     mem = _hc_meminfo()
     disk = shutil.disk_usage("/")
     units = units_state()
-    about = {HOST_UNIT: "Runs the radio", NET_UNIT: "Joins the DMR networks", SERVICE_NAME: "This page"}
+    about = {HOST_UNIT: "Runs the radio", NET_UNIT: "Joins the DMR networks", YSF_UNIT: "Joins the YSF rooms", LINK_UNIT: "Turns DMR into YSF and back", SERVICE_NAME: "This page"}
     rows = []
-    for name in UNITS:
+    for name in units:
         rows.append(dict(units[name], unit=name, name=name.split(".")[0], about=about[name], actions=list(SERVICE_ACTIONS[name])))
     load = read_sys("/proc/loadavg").split()
     return {"ok": True, "cpu": cpu_percent(), "load": load[0] if load else "", "temp": pi_read_temp(), "supply": supply_note(),
@@ -4626,11 +4993,11 @@ def system_view():
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
-                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings)]},
+                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings) if not is_ysf(net)]},
             "sd": sd_state(), "update": update_view()}
 
 
-LOG_VIEWS = {"radio": HOST_UNIT, "networks": NET_UNIT}
+LOG_VIEWS = {"radio": (HOST_UNIT,), "networks": (NET_UNIT,), "ysf": YSF_UNITS}
 
 
 def log_all():
@@ -4640,19 +5007,19 @@ def log_all():
     rows = ["%s %s, %s, system up %d minutes" % (APP_NAME, VERSION, time.strftime("%Y-%m-%d %H:%M:%S"), s["up"] // 60),
             "Hotspot: %s" % ". ".join(text for text in (s["host"]["text"], s["host"].get("note")) if text),
             "Radio: %s" % ("%s, %s" % (s["radio"]["dev"], s["firmware"] or "firmware not known yet") if s["radio"] else "not plugged in"),
-            "TG 9 is %s" % ("%s on %s, picked at %s" % (tg_text(tune["tg"]), tune["net"], clock(tune_now(settings_now())["at"])) if tune["tg"] else "not set"),
+            "TG 9 is %s" % ("%s on %s, picked at %s" % (pick_text(tune["tg"], tune["net"]), tune["net"], clock(tune_now(settings_now())["at"])) if tune["tg"] else "not set"),
             "Handheld: %s" % ("last keyed up on %s at %s%s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"]), ", signal lost after %.1f seconds" % s["lost"]["secs"]
                                                                if s["lost"] and s["lost"]["at"] == tune["keyed"]["at"] else "") if tune["keyed"] else "no key-up heard yet"),
             "Network in use: %s" % ("none, disconnected" if tune["silent"] else s["open"] or "all of them")]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
-    parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), ("page", "This page's log"))]
+    parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), *([("ysf", "YSF log")] if ysf_wanted(settings_now()) else []), ("page", "This page's log"))]
     return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
 
 
 def hide_words(text):
-    for word in sorted({net["password"] for net in settings_now()["nets"]} - {""}, key=len, reverse=True):
+    for word in sorted({net["password"] for net in settings_now()["nets"] if not is_ysf(net)} - {""}, key=len, reverse=True):
         text = text.replace(word, "(hidden)")
     return text
 
@@ -4664,7 +5031,7 @@ def log_view(which):
         with _log_lock:
             rows = [(stamp[11:], text) for stamp, _level, text in list(_log)[-200:]]
     elif which in LOG_VIEWS:
-        found = journal_rows((LOG_VIEWS[which],), ["-n", "200"])
+        found = journal_rows(LOG_VIEWS[which], ["-n", "200"])
         if found is None:
             return "The system log could not be read."
         rows = [(time.strftime("%H:%M:%S", time.localtime(ts)), STAMP_RE.sub("", said)) for _unit, ts, said, _cursor in found if said]
@@ -6406,7 +6773,7 @@ def heard_settings(settings, whole):
     tune = tune_now(settings)
     mine = [(fav["net"], fav["num"]) for fav in settings["favs"]] + [(tune["net"], tune["tg"])]
     nets = {}
-    for group in by_server(net for net in settings["nets"] if net["on"]):
+    for group in by_server(net for net in settings["nets"] if net["on"] and not is_ysf(net)):
         names = [net["name"] for net in group]
         nums = OrderedDict.fromkeys(num for name, num in mine if name in names and num.isdigit() and num != OFF_TG)
         nets[names[0]] = heard_net(group[0], list(nums), whole)
@@ -8045,7 +8412,7 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/settings": ("auth", "get_settings"), "/api/system": ("auth", "get_system"),
               "/api/log": ("auth", "get_log"), "/api/install/log": ("auth", "get_install_log"),
               "/api/install/plan": ("auth", "get_install_plan"), "/api/heard": ("auth", "get_heard"),
-              "/api/ids": ("auth", "get_ids"), "/api/files": ("auth", "get_files"), "/api/file": ("auth", "get_file"),
+              "/api/ids": ("auth", "get_ids"), "/api/rooms": ("auth", "get_rooms"), "/api/files": ("auth", "get_files"), "/api/file": ("auth", "get_file"),
               "/api/library/file": ("auth", "get_library_file"), "/api/library/download": ("auth", "get_library_download")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
@@ -8070,8 +8437,18 @@ HOSTS_URL = os.environ.get("DMRGATE_HOSTS_URL", "https://www.pistar.uk/downloads
 HOSTS_PATH = os.path.join(STATE_DIR, "DMR_Hosts.txt")
 HOSTS_MAX_BYTES = 1024 * 1024
 HOSTS_LEAST = 50
+HOST_LAND = re.compile(r"^[A-Z]{2} (?:(?:IT|UK) )?(?=\S)")
+HOST_TAIL = re.compile(r"(?i)DMO|DUP|RPT|DUPLEX|SIMPLEX|MASTER|HOTSPOT|(?:DMO|DUP)?\d+")
 HOST_KINDS = (("BM_", BM_NAME), ("TGIF_", "TGIF"), ("FreeDMR_", "FreeDMR"), ("FreeSTAR_", "FreeSTAR"), ("FD_ADN_", "ADN"), ("FD_AmComm_", "AmComm"),
               ("FD_US_Hamunited_", "Ham United"), ("HB_US_Quadnet_", "QuadNet"), ("DMR+_IPSC2-", "DMR+"), ("FD_", ""), ("HB_", ""))
+ROOMS_URL = os.environ.get("DMRGATE_ROOMS_URL", "https://www.pistar.uk/downloads/YSF_Hosts.txt")
+ROOMS_PATH = os.path.join(STATE_DIR, "YSF_Hosts.txt")
+ROOMS_JSON = os.path.join(STATE_DIR, "ysf_rooms.json")
+OWN_ID_PATH = os.path.join(STATE_DIR, "own_id.txt")
+ROOMS_LEAST = 200
+ROOMS_SHOWN = 30
+ROOM_ROW = re.compile(r"([0-9]{5});([ -:<-~]{4,16});([ -:<-~]*);([A-Za-z0-9.-]{1,120});([0-9]{1,5});")
+NO_ROOMS = "The room list is not on this Pi yet. Press Update on the User IDs and servers card, on the Edit tab."
 IDS_LOCK = threading.Lock()
 IDS = {"busy": False, "said": "", "tone": "", "tried": float("-inf")}
 
@@ -8149,8 +8526,24 @@ def ids_name(call):
         call.update({"id": call["from"], "from": found[0], "name": found[1], "where": found[2]})
 
 
+def host_groups(labels):
+    words = [re.sub(r"-(DM|DU)", r" \1", HOST_LAND.sub("", label)).split() for label in labels]
+    alike = collections.defaultdict(list)
+    for row in words:
+        alike[row[0].lower()].append(row)
+    out = []
+    for row in words:
+        mates = alike[row[0].lower()]
+        same = [col[0] for col in takewhile(lambda col: len(set(col)) == 1, zip(*mates))] or row[:1]
+        while len(same) > 1 and HOST_TAIL.fullmatch(same[-1]):
+            same.pop()
+        name = re.sub(r"[|\[\]#;=]", "", " ".join(same))[:24].strip()
+        out.append(next((known for known in MAIN_NETS if known.lower() in (name.lower(), row[0].lower())), name or "Others"))
+    return out
+
+
 def hosts_read(text):
-    rows = []
+    rows = OrderedDict()
     for line in text.splitlines():
         part = line.split()
         head, net = next(((head, net) for head, net in HOST_KINDS if line.startswith(head)), ("", ""))
@@ -8161,8 +8554,11 @@ def hosts_read(text):
         except ValueError:
             continue
         own = net in (BM_NAME, "TGIF") or not 4 <= len(part[3]) <= 64 or not part[3].isascii() or not part[3].isprintable()
-        rows.append([address, net, part[0][len(head):].replace("_", " ")[:60], "" if own else part[3]])
-    return rows
+        rows.setdefault(address, [address, net, part[0][len(head):].replace("_", " ").strip()[:60] or address, "" if own else part[3]])
+    small = [row for row in rows.values() if not row[1]]
+    for row, name in zip(small, host_groups([row[2] for row in small])):
+        row[1] = name
+    return list(rows.values())
 
 
 @functools.lru_cache(maxsize=1)
@@ -8171,12 +8567,16 @@ def _hosts_file(_stamp):
         return hosts_read(fh.read(HOSTS_MAX_BYTES))
 
 
-def hosts_mark():
+def file_stamp(path):
     try:
-        info = os.stat(HOSTS_PATH)
+        info = os.stat(path)
     except OSError:
         return ""
     return "%d-%d" % (info.st_mtime_ns, info.st_size)
+
+
+def hosts_mark():
+    return file_stamp(HOSTS_PATH)
 
 
 def hosts_now():
@@ -8196,6 +8596,59 @@ def hosts_get():
     return "%d servers" % len(hosts_now())
 
 
+def rooms_read(text):
+    rows = OrderedDict()
+    for line in text.splitlines():
+        found = ROOM_ROW.match(line)
+        if found and 0 < int(found.group(5)) < 65536 and int(found.group(1)) != int(OFF_TG):
+            number, name, about, host, port = found.groups()
+            rows.setdefault(str(int(number)), (number, name.strip(), about.strip(), host.lower(), int(port)))
+    return rows
+
+
+@functools.lru_cache(maxsize=1)
+def _rooms_file(_stamp):
+    with open(ROOMS_PATH, encoding="utf-8", errors="replace") as fh:
+        return rooms_read(fh.read(HOSTS_MAX_BYTES))
+
+
+def rooms_now():
+    mark = file_stamp(ROOMS_PATH)
+    try:
+        return _rooms_file(mark) if mark else {}
+    except OSError:
+        return {}
+
+
+def room_find(tg):
+    return rooms_now().get(tg)
+
+
+def rooms_get():
+    data = _gh_fetch_impl(ROOMS_URL, HOSTS_MAX_BYTES)
+    if len(rooms_read(data.decode("utf-8", "replace"))) < ROOMS_LEAST:
+        raise GhRejected("what arrived is not the list of YSF rooms")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    atomic_write(ROOMS_PATH, data, mode=0o644, new_mode=0o644)
+    return "%s YSF rooms" % format(len(rooms_now()), ",")
+
+
+def rooms_view(asked):
+    words = _text(asked, 40).lower().split()
+    fits = lambda row, word: row[1].lower().startswith(word + "-") if re.fullmatch("[a-z]{2}", word) else word in " ".join(row[:3]).lower()
+    hits = [row for row in rooms_now().values() if words and all(fits(row, word) for word in words)]
+    hits.sort(key=lambda row: [str(int(row[0]))] != words)
+    return {"ok": True, "total": len(rooms_now()), "found": len(hits), "rooms": [[str(int(row[0])), row[1], row[2]] for row in hits[:ROOMS_SHOWN]]}
+
+
+def rooms_json(settings):
+    mine = [row for row in settings["favs"] + settings["tunes"] if row["net"] == YSF_NAME]
+    rows = [room_find(num) for num in sorted({(row.get("num") or row.get("tg")) for row in mine} - {OFF_TG}, key=int)]
+    return json.dumps({"reflectors": [{"designator": number, "country": name[:2], "name": name[3:], "use_xx_prefix": False, "user_count": "000",
+                                       "description": about or name, "port": port, "ipv4": host, "ipv6": None}
+                                      for number, name, about, host, port in filter(None, rows)]}, indent=1) + "\n"
+
+
 def ids_get():
     with _xfer_for("ids", "user.csv"):
         data = _gh_fetch_impl(IDS_URL, IDS_MAX_BYTES)
@@ -8205,35 +8658,46 @@ def ids_get():
     return "%s user IDs" % format(int(ids_find(0)[0]), ",")
 
 
-def ids_run():
+LISTS = OrderedDict([("hosts", ("pistar.uk", HOSTS_PATH, lambda: hosts_get())), ("rooms", ("pistar.uk", ROOMS_PATH, lambda: rooms_get())),
+                     ("ids", ("radioid.net", IDS_PATH, lambda: ids_get()))])
+
+
+def lists_here():
+    return [name for name, (_site, path, _work) in LISTS.items() if os.path.exists(path)]
+
+
+def ids_run(names):
     got, bad = [], []
-    for site, work in (("pistar.uk", hosts_get), ("radioid.net", ids_get)):
+    for site, _path, work in (LISTS[name] for name in names):
         try:
             got.append(work())
         except GhRejected as exc:
             bad.append("%s: %s" % (site, str(exc).split(" -- check the repo")[0].replace("GitHub", site).rstrip(".")))
         except Exception as exc:
             bad.append("%s: %s: %s" % (site, type(exc).__name__, exc))
-    said = " ".join(([" and ".join(got) + " are here."] if got else []) + ["Not updated, %s." % why for why in bad])
+    said = " ".join(([_spell(got) + " are here."] if got else []) + ["Not updated, %s." % why for why in bad])
     with IDS_LOCK:
         IDS.update(busy=False, said=said, tone="bad" if bad else "ok")
     log_event("User IDs and servers: %s" % said, "err" if bad else "ok")
 
 
-def ids_start():
+def ids_start(names=None):
+    if names is None:
+        names = [name for name in LISTS if name != "rooms" or ysf_wanted(settings_now()) or name in lists_here()]
     with IDS_LOCK:
         if IDS["busy"]:
             return 409, "The lists are on their way already."
         IDS.update(busy=True, said="", tone="", tried=time.monotonic())
-    threading.Thread(target=ids_run, daemon=True, name="ids").start()
-    return 200, "Getting the lists from pistar.uk and radioid.net."
+    threading.Thread(target=ids_run, args=(names,), daemon=True, name="ids").start()
+    return 200, "Getting the lists from %s." % _spell(list(OrderedDict.fromkeys(LISTS[name][0] for name in names)))
 
 
 def ids_at():
-    try:
-        return int(os.stat(IDS_PATH).st_mtime)
-    except OSError:
-        return 0
+    at = [0]
+    for name in lists_here():
+        with contextlib.suppress(OSError):
+            at.append(int(os.stat(LISTS[name][1]).st_mtime))
+    return min(at[1:] or at)
 
 
 def ids_due():
@@ -8250,22 +8714,24 @@ def ids_due():
 def ids_keep():
     if ids_due():
         log_event("User IDs: daily update")
-        ids_start()
+        ids_start(lists_here())
 
 
 def ids_view():
     with IDS_LOCK:
         now = dict(IDS)
-    at, count, bar, nets = ids_at(), ids_find(0), _xfer_snapshot().get("ids"), collections.Counter(row[1] or "Others" for row in hosts_now())
+    at, count, bar, nets = ids_at(), ids_find(0), _xfer_snapshot().get("ids"), collections.Counter(row[1] if row[1] in MAIN_NETS else "Others" for row in hosts_now())
     return {"ok": True, "busy": now["busy"], "said": now["said"], "tone": now["tone"], "at": at, "count": int(count[0]) if count else 0,
             "hosts": sum(nets.values()), "nets": sorted(nets.items(), key=lambda row: (row[0] == "Others", -row[1], row[0])),
-            "daily": settings_now()["ids_daily"], "bar": bar if now["busy"] and bar and bar["phase"] == "downloading" else None}
+            "rooms": len(rooms_now()), "daily": settings_now()["ids_daily"], "bar": bar if now["busy"] and bar and bar["phase"] == "downloading" else None}
 
 
 def ids_do(body):
     action = body.get("action")
     if action == "get":
         return ids_start()
+    if action == "want" and body.get("name") in ("hosts", "rooms"):
+        return 200, "The list is here." if body["name"] in lists_here() else ids_start((body["name"],))[1]
     if action == "daily" and isinstance(body.get("on"), bool):
         change_settings(lambda new: new.update(ids_daily=body["on"]))
         return 200, "The lists are renewed once a day, at night." if body["on"] else "The lists stay as they are until you press Update."
@@ -8273,7 +8739,7 @@ def ids_do(body):
         return 400, "Unknown action."
     if IDS["busy"]:
         return 409, "The lists are on their way. Try again when they are here."
-    for path in (IDS_PATH, HOSTS_PATH):
+    for path in (IDS_PATH, HOSTS_PATH, *(() if ysf_wanted(settings_now()) else (ROOMS_PATH,))):
         with contextlib.suppress(FileNotFoundError):
             os.remove(path)
     with IDS_LOCK:
@@ -8467,7 +8933,7 @@ class Handler(BaseHTTPRequestHandler):
     def get_log(self):
         text = log_view(self._query("which"))
         if text is None:
-            self._say(400, "Pick Radio, Networks or This page.")
+            self._say(400, "Pick Radio, Networks, YSF or This page.")
         else:
             self._json(200, {"ok": True, "text": text})
 
@@ -8564,6 +9030,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_ids(self):
         self._json(200, ids_view())
+
+    def get_rooms(self):
+        self._json(200, rooms_view(self._query("q")))
 
     def post_ids(self, body):
         self._save(ids_do, body)
@@ -8679,6 +9148,7 @@ nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue);backgr
 .body{padding:16px;display:flex;flex-direction:column;gap:14px}
 .row{display:flex;flex-wrap:wrap;gap:14px}
 .row>*{flex:1 1 190px}
+.either{min-width:0}.either select:not([hidden])+input{margin-top:8px}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 #keyrow{align-items:center}
 .acts .btn{flex:1 1 130px}
@@ -8750,6 +9220,8 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .slot input::placeholder{color:#7488a3;opacity:1}
 .slot.new input{border-color:var(--amber)}
 .slot .icon:disabled{opacity:.2}.slot.blank .icon{visibility:hidden}
+#rfind{padding:14px 16px 0;border-top:1px solid var(--border)}#rfind+.slots{border-top:0}#rnote{margin:6px 0 0}
+#rlist{max-height:260px;margin-top:8px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border)}#rlist:empty{display:none}
 .under{padding:0 16px 14px}.acts.under .btn{flex:0 1 180px}
 #savebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 16px;border:1px solid var(--border2);border-radius:5px;background:var(--head)}
 #savebar.dirty{position:sticky;bottom:0;z-index:5;border-color:var(--amber-dim)}
@@ -8966,11 +9438,13 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </div></div></div>
 <div class="panel" id="p-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
 <div class="col" id="nets"></div>
+<div id="rpark" hidden><div id="rfind"><label for="rq">Find a room</label><input id="rq" maxlength="40" placeholder="Name, number or country" autocomplete="off" autocapitalize="none" spellcheck="false"><p class="hint" id="rnote" role="status"></p><div id="rlist"></div></div></div>
 <div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
 <div class="acts"><button class="btn" type="button" id="nadd" style="flex:0 1 220px">Add a network</button></div>
 <section class="card" id="ncard" hidden><h2>Add a network</h2><form class="body" id="nform" autocomplete="off">
-<div class="row"><div><label for="nname">Name</label><input id="nname" list="known" maxlength="24" autocapitalize="none" spellcheck="false"><datalist id="known"></datalist></div>
-<div style="flex:2 1 270px"><label for="naddr">Server</label><input id="naddr" list="servers" maxlength="260" inputmode="url" autocapitalize="none" spellcheck="false"><datalist id="servers"></datalist></div></div>
+<div class="row"><div class="either"><label for="nnet">Name</label><select id="nnet"></select><input id="nname" aria-label="The network's name on this page" placeholder="Type a name" maxlength="24" autocomplete="off" autocapitalize="none" spellcheck="false" hidden></div>
+<div class="either" style="flex:2 1 270px"><label for="nsrv">Server</label><select id="nsrv"></select><input id="naddr" aria-label="The server's address" placeholder="Address, or address:port" maxlength="260" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" hidden></div></div>
+<p class="hint" id="srvnote" role="status" hidden></p>
 <div class="row"><div><label for="nword">Hotspot password</label><input id="nword" type="text" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-bwignore data-lpignore="true" data-form-type="other"></div>
 <div><label for="npre">Prefix on the handheld</label><select id="npre" aria-describedby="prenote"></select></div>
 <div><label for="non">This network is</label><select id="non"><option value="1">On</option><option value="">Off</option></select></div></div>
@@ -8980,7 +9454,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </form></section>
 <section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 <section class="card" id="idcard"><div class="cardhead"><h2>User IDs and servers</h2><div class="step-actions"><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><dl id="idfacts"></dl>
-<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): pick one in the Server box when you add a network. The daily update runs at night, while nobody talks.</p></div></section>
+<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF rooms come from the same site while DMR2YSF is on. The daily update runs at night, while nobody talks.</p></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
 </div>
 </main>
@@ -9002,7 +9476,7 @@ function say(t){
   t=t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
   return/\b(Radio|System) tab\b/.test(t)?t+DESK:/^Add .*(call sign|DMR ID).* to go on the air\./.test(t)?t+" The call sign and DMR ID are set on the dashboard, in a web browser.":t;
 }
-let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet=false,drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
+let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
 let toastTimer=0,_copyCmdOnly=false;
@@ -9130,8 +9604,8 @@ function drawPower(){
 }
 function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();}
 function saveNames(){$("rsave").textContent=saved.installed?"Save and restart hotspot":"Save";}
-const tgText=(t)=>t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
-const placeText=(p)=>p&&p.tg?tgText(p.tg)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
+const tgText=(t,net)=>saved&&net===saved.ysf&&t!=="4000"?"Room "+t.padStart(5,"0"):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
+const placeText=(p)=>p&&p.tg?tgText(p.tg,p.net)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
 const plain=(v)=>v.replace(/[^0-9#]/g,"").replace(/#(?=.)/g,"");
 const digits=(i)=>{$(i).addEventListener("input",()=>{$(i).value=plain($(i).value);});};
 const byId=$,_edCollapsed={},sectionOf=(name)=>"eds-TGS-"+name;
@@ -9182,28 +9656,29 @@ function editNote(){
   document.body.style.setProperty("--bar",$("savebar").offsetHeight+"px");
 }
 function redraw(name,i,want){
-  drawCards();const c=$(sectionOf(name)),r=[...c.querySelectorAll(".slot")].slice(0,i+1).filter((x)=>!x.matches(".blank")).pop(),b=r?r.querySelector(want+":not(:disabled)")||r.querySelector(".red"):c.previousElementSibling.querySelector("[data-net]");
+  drawCards();const c=$(sectionOf(name)),r=[...c.querySelectorAll(".slot")].slice(0,i+1).filter((x)=>!x.matches(".blank")).pop(),b=r?r.querySelector(want+":not(:disabled)")||r.querySelector(".red"):c.previousElementSibling.querySelector(".acts .btn:last-child");
   b.focus({preventScroll:true});
 }
 function slot(name,rows,i,more){
   const f=rows[i],k=name+" favorite "+(i+1),d=el("div","slot"),n=el("input","n"),t=el("input","t");
   const up=icon("up","Move "+k+" up","",()=>{[rows[i-1],rows[i]]=[rows[i],rows[i-1]];redraw(name,i-1,".btn");}),off=icon("drop","Clear "+k," red",()=>{rows.splice(i,1);rows.push(blankRow());redraw(name,i,".red");});
   const mark=()=>{const on=written(f);up.disabled=!i||!on;d.classList.toggle("blank",!on);d.classList.toggle("new",on&&!savedOn(name).some((x)=>x.num===f.num&&x.label===f.label.trim()));more.hidden=!rows.every(written);};
-  for(const [x,key,hint,size,say] of [[n,"label","Name",40,", name"],[t,"num","TG",9,", talkgroup number"]]){
+  for(const [x,key,hint,size,say] of [[n,"label","Name",40,", name"],[t,"num",name===saved.ysf?"Room":"TG",9,name===saved.ysf?", room number":", talkgroup number"]]){
     x.value=f[key];x.placeholder=hint;x.maxLength=size;x.autocomplete="off";x.setAttribute("aria-label",k+say);
     x.addEventListener("input",()=>{if(key==="num")x.value=plain(x.value);f[key]=x.value;mark();editNote();if(status)drawNets(status);});}
   t.inputMode="numeric";d.append(el("span","",String(i+1)),n,t,up,off);mark();return d;
 }
 function netCard(n){
-  const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small","Settings"),box=el("div"),g=el("div","slots"),more=el("div","acts under"),b=el("button","btn small","10 more rows"),keepIt=el("button","btn small green","Save");
-  hide.type=set.type=b.type=keepIt.type="button";keepIt.dataset.save=n.name;hide.dataset.fold=id;hide.setAttribute("aria-controls",id);set.dataset.net=n.name;t.id=id+"-name";box.id=id;
+  const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small",n.ysf?n.on?"Turn off":"Turn on":"Settings"),box=el("div"),g=el("div","slots"),more=el("div","acts under"),b=el("button","btn small","10 more rows"),keepIt=el("button","btn small green","Save");
+  hide.type=set.type=b.type=keepIt.type="button";keepIt.dataset.save=n.name;hide.dataset.fold=id;hide.setAttribute("aria-controls",id);if(!n.ysf)set.dataset.net=n.name;t.id=id+"-name";box.id=id;
   for(const x of [hide,set,b,keepIt])x.setAttribute("aria-describedby",t.id);
   keepIt.addEventListener("click",()=>saveFavs(keepIt));
-  set.addEventListener("click",()=>{if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$("naddr").focus();});
+  set.addEventListener("click",()=>{if(n.ysf){ysfSwitch(set,n);return;}if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$(n.has_password?"nnet":"nword").focus();});
   b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
-  g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));box.append(g);
-  if(n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
+  g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.ysf&&n.on)box.append($("rfind"));box.append(g);
+  if(n.ysf){const num=(savedOn(n.name)[0]||{num:"52"}).num;box.append(el("p","hint under","These are YSF (Fusion) rooms, heard on your DMR handheld. Type the room's number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+", and "+n.prefix+"000000 leaves the room."));}
+  else if(n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
 }
 function placeForm(){
@@ -9212,52 +9687,115 @@ function placeForm(){
   for(const b of document.querySelectorAll("[data-net]"))b.setAttribute("aria-expanded",String(!!c&&b.dataset.net===editing));
 }
 function drawCards(){
-  $("ncard").append($("nform"));
+  $("ncard").append($("nform"));$("rpark").append($("rfind"));
   for(const n of saved.nets)if(_edCollapsed[sectionOf(n.name)]===undefined)_edCollapsed[sectionOf(n.name)]=!n.on;
   put($("nets"),saved.nets.length?saved.nets.map(netCard):[el("p","hint","No networks yet.")]);
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
-function showLists(){keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
-async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();serverList();}
-function rowOn(name,num){
+function showLists(){keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
+async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
+function ysfSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
+async function findRooms(){
+  const q=$("rq").value.trim(),note=(t)=>{$("rnote").textContent=t;};
+  if(!saved.rooms||!q){put($("rlist"),[]);note(saved.rooms?saved.rooms.toLocaleString("en-US")+" rooms. Type a name, a number, or a country such as US.":"The room list comes when you press in the box.");return;}
+  let d;try{d=await api("/api/rooms?q="+encodeURIComponent(q));}catch(e){note(e.message);return;}
+  if(q!==$("rq").value.trim())return;
+  note(!d.found?"No room matches.":d.found>d.rooms.length?"The first "+d.rooms.length+" of "+d.found+". Type more to narrow it down.":count(d.found,"room")+". Press one to add it.");
+  put($("rlist"),d.rooms.map(([num,name,about])=>{const b=el("button","fav");b.type="button";b.append(el("span","",num.padStart(5,"0")),el("span","dot"),el("b","",name+(about&&!name.endsWith(about)?", "+about:"")));b.addEventListener("click",()=>rowOn(saved.ysf,num,name));return b;}));
+}
+function rowOn(name,num,label){
   const r=drafts[name];let i=r.findIndex((x)=>x.num===num);const had=i>=0;
-  if(!had){i=r.findIndex((x)=>!written(x));if(i<0){i=r.length;while(r.length<i+10)r.push(blankRow());}r[i].num=num;}
-  show("edit");fold(sectionOf(name),false);drawCards();const x=$(sectionOf(name)).querySelectorAll(".slot")[i].querySelector("input");x.scrollIntoView({block:"center"});x.focus({preventScroll:true});
-  toast(had?tgText(num)+" is already under "+name+".":"Give it a name, then press Save.");
+  if(!had){i=r.findIndex((x)=>!written(x));if(i<0){i=r.length;while(r.length<i+10)r.push(blankRow());}r[i].num=num;if(label)r[i].label=label;}
+  show("edit");fold(sectionOf(name),false);drawCards();const c=$(sectionOf(name)),x=label&&!had?c.querySelector("[data-save]"):c.querySelectorAll(".slot")[i].querySelector("input");x.scrollIntoView({block:label?"nearest":"center"});x.focus({preventScroll:true});
+  toast(had?tgText(num,name)+" is already under "+name+".":label?label+" is in the list. Press Save to keep it.":"Give it a name, then press Save.");
 }
 const settled=()=>{if(!unsaved())return true;toast("Save your favorites first, or press Reload to drop the changes.",true);return false;};
 const host=(a)=>a.replace(/:62031$/,"");
 const serverOf=(a)=>{a=a.trim().toLowerCase();if(a&&!a.includes(":"))a+=":62031";return /(^|\.)brandmeister\.network:/.test(a)?"brandmeister.network":a;};
 const mates=()=>{const at=serverOf($("naddr").value);return saved.nets.filter((x)=>x.name!==editing&&serverOf(x.address)===at);};
+const forTgif=(with_)=>[$("nname").value].concat(with_.map((x)=>x.name)).some((x)=>/^\s*tgif/i.test(x))||/(^|\.)tgif\.network(:|$)/i.test($("naddr").value.trim());
 function fillPre(open){
   const n=saved.nets.find((x)=>x.name===editing),with_=mates(),stays=n&&serverOf(n.address)===serverOf($("naddr").value),was=Number($("npre").value);
-  const used=saved.nets.filter((x)=>x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>!used.includes(p));
+  const used=saved.nets.filter((x)=>x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),kept=saved.kept,tgif=forTgif(with_),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>!used.includes(p)&&p!==kept.ysf&&(p!==kept.tgif||tgif));
   fill($("npre"),free.map((p)=>[p,p?String(p):"None"]));
-  $("npre").value=[open||!free.includes(was)?null:was,n?n.prefix:null,saved.prefix,free[0]].find((p)=>p!==null&&free.includes(p));
+  $("npre").value=[open||!free.includes(was)||(tgif&&!n&&was&&was===saved.prefix)?null:was,n?n.prefix:null,tgif&&saved.prefix?kept.tgif:null,saved.prefix,free[0]].find((p)=>p!==null&&free.includes(p));
   preNote();
 }
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";
-  const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";}
-function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(givenWord&&$("nword").value===givenWord?"This password came with the server list. If the network gave you your own, type that one.":n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n.startsWith("tgif")?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
-let givenWord="";
-function serverList(){
-  const typed=$("nname").value.trim().toLowerCase(),rows=saved.hosts.map(([a,net,label])=>[host(a),net,label]),mine=typed?rows.filter(([,net])=>net&&typed.startsWith(net.toLowerCase())):[],shown=mine.length?mine:rows,have=new Set(shown.map(([a])=>a));
-  const plain=mine.length?[]:saved.servers.concat(saved.known.map(([,a])=>a)).filter((a,i,all)=>a&&!have.has(a)&&all.indexOf(a)===i);
-  put($("servers"),plain.map((a)=>[a,"",""]).concat(shown).map(([a,net,label])=>{const o=el("option");o.value=a;if(label)o.label=(net?net+", ":"")+label;return o;}));
+  const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";
+  else if(!forTgif([]))$("prenote").textContent+=" "+saved.kept.tgif+" is kept for TGIF and "+saved.kept.ysf+" for "+saved.ysf+".";}
+function wordNote(){const n=$("nname").value.trim().toLowerCase(),given=givenWord&&$("nword").value===givenWord,from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(given?(inList($("naddr").value)?"This password came with the server list.":"Most networks use this password.")+" If the network gave you your own, type that one.":n.startsWith("brandmeister")||isBm($("naddr").value)?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":forTgif([])?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
+let givenWord="",roomTimer=0;
+const OWN="|";
+let netPick="",srvOwn=false,wanted="";
+const isBm=(a)=>serverOf(a)==="brandmeister.network";
+const inList=(a)=>{a=serverOf(a);return a&&saved.hosts.find((r)=>serverOf(r[0])===a);};
+const mainNets=()=>saved.known.map(([n])=>n);
+const smallNets=()=>[...new Set(saved.hosts.map((r)=>r[1]))].filter((n)=>!mainNets().includes(n)).sort((a,b)=>a.localeCompare(b,"en",{sensitivity:"base"}));
+function serversOf(net){const here=saved.hosts.filter((r)=>r[1]===net).map((r)=>[host(r[0]),(r[2]==="Network"?"":r[2]+", ")+host(r[0])]),k=saved.known.find(([n])=>n===net);return here.length?here:k?k[1].map((a)=>[a,a]):[];}
+function netOf(name,addr){
+  if(isBm(addr))return mainNets()[0];if(/(^|\.)tgif\.network(:|$)/i.test(addr.trim()))return"TGIF";
+  const hit=inList(addr);if(hit)return hit[1];
+  name=name.trim().toLowerCase();return mainNets().concat(smallNets()).find((n)=>{n=n.toLowerCase();return name.startsWith(n)&&!/^[a-z]/.test(name.slice(n.length));})||"";
 }
-function serverPicked(){
-  const at=$("naddr").value.trim().toLowerCase(),hit=at&&saved.hosts.find(([a])=>host(a)===at),word=$("nword");
-  if(hit&&!$("nname").value){$("nname").value=(hit[1]||hit[2]).slice(0,24).trim();serverList();}
-  if(hit&&(!word.value||word.value===givenWord)){word.value=givenWord=hit[3];}
-  else if(!hit&&givenWord&&word.value===givenWord)word.value=givenWord="";
-  wordNote();
+function choices(sel,first,groups,now){
+  const opt=([v,t])=>{const o=el("option","",t);o.value=v;return o;};
+  put(sel,[opt(["",first])].concat(groups.filter(([,rows])=>rows.length).flatMap(([label,rows])=>{if(!label)return rows.map(opt);const g=el("optgroup");g.label=label;g.append(...rows.map(opt));return[g];}),opt([OWN,"Type my own\u2026"])));
+  sel.value=now;
+}
+function drawName(){
+  const small=smallNets();if(netPick&&netPick!==OWN&&!mainNets().concat(small).includes(netPick))netPick=OWN;
+  choices($("nnet"),"Pick a network",[["",mainNets().map((n)=>[n,n])],["Smaller networks",small.map((n)=>[n,n])]],netPick);
+  $("nname").hidden=!netPick||netPick!==OWN&&$("nname").value===netPick;
+}
+function drawServer(){
+  const net=netPick===OWN?netOf($("nname").value,$("naddr").value):netPick,rows=net?serversOf(net):[],at=host($("naddr").value.trim().toLowerCase()),listed=rows.some(([a])=>a===at),typed=srvOwn||!!at&&!listed;
+  choices($("nsrv"),netPick?"Pick a server":"Pick the network first",[["",rows]],typed?OWN:listed?at:"");
+  $("nsrv").disabled=!netPick;$("nsrv").hidden=!!netPick&&!rows.length;$("naddr").hidden=!netPick||!!rows.length&&!typed;
+}
+function giveWord(){
+  const a=$("naddr").value.trim(),hit=inList(a),word=$("nword");
+  if(!word.value||word.value===givenWord)word.value=givenWord=!a||isBm(a)||forTgif([])?"":hit&&hit[3]||saved.most;
+}
+function netForm(){drawName();drawServer();fillPre();wordNote();}
+function pickNet(){
+  const v=netPick=$("nnet").value,name=$("nname"),addr=$("naddr");srvOwn=false;
+  if(v!==OWN){
+    const taken=(n)=>saved.nets.some((x)=>x.name!==editing&&x.name.toLowerCase()===n.toLowerCase());
+    let n=v,i=2;while(v&&taken(n))n=v.slice(0,21)+" "+i++;name.value=n;
+    if(!v||netOf("",addr.value)!==v){const rows=v?serversOf(v):[],first=((saved.known.find(([k])=>k===v)||["",[]])[1])[0];addr.value=rows.length===1?rows[0][0]:first&&rows.some(([a])=>a===first)?first:"";}
+  }
+  giveWord();netForm();if(v===OWN){name.focus();name.select();}
+}
+function pickServer(){
+  const v=$("nsrv").value,addr=$("naddr");srvOwn=v===OWN;addr.value=srvOwn?"":v;
+  giveWord();netForm();if(srvOwn)addr.focus();
+}
+const listHere=(name)=>name==="hosts"?!!saved.hosts.length:!!saved.rooms;
+function listSays(name,text,bad){
+  if(name==="hosts"){const p=$("srvnote");p.textContent=text;p.className="hint"+(bad?" bad":"");p.hidden=!text;}
+  else if(text)$("rnote").textContent=text;
+}
+async function want(name){
+  if(listHere(name)){listSays(name,"");return;}
+  wanted=name;listSays(name,name==="hosts"?"Getting the list of networks and servers. You can type meanwhile.":"Getting the room list.");
+  try{await api("/api/ids",{action:"want",name:name});}catch(e){wanted="";listSays(name,e.message,true);return;}
+  loadIds();
+}
+async function listCame(d){
+  const name=wanted;if(!name||d.busy)return;
+  if(d.tone==="bad"){wanted="";listSays(name,d.said+(name==="hosts"?" Type the name and the address, or open this again to try once more.":" Press in the box to try once more."),true);return;}
+  const s=await api("/api/settings");saved.hosts=s.hosts;saved.rooms=s.rooms;
+  if(!listHere(name)){want(name);return;}
+  wanted="";listSays(name,"");if(name==="rooms"){findRooms();return;}
+  const at=document.activeElement;if(editing&&netPick===OWN&&at!==$("nname"))netPick=netOf($("nname").value,$("naddr").value)||OWN;if(netPick===""||at!==$("nnet"))drawName();if(at!==$("naddr")&&at!==$("nsrv"))drawServer();
 }
 function openNet(n){
-  givenWord="";
-  editing=n?n.name:"";netOpen=true;
-  $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value=n?n.password:"";
-  fillPre(true);$("non").value=!n||n.on?"1":"";
-  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;serverList();wordNote();placeForm();
+  editing=n?n.name:"";netOpen=true;srvOwn=false;givenWord="";
+  $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value="";giveWord();
+  if(!n||n.password!==givenWord){givenWord="";$("nword").value=n?n.password:"";}
+  netPick=n?netOf(n.name,n.address)||OWN:"";fillPre(true);$("non").value=!n||n.on?"1":"";
+  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;drawName();drawServer();wordNote();placeForm();want("hosts");
 }
 const closeNet=()=>{netOpen=false;editing="";placeForm();};
 const FIND_TEXTAREA={uf:"uf-textarea"},_findIdx={};
@@ -9355,14 +9893,14 @@ function drawFile(f){
 let idTimer=0,idDaily=null;
 function drawIds(d){
   clearTimeout(idTimer);
-  facts($("idfacts"),[["User IDs",d.count?d.count.toLocaleString("en-US"):"No list yet",d.count?"ok":"off"],["Servers",d.hosts?String(d.hosts):"No list yet",d.hosts?"ok":"off"]].concat(d.hosts?[["Networks",d.nets.map(([n,c])=>n+" "+c).join(", "),""]]:[],[["Updated",d.at?day(d.at):"Never",d.at?"":"off"]]));
-  $("idget").disabled=d.busy;$("idget").textContent=d.busy?"Updating\u2026":d.count||d.hosts?"Update":"Download";$("iddrop").disabled=d.busy||!(d.count||d.hosts);
+  facts($("idfacts"),[["User IDs",d.count?d.count.toLocaleString("en-US"):"No list yet",d.count?"ok":"off"],["Servers",d.hosts?String(d.hosts):"No list yet",d.hosts?"ok":"off"]].concat(d.rooms||saved.nets.some((n)=>n.ysf&&n.on)?[["YSF rooms",d.rooms?d.rooms.toLocaleString("en-US"):"No list yet",d.rooms?"ok":"off"]]:[]).concat(d.hosts?[["Networks",d.nets.map(([n,c])=>n+" "+c).join(", "),""]]:[],[["Updated",d.at?day(d.at):"Never",d.at?"":"off"]]));
+  $("idget").disabled=d.busy;$("idget").textContent=d.busy?"Updating\u2026":d.count||d.hosts||d.rooms?"Update":"Download";$("iddrop").disabled=d.busy||!(d.count||d.hosts||d.rooms);
   if(idDaily!==d.daily){idDaily=d.daily;pickRow($("iddaily"),[[true,"Update daily"],[false,"Only when I press"]],d.daily,async(on)=>{await idAct({action:"daily",on:on});});}
   $("idbar").hidden=!d.bar;if(d.bar){$("idbar").firstChild.textContent=barText(d.bar,"radioid.net");$("idbar").querySelector("i").style.width=(d.bar.total?Math.min(100,100*d.bar.done/d.bar.total):0)+"%";}
   $("idsaid").textContent=d.busy&&!d.bar?"Reading the lists.":d.said;$("idsaid").className="hint "+d.tone;$("idsaid").hidden=!$("idsaid").textContent;
   if(d.busy&&tab==="edit")idTimer=setTimeout(loadIds,1500);
 }
-async function loadIds(){clearTimeout(idTimer);if($("app").hidden)return;try{drawIds(await api("/api/ids"));}catch(e){if(!$("app").hidden)idTimer=setTimeout(loadIds,5000);}}
+async function loadIds(){clearTimeout(idTimer);if($("app").hidden)return;try{const d=await api("/api/ids");drawIds(d);await listCame(d);}catch(e){if(!$("app").hidden)idTimer=setTimeout(loadIds,5000);}}
 async function idAct(body,button){
   try{const d=await api("/api/ids",body);toast(d.message);}catch(e){toast(e.message,true);}
   await loadIds();if(button&&!button.disabled)button.focus({preventScroll:true});
@@ -9399,8 +9937,7 @@ async function loadSettings(){
   fill($("cc"),Array.from({length:16},(_,i)=>[i,String(i)]));
   fill($("cwid"),saved.cwid.map((m)=>[m,m?"Every "+m+" minutes":"Off"]));
   fill($("limit"),saved.limits.map((s)=>[s,s/60+(s===60?" minute":" minutes")]));
-  put($("known"),saved.known.map(([n])=>{const o=el("option");o.value=n;return o;}));
-  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();serverList();
+  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();drawName();drawServer();
 }
 async function act(button,work){
   if(busy)return false;let ok=false;busy=true;button.disabled=true;
@@ -9421,8 +9958,8 @@ function drawAir(s){
   $("airhead").textContent=c?c.way==="in"?"Talking now, from the handheld":"Talking now, from the network":"On the air now";
   $("airwho").textContent=c?c.from||"Unknown":"Nobody";
   $("airname").textContent=c&&c.id?[c.name,c.where].filter(Boolean).join(", "):"";
-  $("airtg").textContent=p?p.name||tgText(p.tg):l?"Last: "+(l.from||"unknown")+", "+clock(l.at):"";
-  $("airnet").textContent=p?(p.name?tgText(p.tg)+" on ":"on ")+p.net:l?placeText(l.place):"No call yet";
+  $("airtg").textContent=p?p.name||tgText(p.tg,p.net):l?"Last: "+(l.from||"unknown")+", "+clock(l.at):"";
+  $("airnet").textContent=p?(p.name?tgText(p.tg,p.net)+" on ":"on ")+p.net:l?placeText(l.place):"No call yet";
   airTime();
 }
 function stop(name,dot,line,sub){const d=el("div","stop"),b=el("b"),o=el("span","dot "+dot);o.setAttribute("aria-hidden","true");b.append(o,name);d.append(b,el("div","",line),el("small","",sub));return d;}
@@ -9431,7 +9968,7 @@ function drawPath(s){
   const hops=[
     stop("Your handheld",astray?"warn":c?"ok":s.lost?"warn":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":s.lost?"Signal lost":t.dial?"Last keyed there":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
-    stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
+    stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(t.net===saved.ysf?"room "+t.tg.padStart(5,"0"):t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
     stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1||t.silent?up+" of "+used.length+" networks signed in"+(t.silent?", silent until you pick a talkgroup":still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
   const names=[saved.radio.freq,"USB","Internet"];
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
@@ -9464,9 +10001,10 @@ function watchList(){
 }
 function drawFavs(s){
   const sel=$("tnet");
-  if(!favNet&&sel.length){if([...sel.options].some((o)=>o.value===s.open))sel.value=s.open;favNet=true;}
+  const used=s.open||s.tune.net,mark=[used,s.tune.net,s.tune.tg].join("|");
+  if(sel.length&&!keying&&mark!==favNet){if((!favNet||tab!=="gateway")&&[...sel.options].some((o)=>o.value===used))sel.value=used;favNet=mark;}
   const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
-  $("tgo").disabled=!ready;drawOff();
+  $("tgo").disabled=!ready;drawOff();const rooms=name===saved.ysf,ask_=rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){$("tnum").placeholder=ask_;$("tnum").setAttribute("aria-label",rooms?ask_:"Talkgroup number");}
   if(key===favKey)return;favKey=key;
   const favs=savedOn(name),box=$("favs"),pick=t.net+" "+t.tg,top=favShown[0]===name?box.scrollTop:0,seek=favShown[0]!==name||favShown[1]!==pick;
   const free=name?Math.max(10,Math.ceil(favs.length/10)*10)-favs.length:0;
@@ -9474,7 +10012,7 @@ function drawFavs(s){
     const now=name===t.net&&f.num===t.tg,b=el("button","fav"+(now&&live?" live":""));
     b.type="button";b.setAttribute("aria-pressed",String(now));b.disabled=!on;
     b.append(el("span","",f.num.replace("#","")),el("span","dot"+(now?" ok":"")),el("b","",f.label));
-    b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",name?"No favorites on "+name+" yet. "+(phone?"Add":"Type a talkgroup and press Save, or add")+" them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]).concat(Array.from({length:free},()=>{const d=el("div","fav blank");d.setAttribute("aria-hidden","true");return d;})));
+    b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",rooms?"No rooms saved yet. Find them on the Edit tab.":name?"No favorites on "+name+" yet. "+(phone?"Add":"Type a talkgroup and press Save, or add")+" them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]).concat(Array.from({length:free},()=>{const d=el("div","fav blank");d.setAttribute("aria-hidden","true");return d;})));
   if(!favs.length){box.firstChild.style.padding="12px 16px";box.firstChild.style.borderBottom="1px solid var(--border)";}
   box.scrollTop=top;favShown=[name,pick];
   const hit=seek&&box.querySelector("[aria-pressed=true]");
@@ -9491,7 +10029,7 @@ function drawNets(s){
   for(const n of saved.nets){
     const x=s.nets.find((y)=>y.name===n.name)||{state:"off",text:"Off"},h=$(sectionOf(n.name)).previousElementSibling,line=h.querySelector("small"),long=/\./.test(x.text);
     const rest=(long?" ":", ")+(n.prefix?(long?"P":"p")+"refix "+n.prefix:(long?"N":"n")+"o prefix")+", "+count(typedOn(n.name).length,"favorite")+(x.shares?", shares "+x.shares+"'s sign-in":"")+(n.node?", from Node Controller":""),key=x.state+x.text+rest;
-    if(line.dataset.key===key)continue;line.dataset.key=key;h.querySelector(".dot").className="dot "+tone(x);put(line,[el("span",tone(x),x.text),el("span","",rest)]);
+    if(line.dataset.key===key)continue;line.dataset.key=key;h.querySelector(".dot").className="dot "+tone(x);put(line,[el("span",tone(x),say(x.text)),el("span","",rest)]);
   }
 }
 async function cycle(button,body,text){
@@ -9501,7 +10039,8 @@ async function cycle(button,body,text){
   const ok=await act(button,()=>api("/api/tune",Object.assign({key:true},body)));
   keying=false;if(status)drawStart(status);drawOff();return ok;
 }
-const go=(button,net,tg)=>cycle(button,{net:net,tg:tg},"Tuning "+tgText(tg)+" on "+net+": disconnect, switch, key up. This takes a few seconds.");
+function showNet(net){const sel=$("tnet");if(sel.value!==net&&[...sel.options].some((o)=>o.value===net)){sel.value=net;if(status)drawFavs(status);}}
+const go=(button,net,tg)=>{if(!keying&&!busy)showNet(net);return cycle(button,{net:net,tg:tg},"Tuning "+tgText(tg,net)+" on "+net+": disconnect, switch, key up. This takes a few seconds.");};
 let keying=false;
 function drawStart(s){const b=$("tstart");b.textContent=keying?"Starting\u2026":"Start";b.disabled=keying||!s.install.complete||!s.host.on||!s.tune.tg;drawOff();}
 async function startPick(){
@@ -9558,6 +10097,7 @@ function stepCard(x,i){
   c.append(h,n.note,a,n.pre);$("steps").append(c);cards[x.key]=n;return n;
 }
 function drawInstall(j){
+  if(j.steps.some((x)=>!cards[x.key])||j.steps.length!==Object.keys(cards).length){for(const k in cards)delete cards[k];put($("steps"),[]);}
   j.steps.forEach((x,i)=>{
     const n=cards[x.key]||stepCard(x,i),st=STEP[x.state]||STEP[""],live=j.running&&x.state==="run"&&j.progress;
     n.pill.textContent=st[0];n.pill.className="step-pill "+st[1];n.note.textContent=x.note;
@@ -9667,8 +10207,8 @@ async function pickChannel(v){
   if(v===upChan||!await ask(v==="testing"?"Use the Testing channel?":"Use the Stable channel?",v==="testing"?"Update gets the newest version as soon as it is on GitHub. It passed the automatic tests, but it is not proven on many nodes yet.":"Update gets only versions that have been in use for a while.",v==="testing"?"Use Testing":"Use Stable"))return;
   upAct($("upcheck"),"channel",{channel:v});
 }
-const LOGS=[["radio","Radio"],["networks","Networks"],["page","This page"]];
-function drawLogPick(){pickRow($("logpick"),LOGS,logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
+const LOGS=[["radio","Radio"],["networks","Networks"],["ysf","YSF"],["page","This page"]];
+function drawLogPick(){pickRow($("logpick"),LOGS.filter(([k])=>k!=="ysf"||saved.nets.some((n)=>n.ysf&&n.on)),logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
 async function loadLog(jump){try{const which=logWhich,p=$("logtext"),end=jump||p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/log?which="+which);if(which!==logWhich)return;p.textContent=d.text||"No lines yet.";p.classList.toggle("placeholder",!d.text);if(end)p.scrollTop=p.scrollHeight;}catch(e){}}
 async function tick(){
   clearTimeout(timer);
@@ -9729,10 +10269,13 @@ async function saveFavs(button){
   $("nets").inert=true;await act(button,async()=>{const d=await api("/api/favs",{favs:saved.nets.flatMap((n)=>typedOn(n.name))});await reload(-1,true);return d;});$("nets").inert=false;editNote();}
 $("esave").addEventListener("click",()=>saveFavs($("esave")));
 $("ereload").addEventListener("click",async()=>{if(!unsaved()||await ask("Drop your changes?","The favorites go back to what is saved on this Pi.","Reload"))act($("ereload"),async()=>{await reload(-1,true);return{message:"Loaded again."};});});
-$("nadd").addEventListener("click",()=>{openNet(null);$("nname").focus();});
+$("nadd").addEventListener("click",()=>{openNet(null);$("nnet").focus();});
 $("nclose").addEventListener("click",()=>{const n=editing;closeNet();(n?$(sectionOf(n)).previousElementSibling.querySelector("[data-net]"):$("nadd")).focus();});
-$("nname").addEventListener("input",()=>{const k=saved.known.find(([n])=>n.toLowerCase()===$("nname").value.trim().toLowerCase());if(!editing&&k&&k[1]&&!$("naddr").value)$("naddr").value=k[1];fillPre();serverList();wordNote();});
-$("naddr").addEventListener("input",()=>{serverPicked();fillPre();});$("nword").addEventListener("input",()=>wordNote());
+$("nnet").addEventListener("change",pickNet);$("nsrv").addEventListener("change",pickServer);
+$("nname").addEventListener("input",()=>{if($("naddr").hidden||!$("naddr").value)drawServer();giveWord();fillPre();wordNote();});
+$("rq").addEventListener("focus",()=>want("rooms"));
+$("rq").addEventListener("input",()=>{clearTimeout(roomTimer);roomTimer=setTimeout(findRooms,300);});
+$("naddr").addEventListener("input",()=>{srvOwn=true;giveWord();fillPre();wordNote();});$("nword").addEventListener("input",()=>wordNote());
 $("npre").addEventListener("change",preNote);
 $("nform").addEventListener("submit",(e)=>{e.preventDefault();act($("nsave"),async()=>{
   const at=saved.nets.findIndex((n)=>n.name===editing);if(at>=0&&saved.nets[at].has_password&&!$("nword").value)throw new Error("Type the password, or press Forget password.");const d=await api("/api/net",{action:"save",was:editing,net:{name:$("nname").value,address:$("naddr").value,password:$("nword").value,prefix:$("npre").value,on:$("non").value==="1"}});await reload(at);closeNet();return d;});});
@@ -9751,7 +10294,7 @@ const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));
 const builds=["rebuild","update"];
 $("in-go").addEventListener("click",async()=>{if(!status||!status.install.complete)job($("in-go"),"install");else if(await ask("Update the hotspot programs?","It downloads and builds only what has a fix. The hotspot keeps running until the new build is ready, and then restarts.","Update"))job($("in-go"),"update");});
 $("in-stop").addEventListener("click",async()=>{const again=status&&builds.includes(status.install.action);if(await ask(again?"Stop the build?":"Stop the install?",again?"The programs that are installed now stay as they are.":"The finished steps are kept. Install carries on from there.","Stop"))job($("in-stop"),"stop");});
-$("in-again").addEventListener("click",async()=>{if(await ask("Build the programs again?","It downloads and builds both programs from the start. It takes a while. The hotspot keeps running until the new build is ready.","Build again"))job($("in-again"),"rebuild");});
+$("in-again").addEventListener("click",async()=>{if(await ask("Build the programs again?","It downloads and builds every program from the start. It takes a while. The hotspot keeps running until the new build is ready.","Build again"))job($("in-again"),"rebuild");});
 const listed=(rows)=>rows.map((x)=>"\u2022 "+x).join("\n");
 $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/install/plan");}catch(e){toast(e.message,true);return;}
   if(!p.remove.length){toast(p.message);return;}
