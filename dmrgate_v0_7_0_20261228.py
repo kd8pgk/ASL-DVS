@@ -32,7 +32,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -86,6 +86,7 @@ NET_HINTS = ((BM_NAME, BM_SERVERS[2]), ("TGIF", "tgif.network"), ("FreeDMR", "")
 PREFIXES = (0, 5, 8, 4, 7, 6, 2, 1, 9, 3)
 FAV_MAX = 60
 DMR_NET_MAX = 10
+NET_MAX = 20
 TUNES_KEPT = 20
 CALLS_KEPT = 20
 OFF_TG = "4000"
@@ -1715,6 +1716,18 @@ def is_bm(net):
     return net["name"].lower().startswith("brandmeister") or net["address"].split(":")[0].endswith("brandmeister.network")
 
 
+def server_of(net):
+    address = str(net.get("address") or "").lower()
+    return "brandmeister.network" if ("." + address.rpartition(":")[0]).endswith(".brandmeister.network") else address
+
+
+def by_server(nets):
+    groups = OrderedDict()
+    for net in nets:
+        groups.setdefault(server_of(net), []).append(net)
+    return list(groups.values())
+
+
 def free_prefix(nets):
     return next((n for n in PREFIXES if n not in [net["prefix"] for net in nets]), 0)
 
@@ -1735,16 +1748,23 @@ def put_net(nets, raw, was=""):
         net = _norm_net({"name": raw.get("name"), "address": address, "password": word or "-", "url": raw.get("url")})
     except ValueError as exc:
         raise SettingsError("%s." % exc)
-    net.update(password=word, prefix=_choice(raw.get("prefix", 0), range(10), "the prefix"), on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
     others = [n for n in nets if n is not old]
     if find_net(others, net["name"]):
         raise SettingsError("%s is already in the list." % net["name"])
-    same = next((n for n in others if n["prefix"] == net["prefix"]), None)
+    mates = [n for n in others if server_of(n) == server_of(net)]
+    if old is None and len(nets) >= NET_MAX:
+        raise SettingsError("The list holds %d networks." % NET_MAX)
+    if not mates and len(by_server(others)) >= len(PREFIXES):
+        raise SettingsError("The list holds networks on %d different servers." % len(PREFIXES))
+    stays = old is not None and server_of(old) == server_of(net)
+    prefix = mates[0]["prefix"] if mates and not stays else _choice(raw.get("prefix", 0), range(10), "the prefix")
+    same = next((n for n in others if n["prefix"] == prefix and n not in mates), None)
+    if same and old and prefix == old["prefix"]:
+        prefix, same = free_prefix(others), None
     if same:
-        raise SettingsError("%s already uses %s. Each network needs its own." % (same["name"], "prefix %d" % net["prefix"] if net["prefix"] else "no prefix"))
-    if old is None and len(nets) >= DMR_NET_MAX:
-        raise SettingsError("The list holds %d networks." % DMR_NET_MAX)
-    return [net if n is old else n for n in nets] if old else nets + [net]
+        raise SettingsError("%s already uses %s. Each server needs its own." % (same["name"], "prefix %d" % prefix if prefix else "no prefix"))
+    net.update(password=word, prefix=prefix, on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
+    return [net if n is old else dict(n, prefix=prefix) if n in mates else n for n in nets] + ([] if old else [net])
 
 
 def put_fav(favs, nets, raw, typed=False):
@@ -1793,6 +1813,9 @@ def clean_settings(raw):
             log_event("Settings: radio.%s was left at its default: %s" % (key, exc), "warn")
     if isinstance(raw.get("bm"), dict) and "nets" not in raw:
         raw = dict(raw, nets=[dict(bm_net(), address=raw["bm"].get("server"), password=raw["bm"].get("password"))])
+    if isinstance(raw.get("nets"), list):
+        plain = [server_of(net) for net in raw["nets"] if isinstance(net, dict) and net.get("prefix") == 0]
+        raw = dict(raw, nets=[dict(net, prefix=0) if isinstance(net, dict) and server_of(net) in plain else net for net in raw["nets"]])
     for part, put in (("nets", lambda item: put_net(out["nets"], item)), ("favs", lambda item: put_fav(out["favs"], out["nets"], item)),
                       ("tunes", lambda item: out["tunes"] + [clean_tune(item)])):
         if not isinstance(raw.get(part), list):
@@ -1870,8 +1893,18 @@ def used_nets(settings):
     return [net for net in settings["nets"] if net["on"] and net["password"]]
 
 
+def net_links(settings):
+    first = (open_net(settings), tune_now(settings)["net"])
+    return [(next((net for name in first for net in group if net["name"] == name), group[0]), [net["name"] for net in group])
+            for group in by_server(used_nets(settings))]
+
+
+def link_tags(links):
+    return net_tags([{"name": names[0]} for _net, names in links])
+
+
 def main_net(settings):
-    return next((net["name"] for net in used_nets(settings) if not net["prefix"]), "")
+    return next((net["name"] for net, _names in net_links(settings) if not net["prefix"]), "")
 
 
 KEY_WAIT = 20
@@ -2030,12 +2063,12 @@ def mmdvm_ini(settings, port):
     ] + off)
 
 
-def net_rules(net, tune, quiet):
+def net_rules(net, names, tune, quiet):
     rows = [("TGRewrite", "1,1,2,1,%d" % TG_LAST)] if quiet else []
     tg = tune["tg"]
-    if tune["net"] == net["name"] and tg.endswith("#"):
+    if tune["net"] in names and tg.endswith("#"):
         rows += [("TypeRewrite", "2,9,2,%s,1" % tg[:-1]), ("SrcRewrite", "2,%s,2,9,1" % tg[:-1])]
-    elif tune["net"] == net["name"] and tg:
+    elif tune["net"] in names and tg:
         rows.append(("TGRewrite", "2,9,2,%s,1" % tg))
     if net["prefix"]:
         return rows + [("TGRewrite", "2,%d000001,2,1,999999" % net["prefix"])]
@@ -2044,11 +2077,11 @@ def net_rules(net, tune, quiet):
 
 def net_sections(settings):
     out = []
-    nets = used_nets(settings)
+    links = net_links(settings)
     in_use = open_net(settings)
-    for n, (net, tag) in enumerate(zip(nets, net_tags(nets)), 1):
+    for n, ((net, names), tag) in enumerate(zip(links, link_tags(links)), 1):
         host, _, port = net["address"].rpartition(":")
-        out.append(("DMR Network %d" % n, [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + net_rules(net, tune_now(settings), in_use not in ("", net["name"])) +
+        out.append(("DMR Network %d" % n, [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + net_rules(net, names, tune_now(settings), in_use not in ["", *names]) +
                     [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)]))
     return out
 
@@ -3415,7 +3448,8 @@ def host_state(complete, radio, units, seen):
 
 
 def spot(settings, net, tg):
-    return {"net": net, "tg": tg, "name": next((f["label"] for f in settings["favs"] if (f["net"], f["num"]) == (net, tg)), "")}
+    names = [net] + next((names for _net, names in net_links(settings) if net in names), [])
+    return {"net": net, "tg": tg, "name": next((f["label"] for name in names for f in settings["favs"] if (f["net"], f["num"]) == (name, tg)), "")}
 
 
 def place(settings, to, at):
@@ -3428,7 +3462,7 @@ def place(settings, to, at):
         return spot(settings, tune["net"], tune["tg"]) if tune else spot(settings, main, num)
     if num.isdigit():
         prefix, rest = divmod(int(num), 1000000)
-        for net in used_nets(settings):
+        for net, _names in net_links(settings):
             if prefix and rest and net["prefix"] == prefix:
                 return spot(settings, net["name"], str(rest))
     return spot(settings, main, num)
@@ -3447,8 +3481,9 @@ def tune_view(settings, calls):
 
 
 def net_states(settings, units, seen, old=False):
-    used = used_nets(settings)
-    tags = dict(zip([net["name"] for net in used], net_tags(used)))
+    links = net_links(settings)
+    tags = {name: tag for (_net, names), tag in zip(links, link_tags(links)) for name in names}
+    mates = {name: names for _net, names in links for name in names}
     active = units.get(NET_UNIT, {}).get("active")
     in_use = open_net(settings)
     out = []
@@ -3463,9 +3498,10 @@ def net_states(settings, units, seen, old=False):
         elif len([at for at in seen["drops"].get(tags.get(net["name"]), []) if time.time() - at < DROPS_SEC]) >= DROPS_TOLD:
             now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
         elif now and now["text"] == NAME_SAYS:
-            now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(used) < 2 else NAME_OLD if old else NAME_NEW))
+            now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(links) < 2 else NAME_OLD if old else NAME_NEW))
         out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags,
-                        quiet=net["name"] in tags and in_use not in ("", net["name"])))
+                        quiet=net["name"] in tags and in_use not in ["", *mates[net["name"]]],
+                        shares=mates[net["name"]][0] if net["name"] in tags and mates[net["name"]][0] != net["name"] else ""))
     return out
 
 
@@ -3650,14 +3686,18 @@ def node_nets(text):
 
 def merge_node(new, text):
     skip = [name.lower() for name in new["node_skip"]]
-    added, changed, left = [], [], []
-    for source in node_nets(text):
+    added, changed, left, taken = [], [], [], []
+    sources = node_nets(text)
+    at = {source["name"].lower(): source["address"].lower() for source in sources}
+    for source in sources:
         name = source["name"]
         if name.lower() in skip:
             continue
         mine = next((net for net in new["nets"] if net["node"].lower() == name.lower()), None)
         if mine is None:
-            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if is_bm(net) and is_bm(source)), None)
+            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if is_bm(net) and is_bm(source) and not net["node"] and net["name"] not in taken), None)
+            if mine:
+                taken.append(mine["name"])
             if mine and (mine["node"] or mine["password"]):
                 continue
         try:
@@ -3665,6 +3705,9 @@ def merge_node(new, text):
                 new["nets"] = put_net(new["nets"], dict(source, prefix=free_prefix(new["nets"]), node=name))
                 added.append(name)
             elif (mine["node"], mine["address"], mine["password"]) != (name, source["address"].lower(), source["password"]):
+                for net in new["nets"]:
+                    if net is not mine and server_of(net) == server_of(mine):
+                        net["address"] = at.get(net["node"].lower(), net["address"])
                 new["nets"] = put_net(new["nets"], dict(mine, address=source["address"], password=source["password"], node=name), mine["name"])
                 changed.append(mine["name"])
         except SettingsError as exc:
@@ -3706,8 +3749,9 @@ def node_sync(force=False):
     return True
 
 
-def import_net(nets, source):
-    mine = find_net(nets, source["name"]) or next((net for net in nets if is_bm(net) and is_bm(source)), None)
+def import_net(nets, source, taken):
+    mine = next((net for net in nets if net["node"].lower() == source["name"].lower()), None) or find_net(nets, source["name"]) or \
+        next((net for net in nets if is_bm(net) and is_bm(source) and net["name"] not in taken and net["node"] not in taken), None)
     if mine is None:
         nets = put_net(nets, dict(source, prefix=free_prefix(nets)))
         return nets, nets[-1]["name"], True
@@ -3720,7 +3764,7 @@ def import_conf(new, text):
     found = parse_fav_conf(text, fav_limit=500, net_limit=50)
     count = {"new": 0, "same": 0, "other": 0, "bad": len(found["bad"]), "nets": 0}
     sources = {net["name"]: net for net in found["nets"]}
-    names = {}
+    names, own = {}, [net["name"] for net in found["nets"]]
     for fav in found["favs"]:
         if fav["mode"] not in ("DMR", "STFU"):
             count["other"] += 1
@@ -3728,7 +3772,7 @@ def import_conf(new, text):
         name = fav.get("net") or next((net["name"] for net in found["nets"] if is_bm(net)), BM_NAME)
         try:
             if name not in names:
-                new["nets"], names[name], added = import_net(new["nets"], sources.get(name) or bm_net())
+                new["nets"], names[name], added = import_net(new["nets"], sources.get(name) or bm_net(), own + list(names.values()))
                 count["nets"] += added
             if any((f["net"], f["num"]) == (names[name], fav["num"]) for f in new["favs"]):
                 count["same"] += 1
@@ -3832,7 +3876,7 @@ def in_a_call(settings, now):
 
 def keep_net():
     settings, job = settings_now(), job_now()
-    if len(used_nets(settings)) < 2 or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
+    if len(net_links(settings)) < 2 or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
         return False
     limit = settings["radio"]["limit"]
     seen = WATCH.refresh(limit)
@@ -4154,7 +4198,7 @@ def system_view():
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
-                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net in used_nets(settings)]},
+                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings)]},
             "sd": sd_state()}
 
 
@@ -4172,7 +4216,7 @@ def log_all():
             "Handheld: %s" % ("last keyed up on %s at %s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"])) if tune["keyed"] else "no key-up heard yet"),
             "Network in use: %s" % (s["open"] or "all of them")]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
-                                                ", quiet" if net["quiet"] and net["state"] == "ok" else "") for net in s["nets"]]),
+                                                ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
     parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), ("page", "This page's log"))]
     return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
@@ -5933,10 +5977,10 @@ def heard_settings(settings, whole):
     tune = tune_now(settings)
     mine = [(fav["net"], fav["num"]) for fav in settings["favs"]] + [(tune["net"], tune["tg"])]
     nets = {}
-    for net in settings["nets"]:
-        if net["on"]:
-            nums = OrderedDict.fromkeys(num for name, num in mine if name == net["name"] and num.isdigit() and num != OFF_TG)
-            nets[net["name"]] = heard_net(net, list(nums), whole)
+    for group in by_server(net for net in settings["nets"] if net["on"]):
+        names = [net["name"] for net in group]
+        nums = OrderedDict.fromkeys(num for name, num in mine if name in names and num.isdigit() and num != OFF_TG)
+        nets[names[0]] = heard_net(group[0], list(nums), whole)
     return {"slots": [], "networks": nets, "active": {"all": whole}}
 
 
@@ -5980,19 +6024,28 @@ def heard_nets():
     return shown
 
 
+def heard_on(settings, nid, tg):
+    group = next((group for group in by_server(net for net in settings["nets"] if net["on"]) if group[0]["name"] == nid), [])
+    ready = [net["name"] for net in group if net["password"]]
+    label = {fav["net"]: fav["label"] for fav in settings["favs"] if fav["num"] == tg and fav["net"] in ready}
+    net = next((name for name in ready if name in label), ready[0] if ready else nid)
+    return {"net": net, "name": label.get(net, ""), "can": bool(ready)}
+
+
 def heard_view(whole):
     if whole:
         HEARD_ALL["until"] = time.monotonic() + CALLERS_ASK_SEC
     CALLERS.ask([])
     heard_step()
     settings = settings_now()
-    used = [net["name"] for net in used_nets(settings)]
-    names = {(fav["net"], fav["num"]): fav["label"] for fav in settings["favs"]}
     with HUB.lock:
         rows = [(item["n"], item["r"]) for item in HUB.active.list() if whole or HUB._passes(item["n"], item["r"])][:HEARD_SHOWN]
-    return {"ok": True, "nets": heard_nets(), "rows": [
-        {"net": nid, "at": r["t"], "from": r["call"], "who": r.get("name") or "", "tg": r["tg"], "secs": r.get("dur"), "live": bool(r.get("live")),
-         "name": names.get((nid, r["tg"])) or r.get("tgname") or "", "can": nid in used} for nid, r in rows]}
+    out = []
+    for nid, r in rows:
+        on = heard_on(settings, nid, r["tg"])
+        out.append({"net": on["net"], "at": r["t"], "from": r["call"], "who": r.get("name") or "", "tg": r["tg"], "secs": r.get("dur"), "live": bool(r.get("live")),
+                    "name": on["name"] or r.get("tgname") or "", "can": on["can"]})
+    return {"ok": True, "nets": heard_nets(), "rows": out}
 
 
 _page_cache = {}
@@ -6875,14 +6928,23 @@ function rowOn(name,num){
 }
 const settled=()=>{if(!unsaved())return true;toast("Save your favorites first, or press Reload to drop the changes.",true);return false;};
 const host=(a)=>a.replace(/:62031$/,"");
-function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";}
-function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n==="tgif"?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
+const serverOf=(a)=>{a=a.trim().toLowerCase();if(a&&!a.includes(":"))a+=":62031";return /(^|\.)brandmeister\.network:/.test(a)?"brandmeister.network":a;};
+const mates=()=>{const at=serverOf($("naddr").value);return saved.nets.filter((x)=>x.name!==editing&&serverOf(x.address)===at);};
+function fillPre(open){
+  const n=saved.nets.find((x)=>x.name===editing),with_=mates(),stays=n&&serverOf(n.address)===serverOf($("naddr").value),was=Number($("npre").value);
+  const used=saved.nets.filter((x)=>x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>!used.includes(p));
+  fill($("npre"),free.map((p)=>[p,p?String(p):"None"]));
+  $("npre").value=[open||!free.includes(was)?null:was,n?n.prefix:null,saved.prefix,free[0]].find((p)=>p!==null&&free.includes(p));
+  preNote();
+}
+function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";
+  const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";}
+function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n.startsWith("tgif")?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
 function openNet(n){
   editing=n?n.name:"";netOpen=true;
   $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value=n?n.password:"";
-  const used=saved.nets.filter((x)=>!n||x.name!==n.name).map((x)=>x.prefix),free=[0,1,2,3,4,5,6,7,8,9].filter((p)=>!used.includes(p));
-  fill($("npre"),free.map((p)=>[p,p?String(p):"None"]));$("npre").value=n?n.prefix:saved.prefix;$("non").value=!n||n.on?"1":"";
-  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;preNote();wordNote();placeForm();
+  fillPre(true);$("non").value=!n||n.on?"1":"";
+  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;wordNote();placeForm();
 }
 const closeNet=()=>{netOpen=false;editing="";placeForm();};
 async function loadSettings(){
@@ -6918,7 +6980,7 @@ function drawAir(s){
 }
 function stop(name,dot,line,sub){const d=el("div","stop"),b=el("b"),o=el("span","dot "+dot);o.setAttribute("aria-hidden","true");b.append(o,name);d.append(b,el("div","",line),el("small","",sub));return d;}
 function drawPath(s){
-  const t=s.tune,picked=t.tg&&!t.off,astray=picked&&t.pending&&t.dial,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used),still=used.filter((n)=>n.quiet&&n.state==="ok"),up=used.filter((n)=>n.state==="ok").length,c=s.now;
+  const t=s.tune,picked=t.tg&&!t.off,astray=picked&&t.pending&&t.dial,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used&&!n.shares),still=used.filter((n)=>n.quiet&&n.state==="ok"),up=used.filter((n)=>n.state==="ok").length,c=s.now;
   const hops=[
     stop("Your handheld",astray?"warn":c?"ok":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":t.dial?"Last keyed there":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
@@ -6957,7 +7019,7 @@ function drawCalls(s){
 function drawNets(s){
   for(const n of saved.nets){
     const x=s.nets.find((y)=>y.name===n.name)||{state:"off",text:"Off"},h=$(sectionOf(n.name)).previousElementSibling,line=h.querySelector("small"),long=/\./.test(x.text);
-    const rest=(long?" ":", ")+(n.prefix?(long?"P":"p")+"refix "+n.prefix:(long?"N":"n")+"o prefix")+", "+count(typedOn(n.name).length,"favorite")+(n.node?", from Node Controller":""),key=x.state+x.text+rest;
+    const rest=(long?" ":", ")+(n.prefix?(long?"P":"p")+"refix "+n.prefix:(long?"N":"n")+"o prefix")+", "+count(typedOn(n.name).length,"favorite")+(x.shares?", shares "+x.shares+"'s sign-in":"")+(n.node?", from Node Controller":""),key=x.state+x.text+rest;
     if(line.dataset.key===key)continue;line.dataset.key=key;h.querySelector(".dot").className="dot "+tone(x);put(line,[el("span",tone(x),x.text),el("span","",rest)]);
   }
 }
@@ -7104,7 +7166,8 @@ $("esave").addEventListener("click",async()=>{
 $("ereload").addEventListener("click",async()=>{if(!unsaved()||await ask("Drop your changes?","The favorites go back to what is saved on this Pi.","Reload"))act($("ereload"),async()=>{await reload(-1,true);return{message:"Loaded again."};});});
 $("nadd").addEventListener("click",()=>{openNet(null);$("nname").focus();});
 $("nclose").addEventListener("click",()=>{const n=editing;closeNet();(n?$(sectionOf(n)).previousElementSibling.querySelector("[data-net]"):$("nadd")).focus();});
-$("nname").addEventListener("input",()=>{const k=saved.known.find(([n])=>n.toLowerCase()===$("nname").value.trim().toLowerCase());if(!editing&&k&&k[1]&&!$("naddr").value)$("naddr").value=k[1];preNote();wordNote();});
+$("nname").addEventListener("input",()=>{const k=saved.known.find(([n])=>n.toLowerCase()===$("nname").value.trim().toLowerCase());if(!editing&&k&&k[1]&&!$("naddr").value)$("naddr").value=k[1];fillPre();wordNote();});
+$("naddr").addEventListener("input",()=>fillPre());
 $("npre").addEventListener("change",preNote);
 $("nform").addEventListener("submit",(e)=>{e.preventDefault();act($("nsave"),async()=>{
   const at=saved.nets.findIndex((n)=>n.name===editing);if(at>=0&&saved.nets[at].has_password&&!$("nword").value)throw new Error("Type the password, or press Forget password.");const d=await api("/api/net",{action:"save",was:editing,net:{name:$("nname").value,address:$("naddr").value,password:$("nword").value,prefix:$("npre").value,on:$("non").value==="1"}});await reload(at);closeNet();return d;});});
