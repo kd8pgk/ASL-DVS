@@ -1,6 +1,16 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_17_1_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_17_2_20261228.py`. Newest entries first.
+
+## 0.17.2 (2026-12-28)
+
+**Room for 120 favorites, your own NXDN ID and name, and a wrong warning gone.**
+
+- **Favorites:** the list held 60 in all; it now holds 120 in all, over every network.
+- **NXDN ID** (Edit tab, Hotspot settings card, shown while DMR2NXDN is on): type another ID, for example a second one for this gateway. Empty works as before: the ID is found by your call sign. If the list gives the typed number to someone else, the DMR2NXDN card says so.
+- **NXDN name ending** (same place): an ending such as `2` makes this gateway `CALL-2` in a room's list of linked nodes, so two of your nodes can be told apart. Call sign and ending have room for 10 characters together. When you talk, people still see your call sign and NXDN ID.
+- **Fixed: a false warning about another node.** Picking a new YSF or NXDN room restarts that mode's program on this Pi. After three such picks in 15 minutes the network said "Another hotspot or node may be using the same DMR ID and hotspot number". DMR2YSF and DMR2NXDN no longer say that; the other networks still do when it fits.
+- **Fixed: a pick that got lost.** For 10 seconds after a handheld call to another network, DMRGateway lets nothing through to your pick's network, but the page still said "Keyed up". Connect, Start and Disconnect now wait those seconds out first.
 
 ## 0.17.1 (2026-12-28)
 
