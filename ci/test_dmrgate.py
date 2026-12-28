@@ -1663,6 +1663,27 @@ exit 0
 """
 STUB_DPKG = "#!/bin/sh\nfor p in g++ make git ca-certificates libmosquitto-dev nlohmann-json3-dev mosquitto; do [ -e \"$DG_TMP/no-packages\" ] || echo \"$p ii \"; done\n"
 
+STUB_GIT = """#!/bin/sh
+case " $* " in *" fetch "*)
+  echo "$*" >> "$DG_TMP/fetched"
+  n=$(cat "$DG_TMP/drops" 2>/dev/null || echo 0)
+  ok=$(cat "$DG_TMP/let" 2>/dev/null || echo 0)
+  if [ "$ok" -gt 0 ]; then echo $((ok - 1)) > "$DG_TMP/let"
+  elif [ "$n" -gt 0 ]; then echo $((n - 1)) > "$DG_TMP/drops"; echo "fatal: unable to access 'https://github.com/': Could not resolve host: github.com" >&2; exit 128; fi;;
+esac
+exec %s "$@"
+"""
+STUB_APT = """#!/bin/sh
+echo "$*" >> "$DG_TMP/apt"
+case " $* " in *" --download-only "*)
+  if [ -e "$DG_TMP/old-list" ]; then echo "Err:1 http://deb.debian.org trixie/main g++ 404  Not Found [IP: 1.2.3.4 80]"; exit 100; fi
+  n=$(cat "$DG_TMP/drops" 2>/dev/null || echo 0)
+  if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$DG_TMP/drops"; echo "E: Failed to fetch http://deb.debian.org/g++.deb  Connection timed out"; exit 100; fi;;
+ *" update "*) rm -f "$DG_TMP/old-list";;
+ *) if [ -e "$DG_TMP/apt-drops" ]; then rm "$DG_TMP/apt-drops"; echo "E: Unable to fetch some archives, maybe run apt-get update"; exit 100; fi;;
+esac
+"""
+
 
 class Install(Base):
     def setUp(self):
@@ -1677,6 +1698,7 @@ class Install(Base):
         os.environ["DG_TMP"] = self.tmp
         write(self.path("made"), "", 0o666)
         self.commits = {}
+        self.git = shutil.which("git")
         for key, prog in self.m.PROGRAMS.items():
             src = self.path("origin", prog["name"])
             home = os.path.join(src, prog.get("folder", ""))
@@ -1690,6 +1712,7 @@ class Install(Base):
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
             subprocess.run([*git, "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+            subprocess.run([*git, "config", "uploadpack.allowFilter", "true"], check=True)
             self.commits[key] = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
             prog["url"] = "file://" + src
             if os.geteuid() == 0:
@@ -1702,7 +1725,8 @@ class Install(Base):
         for key in ("net", "ysf", "link"):
             self.commits[key] += self.m.edits_id(self.m.PROGRAMS[key])
         self.both = {key: self.commits[key] for key in self.m.HOTSPOT_KEYS}
-        self.m.RETRY_SEC = 0
+        self.m.RETRY_SEC, self.m.SLOW_WAITS = 0, (0,)
+        self.m._gh_fetch_impl = lambda url, limit, head=None: b""
         self.signals = [(s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT)]
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in self.signals])
 
@@ -1882,6 +1906,168 @@ class Install(Base):
         self.assertEqual(self.m.hotspot_job("install"), 1)
         self.assertEqual(self.steps()["tools"], "fail")
         self.assertIn("packages could not be installed", self.m.job_now()["message"])
+
+    def slow_line(self, choice="on", drops=0, let=0):
+        self.m.change_settings(lambda new: new.update(slow=choice))
+        write(self.path("bin", "git"), STUB_GIT % self.git, 0o755)
+        write(self.path("bin", "apt-get"), STUB_APT, 0o755)
+        self.count("drops", drops)
+        self.count("let", let)
+        write(self.path("fetched"), "", 0o666)
+        self.m.LISTS_DIR = self.path("lists")
+        write(self.path("lists", "deb_main_Packages"), "")
+        write(self.path("apt"), "")
+
+    def count(self, name, number):
+        write(self.path(name), "%d\n" % number, 0o666)
+
+    def origin(self, key, files):
+        src = os.path.join(self.path("origin"), self.m.PROGRAMS[key]["name"])
+        for name, text in files.items():
+            write(os.path.join(src, name), text)
+        git = [self.git, "-c", "safe.directory=*", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "more"], check=True)
+        self.m.PROGRAMS[key]["commit"] = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        if os.geteuid() == 0:
+            who = pwd.getpwnam("nobody")
+            for folder, _dirs, names in os.walk(src):
+                for name in [folder] + [os.path.join(folder, f) for f in names]:
+                    os.chown(name, who.pw_uid, who.pw_gid)
+
+    def fetches(self):
+        return len(read(self.path("fetched")).splitlines())
+
+    def test_a_slow_line_gets_only_the_files_the_build_needs(self):
+        self.slow_line()
+        self.origin("host", {"DMRIds.dat": "1234567 N0CALL\n" * 9, "Conf.h": "h", "Makefile": "all:\n", "Audio/en.ambe": "a", "sub/Makefile.inc": "i"})
+        seen = {}
+
+        def build(job, key):
+            src = os.path.join(self.m.BUILD_DIR, self.m.PROGRAMS[key]["name"])
+            subprocess.run(["install", "-d", "-m", "700", *(["-o", "nobody"] if os.geteuid() == 0 else []), self.m.BUILD_DIR], check=True)
+            self.m.source_get(job, self.m.PROGRAMS[key], src)
+            seen[key] = sorted(os.path.relpath(os.path.join(folder, name), src) for folder, _dirs, names in os.walk(src) if ".git" not in folder for name in names)
+            seen["lacks"] = job.read(["git", "-C", src, "rev-list", "--objects", "--missing=print", self.m.PROGRAMS[key]["commit"]], builder=True)[1].count("?")
+        job = self.m.Job("install")
+        self.addCleanup(job.close)
+        job.start("host")
+        build(job, "host")
+        self.assertEqual((seen["host"], seen["lacks"]), (["Conf.h", "Makefile", "main.cpp", "sub/Makefile.inc"], 2))
+        self.assertIn("MMDVM-Host needs 4 files, 0 are here.", self.out("host"))
+        for key, prog in self.m.PROGRAMS.items():
+            for name, _edits in prog.get("edits", ()):
+                self.assertRegex(name, self.m.SOURCE_RE, key)
+
+    def test_a_slow_line_builds_the_same_programs(self):
+        self.m.default_settings = self.fresh
+        self.slow_line(drops=3)
+        self.assertEqual((self.m.hotspot_job("install"), self.m.job_now()["message"]), (0, "Finished. The hotspot programs are installed."))
+        self.assertEqual(self.m.job_now()["commits"], self.commits)
+        self.assertEqual(self.out("host").count("The download broke off. Carrying on in 0 s."), 3)
+        self.assertEqual(self.m.job_now()["line"], "")
+
+    def test_what_arrived_is_kept_for_the_next_try(self):
+        self.slow_line(drops=99, let=3)
+        self.m.SLOW_GROUP = 1
+        self.origin("host", {"Conf.h": "h", "Log.h": "l", "Log.cpp": "c"})
+        self.assertEqual(self.m.hotspot_job("install"), 1)
+        self.assertEqual(self.m.job_now()["message"], "MMDVM-Host could not be downloaded. What has arrived is kept. Press Install to carry on.")
+        self.assertEqual(self.fetches(), 3 + self.m.SLOW_TRIES)
+        self.count("drops", 0)
+        write(self.path("fetched"), "", 0o666)
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertIn("Carrying on with what is already here.", self.out("host"))
+        self.assertIn("MMDVM-Host needs 4 files, 2 are here.", self.out("host"))
+        self.assertEqual(sum("MMDVM-Host" in line for line in read(self.path("fetched")).splitlines()), 2)
+
+    def test_a_kept_folder_of_an_older_version_or_a_damaged_one(self):
+        for harm in ("older", "lock", "object"):
+            with self.subTest(harm=harm):
+                shutil.rmtree(self.m.PROGRAM_DIR, ignore_errors=True)
+                self.slow_line(drops=99, let=1 if harm == "lock" else 2)
+                self.m.SLOW_GROUP = 1
+                self.origin("host", {"Conf.h": harm, "Log.h": harm + "l", "Log.cpp": harm + "c"})
+                self.assertEqual(self.m.hotspot_job("rebuild"), 1)
+                src = os.path.join(self.m.BUILD_DIR, "MMDVM-Host", ".git")
+                if harm == "older":
+                    self.origin("host", {"Conf.h": "newer"})
+                elif harm == "lock":
+                    shutil.rmtree(src)
+                    os.makedirs(src)
+                else:
+                    for path in glob.glob(os.path.join(src, "objects", "??", "*")) + glob.glob(os.path.join(src, "objects", "pack", "*")):
+                        os.chmod(path, 0o600)
+                        write(path, "")
+                self.count("drops", 0)
+                self.assertEqual((self.m.hotspot_job("rebuild"), self.m.job_now()["message"]), (0, "Finished. The hotspot programs are installed."), self.out("host"))
+                self.assertEqual(self.m.job_now()["commits"]["host"], self.m.PROGRAMS["host"]["commit"])
+
+    def test_auto_tests_the_line_once_and_only_for_a_download(self):
+        asked = []
+
+        def test(bps):
+            def fetch(url, limit, head=None):
+                asked.append((url.rsplit("/", 1)[-1], head))
+                if bps is None:
+                    raise self.m.GhRejected("no answer")
+                self.m._gh_rate["bps"] = bps
+                return b""
+            return fetch
+        for bps, line, pieces in ((12 * 1024, "Auto: on, the line ran at 12.0 KB/s.", True), (900 * 1024, "Auto: off, the line ran at 900.0 KB/s.", False),
+                                  (None, "Auto: on, the test of the line did not get through.", True)):
+            with self.subTest(bps=bps):
+                self.slow_line("auto")
+                self.m._gh_fetch_impl = test(bps)
+                asked.clear()
+                self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+                self.assertEqual((self.m.job_now()["line"], asked), (line, [("README.md", 65536)]))
+                self.assertEqual("--filter=blob:none" in read(self.path("fetched")), pieces)
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertEqual((len(asked), self.m.job_now()["line"]), (1, ""))
+
+    def test_auto_turns_on_when_a_download_breaks_off_and_off_never_does(self):
+        self.slow_line("auto", drops=2)
+        self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+        self.assertEqual(self.m.job_now()["line"], "Auto: on, a download broke off.")
+        self.slow_line("off", drops=3)
+        self.assertEqual(self.m.hotspot_job("rebuild"), 1)
+        self.assertEqual((self.fetches(), self.m.job_now()["line"]), (3, ""))
+        self.assertIn("MMDVM-Host could not be downloaded from GitHub. Check the internet", self.m.job_now()["message"])
+        self.assertNotIn("--filter", read(self.path("fetched")))
+
+    def test_packages_on_a_slow_line(self):
+        write(self.path("no-packages"), "")
+
+        def runs(want, code=0, age=0, **more):
+            self.slow_line(**more)
+            os.utime(self.path("lists"), (time.time() - age, time.time() - age))
+            self.assertEqual(self.m.hotspot_job("rebuild"), code)
+            told = ["update" if " update" in line else "get" if "--download-only" in line else "install" for line in read(self.path("apt")).splitlines()]
+            self.assertEqual(told, want)
+        runs(["get", "install"])
+        self.assertIn("less than a week old", self.out("tools"))
+        self.assertIn("Acquire::Retries=10", read(self.path("apt")))
+        runs(["update", "get", "install"], age=8 * 86400)
+        runs(["get", "get", "get", "install"], drops=2)
+        write(self.path("old-list"), "")
+        runs(["get", "update", "get", "install"])
+        runs(["get"] * self.m.SLOW_TRIES, code=1, drops=99)
+        self.assertEqual(self.m.job_now()["message"], "The packages could not be downloaded. What has arrived is kept. Press Build again to carry on.")
+        runs(["update", "install"], choice="off")
+        write(self.path("apt-drops"), "")
+        runs(["update", "install", "get", "install"], choice="auto")
+        self.assertEqual(self.m.job_now()["line"], "Auto: on, a download broke off.")
+
+    def test_the_slow_internet_setting(self):
+        self.assertEqual((self.m.load_settings()["slow"], self.m.status_view()["install"]["slow"]), ("auto", "auto"))
+        self.assertEqual(self.m.slow_set("on"), (200, "Slow internet: On."))
+        self.assertEqual((self.m.load_settings()["slow"], self.m.status_view()["install"]["slow"], json.loads(read(self.m.CONF_PATH))["slow"]), ("on", "on", "on"))
+        for bad in ("fast", None, 1, ["on"]):
+            self.assertEqual(self.m.slow_set(bad)[0], 400)
+        self.assertEqual(self.m.clean_settings({"slow": ["on"]})["slow"], "auto")
+        self.m.job_now = lambda: dict(self.m._job_blank(), running=True)
+        self.assertEqual(self.m.slow_set("off"), (200, "Slow internet: Off. It counts from the next download on."))
 
     def test_only_the_built_file_is_put_in_place(self):
         who = os.geteuid()
@@ -2998,6 +3184,11 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.emptyoff = [await button(4, "Copy").isDisabled(), await button(4, "Copy command").isDisabled()];
   out.copy = await clip(2, "Copy");
   out.cmd = await clip(2, "Copy command");
+  const slow = async () => [await page.textContent("#in-slow [aria-pressed=true]"), await page.textContent("#slownote")];
+  out.slow = await slow();
+  await page.click("#in-slow button:nth-child(2)");
+  await page.waitForFunction(() => document.querySelector("#in-slow [aria-pressed=true]").textContent === "On");
+  out.slow.push(...await slow(), await page.textContent("#toast"), await page.evaluate(() => document.activeElement.textContent));
   await page.click("#in-stop");
   if (await page.$eval("#ask", (d) => d.open)) await page.click("#askyes");
   await page.waitForFunction(() => /Stopped\./.test(document.querySelector("#steps .step-card:nth-child(3) pre").textContent));
@@ -4209,7 +4400,7 @@ class Page(Web):
         write(self.m.step_log("host"), "".join("c++ -c File%d.cpp\n" % n for n in range(60)))
         write(self.m.PROGRESS_PATH, "\u25b6 Building " + self.m._apt_bar(0.35) + "  file 31 of 85")
         write(os.path.join(self.m.BUILD_DIR, "x"), "")
-        job = dict(self.m._job_blank(), action="install", running=True, pid=4, started=time.time() - 60, steps={"radio": "wait", "tools": "ok", "host": "run"})
+        job = dict(self.m._job_blank(), action="install", running=True, pid=4, line="Auto: on, the line ran at 12.0 KB/s.", started=time.time() - 60, steps={"radio": "wait", "tools": "ok", "host": "run"})
         self.m.job_save(job)
 
         def stop():
@@ -4225,6 +4416,10 @@ class Page(Web):
         out = self.browse(INSTALL_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["tab"], "tab-edit")
+        self.assertEqual((out["slow"][0], out["slow"][2], out["slow"][5]), ("Auto", "On", "On"))
+        self.assertTrue(out["slow"][1].endswith("it works as On. This time: on, the line ran at 12.0 KB/s."), out["slow"][1])
+        self.assertTrue(out["slow"][3].startswith("Downloads only the files the build needs"), out["slow"][3])
+        self.assertEqual((out["slow"][4], self.m.load_settings()["slow"]), ("Slow internet: On. It counts from the next download on.", "on"))
         self.assertTrue(out["top"])
         self.assertEqual(out["pills"], ["Waiting", "OK", "Running\u2026", "Not run", "Not run"])
         self.assertRegex(out["bar"], "File59.cpp\n\u25b6 Building \u2588+\u2591+ 35%  file 31 of 85$")

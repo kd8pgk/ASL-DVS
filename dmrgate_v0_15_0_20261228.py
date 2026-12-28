@@ -43,7 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile, zip_longest
 from pathlib import Path
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -247,6 +247,21 @@ STEPS = OrderedDict([
 BUILD_FREE_MB = 500
 BUILD_STALL_SEC = 900
 RETRY_SEC = 10
+SLOW_CHOICES = ("auto", "on", "off")
+SLOW_SEC = 12 * 3600
+SLOW_WAITS = (2, 5, 10, 20, 30, 60)
+SLOW_TRIES = 15
+SLOW_GROUP = 20
+SLOW_APT = ("-o", "Acquire::Retries=10", "-o", "Acquire::http::Timeout=180", "-o", "Acquire::https::Timeout=180",
+            "-o", "Acquire::Queue-Mode=access", "-o", "Acquire::Languages=none", "-o", "APT::Get::List-Cleanup=0")
+SLOW_GIT = ("-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=180", "-c", "fetch.negotiationAlgorithm=noop")
+LISTS_DIR = "/var/lib/apt/lists"
+LISTS_KEEP_SEC = 7 * 24 * 3600
+LINE_TEST_BYTES = 65536
+SOURCE_RE = re.compile(r"(?:^|/)(?:Makefile[^/]*|[^/]+\.(?:c|cc|cpp|h|hpp|inc|mk))$")
+REFUSED_RE = re.compile(r"not our ref|epository .*not found|not a git repository|does not appear to be a git|unknown (?:switch|option)|\.lock': File exists|loose object .*corrupt|object file .* is empty|bad object|No space left"
+                        r"|enough free space|Unable to locate package|no installation candidate|unmet dependencies|404 +Not Found|Could not get lock")
+KEPT = "%s could not be downloaded. What has arrived is kept. Press %s to carry on."
 
 _LAUNCHER_PATH = "/usr/local/bin/asl_dvs_launch.py"
 
@@ -1751,7 +1766,7 @@ def default_settings():
             "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), ysf_net()],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True}
+            "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True, "slow": "auto"}
 
 
 def _text(value, limit=200):
@@ -2054,6 +2069,7 @@ def clean_settings(raw, say=left_out):
     out["tunes"] = out["tunes"][-TUNES_KEPT:]
     out["open"] = _text(raw.get("open"), 24)
     out["ids_daily"] = raw.get("ids_daily") is not False
+    out["slow"] = raw["slow"] if raw.get("slow") in SLOW_CHOICES else "auto"
     skip = raw.get("node_skip")
     out["node_skip"] = [name for name in (_text(item, 24) for item in skip[:50]) if name] if isinstance(skip, list) else []
     return out
@@ -3010,7 +3026,7 @@ def hotspot_start(settings, say=None):
 
 
 def _job_blank():
-    return {"action": "", "pid": 0, "running": False, "started": 0, "ended": 0, "ok": False, "message": "",
+    return {"action": "", "pid": 0, "running": False, "started": 0, "ended": 0, "ok": False, "message": "", "line": "",
             "steps": {}, "commits": {}, "versions": {}}
 
 
@@ -3176,6 +3192,14 @@ def job_start(action):
     return 200, "Resetting." if action == "reset" else "Started. This takes a while on a Pi Zero 2 W. You can close this page."
 
 
+def slow_set(choice):
+    if choice not in SLOW_CHOICES:
+        return 400, "Pick Auto, On or Off."
+    change_settings(lambda new: new.update(slow=choice))
+    log_event("Slow internet: %s" % choice)
+    return 200, "Slow internet: %s.%s" % (choice.capitalize(), " It counts from the next download on." if job_now()["running"] else "")
+
+
 def stop_text(action):
     if action in ("rebuild", "update"):
         return "Stopped. The installed programs were left alone. Reset clears what the build left."
@@ -3198,6 +3222,10 @@ class JobError(Exception):
 
 
 class JobStopped(JobError):
+    pass
+
+
+class Refused(JobError):
     pass
 
 
@@ -3413,6 +3441,16 @@ class GitProgress:
         return "\u25b6 %s %s" % (self.now[0], _apt_bar(self.now[1] / 100)) if self.now else ""
 
 
+class FilesProgress(GitProgress):
+    def __init__(self, at, group, total):
+        super().__init__()
+        self.at, self.group, self.total = at, group, total
+
+    def text(self, now):
+        at = self.at + (self.group * self.now[1] // 100 if self.now and self.now[0] == "Receiving objects" else 0)
+        return "\u25b6 Downloading %s  file %d of %d" % (_apt_bar(at / self.total), at, self.total)
+
+
 class MakeProgress:
     def __init__(self, total):
         self.total = total
@@ -3439,6 +3477,7 @@ class Job:
             os.remove(path)
         self.log = None
         self.shown = None
+        self.careful = None
         self.progress("")
         self.save()
 
@@ -3462,6 +3501,36 @@ class Job:
 
     def say(self, text):
         self.write("== %s  %s" % (time.strftime("%H:%M:%S"), text))
+
+    def button(self):
+        return {"install": "Install", "update": "Update"}.get(self.state["action"], "Build again")
+
+    def said(self):
+        return _job_log(self.path).rsplit("\n$ ", 1)[-1]
+
+    def auto(self, careful, why):
+        self.careful = careful
+        self.state["line"] = "Auto: %s, %s." % ("on" if careful else "off", why)
+        self.say("Slow internet, " + self.state["line"])
+        self.save()
+
+    def slow(self):
+        choice = load_settings()["slow"]
+        if choice != "auto":
+            return choice == "on"
+        if self.careful is None:
+            self.say("Testing the internet line.")
+            try:
+                _gh_fetch_impl(GITHUB_RAW_BASE + "/README.md", GITHUB_LIST_MAX_BYTES, head=LINE_TEST_BYTES)
+                self.auto(gh_link_slow(), "the line ran at %s" % (gh_link_note() or "full speed"))
+            except (GhRejected, OSError):
+                self.auto(True, "the test of the line did not get through")
+        return self.careful
+
+    def broke(self):
+        if load_settings()["slow"] == "auto" and not self.careful:
+            self.auto(True, "a download broke off")
+        return self.slow()
 
     def mark(self, step, state):
         self.state["steps"][step] = state
@@ -3576,6 +3645,56 @@ def packages_mend(job):
         job.run(["dpkg", "--force-confdef", "--force-confold", "--configure", "-a"], timeout=1800)
 
 
+def keep_trying(job, attempt, arrived=lambda: 0):
+    idle, had = 0, arrived()
+    while not attempt():
+        if REFUSED_RE.search(job.said()):
+            raise Refused("The download was refused. The output says why.")
+        now = arrived()
+        idle, had = 0 if now > had else idle + 1, now
+        if idle >= SLOW_TRIES:
+            return False
+        wait = SLOW_WAITS[min(idle, len(SLOW_WAITS) - 1)]
+        job.say("The download broke off. Carrying on in %d s." % wait)
+        time.sleep(wait)
+    return True
+
+
+def lists_age():
+    if not glob.glob(os.path.join(glob.escape(LISTS_DIR), "*_Packages*")):
+        return None
+    return max(0, time.time() - os.stat(LISTS_DIR).st_mtime)
+
+
+def tools_slow(job, apt, missing):
+    apt = [*apt, *SLOW_APT]
+    install = [*apt, "install", "-y", "--no-install-recommends"]
+
+    def refresh():
+        if job.run([*apt, "update"], timeout=SLOW_SEC) != 0:
+            job.say("The package list could not be refreshed. Trying with the one that is here.")
+
+    def get():
+        return keep_trying(job, lambda: job.run([*install, "--download-only", *missing], timeout=SLOW_SEC) == 0, lambda: _AptProgress().sizes[0])
+    age = lists_age()
+    fresh = age is None or age > LISTS_KEEP_SEC
+    if fresh:
+        refresh()
+    else:
+        job.say("The package list is less than a week old, so it is not downloaded again.")
+    try:
+        done = get()
+    except Refused:
+        if fresh:
+            raise JobError("The packages could not be installed. The output says why.")
+        refresh()
+        done = get()
+    if not done:
+        raise JobError(KEPT % ("The packages", job.button()))
+    if job.run([*install, *missing], timeout=SLOW_SEC) != 0:
+        raise JobError("The packages could not be installed. The output says why.")
+
+
 def step_tools(job):
     packages_mend(job)
     missing = packages_missing(job)
@@ -3583,10 +3702,16 @@ def step_tools(job):
         job.say("Every package is already here.")
         return
     job.say("Not here yet: %s" % ", ".join(missing))
-    lock = ["-o", "DPkg::Lock::Timeout=300"]
-    if job.run(["apt-get", *lock, "update"], timeout=1200) != 0:
+    apt = ["apt-get", "-o", "DPkg::Lock::Timeout=300"]
+    if job.slow():
+        tools_slow(job, apt, missing)
+        return
+    if job.run([*apt, "update"], timeout=1200) != 0:
         job.say("The package list could not be refreshed. Trying with the one that is here.")
-    if job.run(["apt-get", *lock, "install", "-y", "--no-install-recommends", *missing], timeout=3600) != 0:
+    if job.run([*apt, "install", "-y", "--no-install-recommends", *missing], timeout=3600) != 0:
+        if re.search(r"(?:Failed|Unable) to fetch", job.said()) and job.broke():
+            tools_slow(job, apt, missing)
+            return
         raise JobError("The packages could not be installed. The output says why.")
 
 
@@ -3624,6 +3749,74 @@ def put_program(made, path, owner):
     os.replace(path + ".new", path)
 
 
+def source_new(job, prog, src):
+    shutil.rmtree(src, ignore_errors=True)
+    for cmd in (["git", "init", "-q", src], ["git", "-C", src, "remote", "add", "origin", prog["url"]]):
+        if job.run(cmd, builder=True) != 0:
+            raise JobError("git could not make the build folder.")
+
+
+def source_whole(job, prog, src):
+    source_new(job, prog, src)
+    for tries in range(3):
+        if job.run(["git", "-C", src, "-c", "http.lowSpeedLimit=500", "-c", "http.lowSpeedTime=90", "fetch", "--progress", "--depth", "1",
+                    "origin", prog["commit"] or "HEAD"], builder=True, timeout=1800, meter=GitProgress()) == 0:
+            job.run(["git", "-C", src, "checkout", "-q", "FETCH_HEAD"], builder=True)
+            return True
+        if not REFUSED_RE.search(job.said()) and job.broke():
+            shutil.rmtree(src, ignore_errors=True)
+            return False
+        time.sleep(RETRY_SEC * tries)
+    raise JobError("%s could not be downloaded from GitHub. Check the internet connection." % prog["name"])
+
+
+def source_pieces(job, prog, src):
+    if os.path.isdir(os.path.join(src, ".git")):
+        job.say("Carrying on with what is already here.")
+    else:
+        source_new(job, prog, src)
+    git, commit, folder = ["git", "-C", src, *SLOW_GIT], prog["commit"], prog.get("folder", "")
+
+    def get(meter, *what):
+        cmd = [*git, "fetch", "--progress", "--filter=blob:none", *what]
+        if not keep_trying(job, lambda: job.run(cmd, builder=True, timeout=SLOW_SEC, meter=meter) == 0):
+            raise JobError(KEPT % (prog["name"], job.button()))
+
+    def lacking():
+        code, out, _why_ = job.read([*git, "rev-list", "--objects", "--missing=print", "--no-object-names", commit], builder=True)
+        return None if code else {line[1:] for line in out.splitlines() if line.startswith("?")}
+    if lacking() is None:
+        get(GitProgress(), "--depth", "1", "origin", commit)
+    code, out, why = job.read([*git, "ls-tree", "-r", "-z", commit, "--", folder or "."], builder=True)
+    files = {name: line.split()[2] for line, _tab, name in (row.partition("\t") for row in out.split("\0") if row) if SOURCE_RE.search(name)}
+    lack = lacking()
+    if code or lack is None or not files:
+        raise Refused(why.strip() or "git could not read the download.")
+    need = [blob for blob in dict.fromkeys(files.values()) if blob in lack]
+    total = len(set(files.values()))
+    job.say("%s needs %d files, %d are here. The rest comes in groups of %d." % (prog["name"], total, total - len(need), SLOW_GROUP))
+    for at in range(0, len(need), SLOW_GROUP):
+        group = need[at:at + SLOW_GROUP]
+        get(FilesProgress(total - len(need) + at, len(group), total), "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "origin", *group)
+    for cmd in (["update-ref", "--no-deref", "HEAD", commit], ["read-tree", commit], ["clean", "-qfdx"], ["checkout-index", "-f", "--", *files]):
+        if job.run([*git[:3], *cmd], builder=True) != 0:
+            raise Refused("git could not put the files in place.")
+
+
+def source_get(job, prog, src):
+    if not (prog["commit"] and job.slow()) and source_whole(job, prog, src):
+        return
+    try:
+        source_pieces(job, prog, src)
+    except Refused as exc:
+        job.say("%s Starting %s again." % (exc, prog["name"]))
+        shutil.rmtree(src, ignore_errors=True)
+        try:
+            source_pieces(job, prog, src)
+        except Refused:
+            raise JobError("%s could not be downloaded from GitHub. The output says why." % prog["name"])
+
+
 def step_build(job, key):
     prog = PROGRAMS[key]
     if job.state["action"] != "rebuild" and os.path.isfile(program_path(key)) and job.state["commits"].get(key) == prog["commit"] + edits_id(prog):
@@ -3638,18 +3831,7 @@ def step_build(job, key):
     if free.f_bavail * free.f_frsize < BUILD_FREE_MB * 1048576:
         raise JobError("Building needs %d MB free on the SD card." % BUILD_FREE_MB)
     src = os.path.join(BUILD_DIR, prog["name"])
-    shutil.rmtree(src, ignore_errors=True)
-    for cmd in (["git", "init", "-q", src], ["git", "-C", src, "remote", "add", "origin", prog["url"]]):
-        if job.run(cmd, builder=True) != 0:
-            raise JobError("git could not make the build folder.")
-    for tries in range(3):
-        if job.run(["git", "-C", src, "-c", "http.lowSpeedLimit=500", "-c", "http.lowSpeedTime=90", "fetch", "--progress", "--depth", "1",
-                    "origin", prog["commit"] or "HEAD"], builder=True, timeout=1800, meter=GitProgress()) == 0:
-            break
-        time.sleep(RETRY_SEC * tries)
-    else:
-        raise JobError("%s could not be downloaded from GitHub. Check the internet connection." % prog["name"])
-    job.run(["git", "-C", src, "checkout", "-q", "FETCH_HEAD"], builder=True)
+    source_get(job, prog, src)
     commit = job.read(["git", "-C", src, "rev-parse", "HEAD"], builder=True)[1].strip()
     if not re.match(r"^[0-9a-f]{40}$", commit) or (prog["commit"] and commit != prog["commit"]):
         raise JobError("The download of %s is not the version that was asked for." % prog["name"])
@@ -4280,7 +4462,7 @@ def status_view():
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
                     "started": job["started"], "ended": job["ended"], "complete": complete, "reset": job_leftovers(job),
                     "note": note, "update": bool(update), "progress": job_progress(job), "output": step_stamp("reset"),
-                    "steps": job_steps(job, radio, units)},
+                    "slow": settings["slow"], "line": job["line"], "steps": job_steps(job, radio, units)},
     }
 
 
@@ -6937,6 +7119,7 @@ GITHUB_TIMEOUT_SEC =int (os .environ .get ("INSTMON_GITHUB_TIMEOUT_SEC","30"))
 GITHUB_RETRIES = max(0, int(os.environ.get("INSTMON_GITHUB_RETRIES", "2")))
 GITHUB_MIN_BPS = max(50, int(os.environ.get("INSTMON_GITHUB_MIN_BPS", "300")))
 GITHUB_MAX_DOWNLOAD_SLOW_SEC = int(os.environ.get("INSTMON_GITHUB_MAX_DOWNLOAD_SLOW_SEC", "14400"))
+GITHUB_SLOW_BPS = int(os.environ.get("INSTMON_GITHUB_SLOW_KBPS", "30")) * 1024
 GITHUB_HEAD_STEPS = (4096, 65536)
 GITHUB_TIMEOUT_MAX_SEC = 120
 GITHUB_MAX_STALLED_FILES = 3
@@ -7293,6 +7476,23 @@ def _gh_rate_note(nbytes, secs):
     with _gh_rate_lock:
         old = _gh_rate["bps"]
         _gh_rate["bps"] = bps if old is None else old * 0.5 + bps * 0.5
+
+
+def gh_link_slow():
+    forced = os.environ.get("INSTMON_SLOW_LINK", "").strip().lower()
+    if forced in ("1", "on", "yes", "true"):
+        return True
+    if forced in ("0", "off", "no", "false"):
+        return False
+    with _gh_rate_lock:
+        bps = _gh_rate["bps"]
+    return bps is not None and bps < GITHUB_SLOW_BPS
+
+
+def gh_link_note():
+    with _gh_rate_lock:
+        bps = _gh_rate["bps"]
+    return "" if bps is None else f"{bps / 1024:.1f} KB/s"
 
 
 class GhRejected (Exception ):
@@ -9066,6 +9266,8 @@ class Handler(BaseHTTPRequestHandler):
             self._say(*job_stop())
         elif action in ("install", "update", "rebuild", "reset"):
             self._say(*job_start(action))
+        elif action == "slow":
+            self._say(*slow_set(body.get("slow")))
         else:
             self._say(400, "Pick Install, Stop or Reset.")
 
@@ -9450,6 +9652,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
 <p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
 <div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
+<div><div class="lab" id="slowlab">Slow internet</div><div class="pick" id="in-slow" role="group" aria-labelledby="slowlab" aria-describedby="slownote"></div><p class="hint" id="slownote" style="margin-top:6px"></p></div>
 <details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
 </div>
 </main>
@@ -10080,7 +10283,13 @@ function drawStatus(s){
   if(first){first=false;$("p-edit")[s.install.complete&&!s.install.update?"append":"prepend"]($("incard"));if(!s.install.complete&&tab==="gateway")show("edit");}
   if(saved&&saved.installed!==s.install.complete){saved.installed=s.install.complete;saveNames();}
 }
-const cards={},outs={};
+const cards={},outs={};let slowNow=null;
+const SLOW={auto:"Auto tests the line first. Under 30 KB a second, or once a download breaks off, it works as On.",on:"Downloads only the files the build needs, in small groups, and waits out a line that drops. What has arrived is kept: after a stop, press the button again to carry on.",off:"Downloads each program whole, in one go. One that breaks off starts from the beginning, three times at most."};
+function drawSlow(j){
+  const s=SLOW[j.slow]+(j.slow==="auto"&&j.line?" "+(j.running?"This time: ":"Last time: ")+j.line.replace("Auto: ",""):"");
+  if($("slownote").textContent!==s)$("slownote").textContent=s;
+  if(slowNow!==j.slow){const had=$("in-slow").contains(document.activeElement);slowNow=j.slow;pickRow($("in-slow"),[["auto","Auto"],["on","On"],["off","Off"]],j.slow,(v)=>act($("in-slow"),()=>api("/api/install",{action:"slow",slow:v})));if(had)$("in-slow").querySelector("[aria-pressed=true]").focus({preventScroll:true});}
+}
 function box(p,text){const none=!text,end=p.scrollHeight-p.scrollTop-p.clientHeight<30;if(none)text="(not run yet)";p.classList.toggle("placeholder",none);if(p.textContent===text)return;p.textContent=text;if(end)p.scrollTop=p.scrollHeight;}
 function out(key){return outs[key]||(outs[key]={stamp:"",text:""});}
 async function loadOut(key,stamp,done){
@@ -10114,7 +10323,7 @@ function drawInstall(j){
   const at=j.steps.findIndex((x)=>x.state==="run"),m=$("inmsg"),t=j.running?(j.action==="reset"?"Resetting.":"Running for "+span(Date.now()/1000+skew-j.started)+"."+(at<0?"":" Step "+(at+1)+" of "+j.steps.length+".")):j.message;
   m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
   $("in-go").hidden=j.running||j.complete&&!j.update;$("in-go").textContent=j.complete?"Update":"Install";$("in-stop").hidden=!j.running||j.action==="reset";$("in-again").hidden=j.running||!j.complete;$("in-reset").disabled=j.running;
-  $("innote").textContent=j.note;$("innote").hidden=!j.note;
+  $("innote").textContent=j.note;$("innote").hidden=!j.note;drawSlow(j);
   const key=[j.complete,j.running,j.ended,!!j.update].join(),live=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");
   if(key!==inKey){if(!inKey||live||j.update)fold("inbody",!live&&!j.update);inKey=key;$("insteps").open=live;}
 }

@@ -1,6 +1,27 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_14_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_15_0_20261228.py`. Newest entries first.
+
+## 0.15.0 (2026-12-28)
+
+**Slow internet: Auto, On or Off,** a switch on the Install card.
+
+- **On** is for a slow line, or one that drops:
+  - It downloads only the files the build needs, in groups of 20. MMDVM-Host is about 0.4 MB instead of
+    1.6 MB, because its list of user IDs is left out. The built programs are the same.
+  - A dropped line is waited out (15 tries in a row without progress, up to a minute apart) and the
+    download goes on where it was.
+  - What has arrived is kept after a stop or a failure. Install, Update or Build again carries on from
+    there; Reset clears it.
+  - The Debian packages are all downloaded before the first one is installed. A package list less than a
+    week old is used as it is, and refreshed when a package on it is gone. The limits of 20 minutes and one
+    hour are 12 hours.
+- **Auto,** the default, tests the line before the first download (62 KB from this project's page on
+  GitHub). Under 30 KB a second it works as On, and so it does once a download breaks off. The card
+  says what it measured. Nothing is tested when nothing has to be downloaded.
+- **Off** is as before: each program whole, in one go.
+- The switch can be pressed while an install runs and counts from the next download on.
+- The page's own update (System tab) already carried on after a drop and has no switch.
 
 ## 0.14.0 (2026-12-28)
 
