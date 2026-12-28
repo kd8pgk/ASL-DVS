@@ -110,7 +110,7 @@ PY_COPIES = (
         "_cfgr_managed_mask", "_cfgr_id_parse", "_cfgr_id_render", "_cfgr_setcall_new", "_cfgr_setcall_file",
         "_cfgr_set_callsign_value")),
     ("dmrgate", "lastheard", (
-        "log_event", "log", "_verify_root_password", "_pw_stamp", "_auth_warn", "_issue_session",
+        "log_event", "_verify_root_password", "_pw_stamp", "_auth_warn", "_issue_session",
         "_check_session", "_revoke_all_sessions", "_lockout_remaining", "_record_failure", "_record_success",
         "_is_lan", "SettingsError", "settings_set_aside", "write_settings", "render_page", "Server",
         "Handler.log_message", "Handler._peer", "Handler._proxied", "Handler._wan", "Handler._ip",

@@ -1,6 +1,33 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_4_3_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_4_4_20261228.py`. Newest entries first.
+
+## 0.4.4 (2026-12-28)
+
+A pick that does nothing now says why.
+
+- **A clear warning when the handheld is not on TG 9.** A pick only works on TG 9.
+  When the handheld keys up on another talkgroup after a pick, the Gateway tab says
+  so in amber, names the talkgroup the handheld used, and asks to change it to TG 9.
+  Before, this was one line of small grey text. The signal path marks the handheld
+  the same way and shows the number that is on the handheld.
+- The warning also covers a pick of the same talkgroup the handheld calls directly.
+  With TGIF 9050 picked, its calls come out on TG 9, so a handheld left on TG 5009050
+  may stay silent.
+- Right after a pick, the page says which talkgroup the handheld was last on, when
+  that was not TG 9.
+- **The handheld's number for a talkgroup is understood.** 5009050 typed for TGIF is
+  picked or saved as 9050, and the page says so. This is only done for a network with
+  that prefix: on BrandMeister the number stays as typed, and private calls are never
+  changed. Favorites that are already saved are left as they are.
+- A number that looks like one with a digit missing, such as 509050 on TGIF, is still
+  picked as typed, with a note that 9050 may be the one you want.
+- **Last Heard messages in plain words.** A site that does not answer was logged as
+  `_ssl.c:975: The handshake operation timed out`. It now reads "Last Heard:
+  BrandMeister: No answer from the feed address", so it is not taken for the hotspot's
+  own sign-in.
+- **Copy all** says which talkgroup the handheld last keyed up on.
+- No new build of the hotspot programs is needed.
 
 ## 0.4.3 (2026-12-28)
 

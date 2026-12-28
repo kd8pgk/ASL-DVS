@@ -12,6 +12,7 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -281,6 +282,35 @@ class Networks(Base):
         self.assertEqual({c[0] for c in self.calls}, {"restart"})
         self.assertEqual({c[1:] for c in self.calls}, {("dmrgateway.service",)})
         self.assertEqual(self.m.load_settings()["tunes"][-1]["tg"], "4000")
+
+    def test_the_handheld_s_number_for_a_talkgroup_is_understood(self):
+        self.two()
+        self.installed()
+        self.assertEqual(self.m.tune({"net": "TGIF", "tg": "5009050"}),
+                         (200, "TG 9050 is picked. 5009050 is its number on the handheld. Key up once on TG 9 to start it."))
+        self.assertEqual(self.rules()["TGIF"][0], "TGRewrite=2,9,2,9050,1")
+        self.assertEqual(self.m.tune({"net": "TGIF", "tg": "509050"}),
+                         (200, "TG 509050 is picked. If you meant TG 9050, type 9050. Key up once on TG 9 to start it."))
+        self.assertEqual(self.rules()["TGIF"][0], "TGRewrite=2,9,2,509050,1")
+        for net, tg, picked in (("TGIF", "9050", "TG 9050"), ("TGIF", "505", "TG 505"), ("TGIF", "500000", "TG 500000"), ("TGIF", "5000000", "TG 5000000"), ("TGIF", "8009050", "TG 8009050"),
+                                ("TGIF", "5050001#", "Private 5050001"), ("BrandMeister", "5009050", "TG 5009050"), ("BrandMeister", "509050", "TG 509050")):
+            self.assertEqual(self.m.tune({"net": net, "tg": tg}), (200, picked + " is picked. Key up once on TG 9 to start it."))
+            self.assertEqual(self.m.tune_now(self.m.load_settings())["tg"], tg)
+
+    def test_a_typed_favorite_gets_the_talkgroup_s_own_number(self):
+        self.two()
+        self.m.settings_now()["favs"] = [{"label": "Old", "num": "5000777", "net": "TGIF"}]
+        ecr = {"num": "5009050", "net": "tgif", "label": "ECR"}
+        rows = [dict(fav) for fav in self.m.settings_now()["favs"]]
+        self.assertEqual(self.m.save_favs({"favs": rows + [ecr]}), (200, "Saved as TG 9050. 5009050 is its number on the handheld."))
+        kept = [{"label": "Old", "num": "5000777", "net": "TGIF"}, {"label": "ECR", "num": "9050", "net": "TGIF"}]
+        self.assertEqual(self.m.load_settings()["favs"], kept)
+        self.assertEqual(self.m.save_favs({"favs": kept[::-1]}), (200, "Saved."))
+        with self.assertRaisesRegex(self.m.SettingsError, "TG 9050 on TGIF is already a favorite"):
+            self.m.save_favs({"favs": kept + [ecr]})
+        self.assertEqual(self.m.save_favs({"favs": [{"num": "509050", "net": "TGIF"}, {"num": "5009050", "net": "BrandMeister"}]}),
+                         (200, "Saved as TG 509050. If you meant TG 9050, type 9050."))
+        self.assertEqual([(fav["num"], fav["label"]) for fav in self.m.load_settings()["favs"]], [("509050", "TG 509050"), ("5009050", "TG 5009050")])
 
     def follow(self, calls=(), now=None, active="active"):
         self.m.WATCH.refresh = lambda limit: {"now": now, "calls": [{"way": way, "from": "1234567", "to": to, "at": at, "secs": 2.0, "loss": None} for way, to, at in calls]}
@@ -999,11 +1029,15 @@ class Status(Base):
         self.assertFalse(tune()["pending"])
         self.call(time.time(), "RF", "1234567", "TG 5000777")
         self.assertEqual(tune()["dial"], {"net": "TGIF", "tg": "777", "name": ""})
+        keyed = lambda: self.m.status_view()["tune"]["keyed"]
+        self.assertEqual(keyed()["on"], "TG 5000777")
+        self.assertRegex(self.m.log_view("all"), r"\nHandheld: last keyed up on TG 5000777 at [0-9:]{8}\n")
         self.call(time.time(), "RF", "1234567", "9990")
         self.assertEqual(tune()["dial"], {"net": "BrandMeister", "tg": "9990#", "name": "Parrot (echo test)"})
+        self.assertEqual(keyed()["on"], "Private 9990")
         self.call(time.time(), "network", "3112345", "TG 9")
         self.m.tune({"net": "BrandMeister", "tg": "3100"})
-        self.assertEqual((tune()["pending"], tune()["dial"]), (True, None))
+        self.assertEqual((tune()["pending"], tune()["dial"], keyed()["on"]), (True, None, "Private 9990"))
         self.call(time.time(), "network", "3112345", "TG 9")
         self.assertFalse(tune()["pending"])
         self.assertEqual([(c["place"]["net"], c["place"]["tg"]) for c in self.m.status_view()["calls"]],
@@ -1129,7 +1163,7 @@ class Status(Base):
         text = self.m.log_view("all")
         heads = [line for line in text.splitlines() if line.startswith("== ")]
         self.assertEqual(heads, ["== Network states ==", "== Last Heard states ==", "== Radio log ==", "== Networks log ==", "== This page's log =="])
-        for words in ("DMR_1701_Gateway " + self.m.VERSION, "TG 9 is TG 9050 on TGIF, picked at ", "Network in use: TGIF", "BrandMeister: Signed in since ", ", quiet\n",
+        for words in ("DMR_1701_Gateway " + self.m.VERSION, "TG 9 is TG 9050 on TGIF, picked at ", "Handheld: no key-up heard yet", "Network in use: TGIF", "BrandMeister: Signed in since ", ", quiet\n",
                       "TGIF: Signing in\n", "received RF voice header", "Password: (hidden)", "Talkgroup: TG 9050 on TGIF", "Read only while the Last Heard tab is open."):
             self.assertIn(words, text)
         self.assertNotIn(WORD, text)
@@ -1670,6 +1704,18 @@ class Heard(Base):
         self.assertEqual(texts["TGIF"], "None of its talkgroups are in your favorites.")
         self.assertEqual(texts["Home"], "This network has no public list this page can read.")
 
+    def test_a_site_that_does_not_answer_is_told_in_plain_words(self):
+        said = []
+        self.m.log_event = said.append
+
+        def late(self):
+            raise ssl.SSLError("_ssl.c:975: The handshake operation timed out")
+        with unittest.mock.patch.object(self.m.WSClient, "connect", late), unittest.mock.patch.object(self.m.Feed, "retry_wait", lambda feed: feed.stopping.set()):
+            self.m.SocketIOFeed("BrandMeister", {"url": "wss://feed.example/"}).run()
+        self.assertEqual(said, ["Last Heard: BrandMeister: No answer from the feed address"])
+        self.m.log("A dashboard page could not be read to the end (%s)", "x")
+        self.assertEqual(said[-1], "Last Heard: A dashboard page could not be read to the end (x)")
+
     def test_no_call_sign_is_sent_to_the_sites(self):
         self.assertEqual(self.m.USER_AGENT, "dmrgate/" + self.m.VERSION)
 
@@ -1903,6 +1949,31 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+ASTRAY_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], seen: [] };
+  await Promise.all(input.states.map(async (state, i) => {
+    const page = await (await browser.newContext({ viewport: { width: 320, height: 420 } })).newPage();
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    await page.route("**/api/status", (r) => r.fulfill({ json: state }));
+    await page.goto(input.url);
+    await page.waitForSelector("#pend:not([hidden])");
+    out.seen[i] = await page.evaluate(() => { const p = document.getElementById("pend"), h = document.querySelector(".stop");
+      return [p.textContent, p.className, h.querySelector("div").textContent, h.querySelector("small").textContent, h.querySelector(".dot").className, document.documentElement.scrollWidth - innerWidth]; });
+  }));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+"""
+
+
 INSTALL_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -2058,6 +2129,39 @@ class Page(Web):
         if out.get("skip"):
             self.skipTest(out["skip"])
         return out
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_handheld_that_is_not_on_tg_9_is_told(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.save_favs({"favs": [{"num": "9050", "net": "TGIF", "label": "ECR"}]})
+        self.m.Watch.read = lambda watch, args: None
+        states = []
+
+        def key(to):
+            for words in ("voice header from 1234567 to " + to, "end of voice transmission from 1234567 to %s, 0.1 seconds" % to):
+                self.m.WATCH.feed("mmdvmhost.service", time.time(), "M: 2026-12-28 02:34:13.000 DMR Slot 2, received RF " + words)
+        key("TG 5009050")
+        for tg in ("23426", "9050"):
+            self.m.tune({"net": "TGIF", "tg": tg})
+            states.append(self.m.status_view())
+            key("TG 5009050")
+            states.append(self.m.status_view())
+        key("TG 9")
+        key("TG 5000777")
+        states.append(self.m.status_view())
+        out = self.browse(ASTRAY_JS, states=states)
+        self.assertEqual(out["errors"], [])
+        first = "Your handheld was last on TG 5009050. Change it to TG 9 and key up once."
+        again = "Your handheld keyed up on TG 5009050, not on TG 9. %s Change the handheld to TG 9 and key up once."
+        ready, stray = ["TG 9, slot 2", "Leave it on this talkgroup", "dot ", 0], ["TG 5009050", "Change it to TG 9", "dot warn", 0]
+        self.assertEqual(out["seen"], [
+            ["TG 23426 on TGIF is picked. " + first, "say", *ready],
+            [again % "TG 23426 on TGIF has not started.", "say", *stray],
+            ["TG 9050 ECR on TGIF is picked. " + first, "say", *ready],
+            [again % "TG 9050 ECR on TGIF now comes out on TG 9, so the handheld may stay silent.", "say", *stray],
+            ["The handheld last keyed TG 777 on TGIF. Go back to TG 9 for TG 9050 ECR on TGIF.", "say soft", "TG 5000777", "Last keyed there", "dot ", 0]])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_in_a_browser(self):

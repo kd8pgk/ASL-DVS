@@ -31,7 +31,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -256,7 +256,7 @@ def log_event(message, level="info"):
 
 
 def log(msg, *args):
-    log_event(msg % args if args else msg)
+    log_event("Last Heard: " + (msg % tuple(friendly(arg) if isinstance(arg, Exception) else arg for arg in args) if args else msg))
 
 
 def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
@@ -1692,6 +1692,19 @@ def check_tg(value):
     return str(int(text.rstrip("#"))) + ("#" if text.endswith("#") else "")
 
 
+def net_tg(net, tg):
+    prefix, rest = divmod(int(tg.rstrip("#")), 1000000)
+    return str(rest) if prefix and rest and prefix == net["prefix"] and not tg.endswith("#") else tg
+
+
+def tg_note(net, typed, tg):
+    if tg != typed:
+        return "%s is its number on the handheld." % typed
+    if net["prefix"] and re.match(r"^%d0[0-9]{4}$" % net["prefix"], tg) and int(tg[1:]):
+        return "If you meant %s, type %d." % (tg_text(tg[1:].lstrip("0")), int(tg[1:]))
+    return ""
+
+
 def find_net(nets, name):
     name = str(name or "").strip().lower()
     return next((net for net in nets if net["name"].lower() == name), None)
@@ -1733,10 +1746,13 @@ def put_net(nets, raw, was=""):
     return [net if n is old else n for n in nets] if old else nets + [net]
 
 
-def put_fav(favs, nets, raw):
+def put_fav(favs, nets, raw, typed=False):
     if not isinstance(raw, dict):
         raise SettingsError("Type the talkgroup's number and pick its network.")
     num = check_tg(raw.get("num"))
+    net = find_net(nets, raw.get("net"))
+    if typed and net:
+        num = net_tg(net, num)
     try:
         fav = _norm_fav({"mode": "DMR", "num": num, "net": raw.get("net"), "label": raw.get("label") or tg_text(num)}, nets)
     except ValueError as exc:
@@ -3353,6 +3369,8 @@ def tune_view(settings, calls):
     out["off"] = tune["tg"] == OFF_TG
     dialed = [call for call in since if call["way"] == "in"]
     out["dial"] = place(settings, dialed[-1]["to"], dialed[-1]["at"]) if dialed and dialed[-1]["to"] not in ("TG 9", "") else None
+    keyed = [call for call in calls if call["way"] == "in" and call["to"]]
+    out["keyed"] = {"on": tg_text(keyed[-1]["to"] + "#") if keyed[-1]["to"].isdigit() else keyed[-1]["to"], "at": keyed[-1]["at"]} if keyed else None
     return out
 
 
@@ -3511,13 +3529,20 @@ def save_favs(body):
     if not isinstance(rows, list):
         raise SettingsError("Nothing to save.")
 
+    notes = []
+
     def edit(new):
         favs = []
         for row in rows:
-            favs = put_fav(favs, new["nets"], row)
+            fresh = row not in new["favs"]
+            favs = put_fav(favs, new["nets"], row, typed=fresh)
+            if fresh:
+                num = favs[-1]["num"]
+                note = tg_note(find_net(new["nets"], favs[-1]["net"]), check_tg(row["num"]), num)
+                notes.extend(["Saved as %s. %s" % (tg_text(num), note)] if note else [])
         new["favs"] = favs
     change_settings(edit)
-    return 200, "Saved."
+    return 200, notes[-1] if notes else "Saved."
 
 
 def node_leave(new, net):
@@ -3682,19 +3707,23 @@ def tune(body):
     if missing:
         return 409, "Add %s first." % _spell(missing)
     name = (tune_now(settings)["net"] or main_net(settings) or used_nets(settings)[0]["name"]) if off else body.get("net")
-    tg = OFF_TG if off else check_tg(body.get("tg"))
+    typed = tg = OFF_TG if off else check_tg(body.get("tg"))
+    note = ""
 
     def edit(new):
+        nonlocal tg, note
         net = find_net(new["nets"], name)
         if net is None:
             raise SettingsError("Pick the network from the list.")
         if net not in used_nets(new):
             raise SettingsError("%s %s on the Edit tab first." % ("Type the password for" if net["on"] else "Turn on", net["name"]))
+        tg = net_tg(net, typed)
+        note = tg_note(net, typed, tg)
         new["tunes"] = (new["tunes"] + [{"net": net["name"], "tg": tg, "at": time.time()}])[-TUNES_KEPT:]
         new["open"] = net["name"]
     old = change_settings(edit)
     log_event("Talkgroup: %s on %s" % (tg_text(tg), name))
-    return hotspot_apply(old, "Key up once on TG 9 to finish disconnecting." if off else "%s is picked. Key up once on TG 9 to start it." % tg_text(tg))
+    return hotspot_apply(old, "Key up once on TG 9 to finish disconnecting." if off else "%s is picked. %sKey up once on TG 9 to start it." % (tg_text(tg), note and note + " "))
 
 
 def keep_port():
@@ -4062,6 +4091,7 @@ def log_all():
             "Hotspot: %s" % ". ".join(text for text in (s["host"]["text"], s["host"].get("note")) if text),
             "Radio: %s" % ("%s, %s" % (s["radio"]["dev"], s["firmware"] or "firmware not known yet") if s["radio"] else "not plugged in"),
             "TG 9 is %s" % ("%s on %s, picked at %s" % (tg_text(tune["tg"]), tune["net"], clock(tune_now(settings_now())["at"])) if tune["tg"] else "not set"),
+            "Handheld: %s" % ("last keyed up on %s at %s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"])) if tune["keyed"] else "no key-up heard yet"),
             "Network in use: %s" % (s["open"] or "all of them")]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") for net in s["nets"]]),
@@ -6710,9 +6740,9 @@ function drawAir(s){
 }
 function stop(name,dot,line,sub){const d=el("div","stop"),b=el("b"),o=el("span","dot "+dot);o.setAttribute("aria-hidden","true");b.append(o,name);d.append(b,el("div","",line),el("small","",sub));return d;}
 function drawPath(s){
-  const t=s.tune,picked=t.tg&&!t.off,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used),still=used.filter((n)=>n.quiet&&n.state==="ok"),up=used.filter((n)=>n.state==="ok").length,c=s.now;
+  const t=s.tune,picked=t.tg&&!t.off,astray=picked&&t.pending&&t.dial,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used),still=used.filter((n)=>n.quiet&&n.state==="ok"),up=used.filter((n)=>n.state==="ok").length,c=s.now;
   const hops=[
-    stop("Your handheld",c?"ok":"",t.dial?tgText(t.dial.tg):"TG 9, slot 2",c?c.way==="in"?"Talking":t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":t.dial?"Last keyed there":"Leave it on this talkgroup"),
+    stop("Your handheld",astray?"warn":c?"ok":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":t.dial?"Last keyed there":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
     stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
     stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1?up+" of "+used.length+" networks signed in"+(still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
@@ -6720,7 +6750,8 @@ function drawPath(s){
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
   const p=$("pend");let text="",soft=true;
   if(t.pending&&t.off){text="Key up once on TG 9 to finish disconnecting. Until then, "+t.net+" may keep sending the last talkgroup.";soft=false;}
-  else if(t.pending&&!t.dial){text=placeText(t)+" is picked. Key up once on TG 9 to start it.";soft=false;}
+  else if(astray){text="Your handheld keyed up on "+t.keyed.on+", not on TG 9. "+(t.dial.net===t.net&&t.dial.tg===t.tg?placeText(t)+" now comes out on TG 9, so the handheld may stay silent.":placeText(t)+" has not started.")+" Change the handheld to TG 9 and key up once.";soft=false;}
+  else if(t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9 and key up once.":"Key up once on TG 9 to start it.");soft=false;}
   else if(t.dial)text="The handheld last keyed "+placeText(t.dial)+"."+(picked?" Go back to TG 9 for "+placeText(t)+".":"");
   p.textContent=text;p.hidden=!text;p.className=soft?"say soft":"say";
 }
