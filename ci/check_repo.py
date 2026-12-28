@@ -134,7 +134,18 @@ PY_COPIES = (
     ("dmrgate", "sysmon_pi02w", (
         "_hc_meminfo",)),
     ("dmrgate", "instmon", (
-        "_get_boot_disk",)),
+        "_get_boot_disk", "ensure_dirs", "safe_join", "_file_sha256_uncached", "compare_before_write", "_pref_encode",
+        "_pref_decode", "_pref_load", "_pref_save", "_locks_read", "lib_locked", "lib_lock_set", "_locked_msg",
+        "_stage_library_file", "_scan_file_header_uncached", "_scan_header_text", "_file_meta", "file_sha256",
+        "read_installed_version", "script_has_self_install", "check_python_syntax", "human_size", "_version_sort_key",
+        "_gh_rate_note", "GhRejected", "_gh_kind_for_name", "_git_blob_id", "_gh_local_blob_id", "channel_get",
+        "_gh_entry_url", "_gh_stable_cands", "_GhRetry", "_GhBadGzip", "_gh_gunzip", "_gh_conn_pool", "_GhReply",
+        "_gh_open", "_gh_part_key", "_gh_part_drop", "_gh_part_meta", "_gh_part_load", "_gh_part_append",
+        "_gh_part_prune", "_gh_fetch_once", "_gh_fetch_https_core", "_gh_fetch_https", "_gh_file_url",
+        "_gh_parse_listing", "_gh_variant", "_gh_local_files", "_gh_versions_load", "_gh_version_store",
+        "_gh_version_of", "_gh_version_known", "_xfer_begin", "_xfer_bytes", "_xfer_finish", "_xfer_speed",
+        "_xfer_snapshot", "_xfer_for", "_gh_compare", "_gh_collect_full", "_gh_progress", "_gh_is_stall",
+        "_gh_is_network_error", "stage_installed_copy_if_missing")),
     ("dmrgate", "wifimon", (
         "_job_log",)),
     ("dmrgate", "44helper", (

@@ -1,6 +1,36 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_8_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_9_0_20261228.py`. Newest entries first.
+
+## 0.9.0 (2026-12-28)
+
+One press tunes a talkgroup, Disconnect moved into the Favorites card, the card shows its
+empty places, and an **Updates** card on the System tab.
+
+- **Connect does the whole tune.** Pressing Connect, a favorite or a call on the Last Heard
+  tab sends a disconnect (a call to TG 4000) to the network in use, switches this Pi to the
+  new talkgroup, sends the new network a disconnect and keys up on the talkgroup. Start is
+  no longer needed after a pick. It stays, to do the key-up again.
+- The other networks used since the last disconnect, for example by keying up on them with
+  the handheld, get a disconnect too, one after the other. Each of those takes about 10
+  seconds longer, because the gateway holds its radio side on one network after a call.
+- If the key-up can't be sent (transmit off, the network not signed in), the talkgroup is
+  still picked and the message says what to do. If someone already talks on the new
+  talkgroup, the page says that it is connected and sends nothing.
+- **Disconnect is under the network list** in the Favorites card. It is off while that list
+  is open, so a press next to the list does not disconnect.
+- **The Favorites card shows its empty places** as blank rows of the same size, 10 for each
+  network or as many as the Edit tab has. It is as tall as the Through this gateway card,
+  and its list scrolls, with a scroll bar at the side.
+- **Updates card**, between SD card and Power. It works like this page's card in Install
+  Monitor, with Install Monitor's own functions: **Check GitHub**, **Update** (downloads the
+  newest version into the library), and in the library **Install**, **Edit**, **Download**,
+  **Delete** and **Lock** for each version, and **Upload a file**. Both tools use the same
+  library, `/var/lib/asl_dvs/instmon/library/dmrgate`.
+- **Install puts the old version back** if the new one does not start or stops again within
+  15 seconds. The hotspot stays on the air, and the page reloads by itself afterwards.
+- The Stable or Testing channel follows Install Monitor when it is on the Pi. Without it,
+  the card has its own switch.
 
 ## 0.8.0 (2026-12-28)
 

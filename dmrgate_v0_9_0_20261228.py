@@ -3,9 +3,14 @@
 from __future__ import annotations
 import argparse
 import base64
+import collections
+import configparser
+import contextlib
 import datetime as _dt
+import fnmatch
 import glob
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -21,8 +26,10 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
@@ -33,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import zip_longest
 from pathlib import Path
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -323,6 +330,66 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
 
 
 def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
@@ -1943,6 +2010,9 @@ def main_net(settings):
 KEY_WAIT = 20
 KEY_LOCK = threading.Lock()
 KEYED = {"at": -1.0}
+KEYS = {}
+OFFS = {}
+RF_HOLD = 10.5
 KEY_HEAD = "00200808023815002ca01460846d5d7f77fd757e30300110014003c013c11e806f"
 KEY_TAIL = "004f08dc028815782cd014c084ad5d7f77fd75796524022806200f801bc107805c"
 KEY_VOICE = ["b9e881526173002a6bb9e881526%s173002a6bb9e881526173002a6b" % mid for mid in
@@ -1958,6 +2028,52 @@ def key_up(settings, number=9):
             data = b"DMRD" + bytes([count]) + top + bytes([0x80 | kind]) + stream + frame + bytes(2)
             sock.sendto(struct.pack("!4H", HOST_UDP, GATE_UDP, 8 + len(data), 0) + data, ("127.0.0.1", 0))
             time.sleep(0.06)
+
+
+def send_off(settings, net):
+    key_up(settings, net["prefix"] * 1000000 + int(OFF_TG))
+    OFFS[net["name"]] = time.time()
+    log_event("Disconnect sent to %s" % net["name"])
+
+
+def held_nets(settings, calls):
+    used = dict(KEYS)
+    for call in calls:
+        on = place(settings, call["to"], call["at"])
+        if call["way"] == "in" and call["to"] and on["tg"] != OFF_TG:
+            used[on["net"]] = max(used.get(on["net"], 0), call["at"])
+    out = []
+    for net, names in net_links(settings):
+        off = max(OFFS.get(name, 0) for name in names)
+        if max(used.get(name, 0) for name in names) > off or (not off and open_net(settings) in names and not silent(settings)):
+            out.append((net, names))
+    return out
+
+
+def signed_in(settings, name):
+    seen = WATCH.refresh(settings["radio"]["limit"])
+    return next((row["state"] for row in net_states(settings, units_state(), seen) if row["name"] == name), "") == "ok"
+
+
+def leave_net(settings, target):
+    held = [(net, names) for net, names in held_nets(settings, WATCH.refresh(settings["radio"]["limit"])["calls"]) if target not in names]
+    now = [net for net, names in held if open_net(settings) in names]
+    for net in now:
+        if signed_in(settings, net["name"]):
+            send_off(settings, net)
+            time.sleep(0.4)
+    return [net for net, _names in held if net not in now]
+
+
+def leave_rest(nets):
+    for net in nets:
+        end = time.time() + KEY_WAIT
+        while not signed_in(settings_now(), net["name"]) and time.time() < end:
+            WATCH.hurry()
+            time.sleep(1)
+        if signed_in(settings_now(), net["name"]):
+            send_off(settings_now(), net)
+            time.sleep(RF_HOLD)
 
 
 def held_off(settings, pick, now):
@@ -1992,19 +2108,18 @@ def key_pick(pick):
         return 409, "Someone is talking. Press Start again when they stop."
     try:
         if pick["tg"] != OFF_TG and not pick["tg"].endswith("#"):
-            key_up(settings, find_net(settings["nets"], net)["prefix"] * 1000000 + int(OFF_TG))
+            send_off(settings, find_net(settings["nets"], net))
             time.sleep(0.4)
         key_up(settings)
     except OSError as exc:
         log_event("Start: the key-up could not be sent: %s" % exc, "err")
         return 500, "The key-up could not be sent: %s" % exc
-    KEYED["at"] = time.time()
+    KEYED["at"] = (OFFS if pick["tg"] == OFF_TG else KEYS)[net] = time.time()
     log_event("Start: keyed up on %s on %s from this page" % (tg_text(pick["tg"]), net))
     return 200, "The disconnect is sent to %s." % net if pick["tg"] == OFF_TG else "Keyed up on %s on %s for you. Leave the handheld on TG 9 to hear it." % (tg_text(pick["tg"]), net)
 
 
-def start(_body):
-    pick = tune_now(settings_now())
+def no_key(pick):
     if not hotspot_complete():
         return 409, "Install the hotspot programs first, on the Radio tab."
     if not pick["tg"]:
@@ -2013,9 +2128,44 @@ def start(_body):
         return 409, "Start can't be used for TG 9 itself. Key up once on the handheld."
     if units_state()[HOST_UNIT]["active"] != "active":
         return 409, "Transmit is off. Press Transmit on first."
+    return None
+
+
+def start(_body):
+    pick = tune_now(settings_now())
+    bad = no_key(pick)
+    if bad:
+        return bad
     if not KEY_LOCK.acquire(blocking=False):
         return 409, "A start is already on its way."
     try:
+        return key_pick(pick)
+    finally:
+        KEY_LOCK.release()
+
+
+def tune_cycle(body):
+    if body.get("key") is not True:
+        return tune(body)
+    if not KEY_LOCK.acquire(blocking=False):
+        return 409, "A start is already on its way."
+    try:
+        settings, rest = settings_now(), []
+        off = body.get("off") is True
+        target = {"net": tune_now(settings)["net"], "tg": OFF_TG} if off else {"net": body.get("net"), "tg": check_tg(body.get("tg"))}
+        if find_net(used_nets(settings), target["net"]) and no_key(target) is None:
+            try:
+                rest = leave_net(settings, find_net(used_nets(settings), target["net"])["name"])
+            except OSError as exc:
+                log_event("The disconnect could not be sent: %s" % exc, "err")
+        code, said = tune(body)
+        pick = tune_now(settings_now())
+        if code != 200 or no_key(pick):
+            return code, said
+        leave_rest(rest)
+        settings, now = settings_now(), WATCH.refresh(settings["radio"]["limit"])["now"]
+        if now and now["way"] == "out" and held_off(settings, pick, now):
+            return 200, "%s on %s is connected. Someone is talking on it now." % (tg_text(pick["tg"]), pick["net"])
         return key_pick(pick)
     finally:
         KEY_LOCK.release()
@@ -2628,12 +2778,12 @@ def job_save(job):
     atomic_write(JOB_PATH, json.dumps(job, sort_keys=True), mode=0o600)
 
 
-def _pid_is_job(pid):
+def _pid_is_job(pid, word=b"--hotspot"):
     if not pid:
         return False
     try:
         with open("/proc/%d/cmdline" % pid, "rb") as fh:
-            return b"--hotspot" in fh.read()
+            return word in fh.read()
     except OSError:
         return False
 
@@ -2720,11 +2870,14 @@ def _job_log(path: str) -> str:
 
 
 def job_spawn(action):
+    return unit_spawn(JOB_UNIT, "--hotspot", action, "-p", "Nice=10", "-p", "IOSchedulingClass=idle", "-p", "OOMScoreAdjust=500", "-p", "KillMode=mixed")
+
+
+def unit_spawn(unit, option, value, *limits):
     if not shutil.which("systemd-run"):
         return "This system has no systemd-run, so the job can't be started."
-    _systemctl("reset-failed", JOB_UNIT + ".service")
-    cmd = ["systemd-run", "--unit=" + JOB_UNIT, "--collect", "-p", "Nice=10", "-p", "IOSchedulingClass=idle",
-           "-p", "OOMScoreAdjust=500", "-p", "KillMode=mixed", "/usr/bin/python3", os.path.realpath(__file__), "--hotspot", action]
+    _systemctl("reset-failed", unit + ".service")
+    cmd = ["systemd-run", "--unit=" + unit, "--collect", *limits, "/usr/bin/python3", os.path.realpath(__file__), option, value]
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -2741,6 +2894,8 @@ def job_start(action):
         job = job_now()
         if job["running"]:
             return 409, "The install is running."
+        if swap_now()["running"]:
+            return 409, "This page is being updated. Try again in a minute or two."
         if action == "reset":
             if not job_leftovers(job):
                 return 409, NO_RESET
@@ -4461,7 +4616,7 @@ def system_view():
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
                                       "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings)]},
-            "sd": sd_state()}
+            "sd": sd_state(), "update": update_view()}
 
 
 LOG_VIEWS = {"radio": HOST_UNIT, "networks": NET_UNIT}
@@ -6381,18 +6536,1511 @@ class Server(ThreadingHTTPServer):
         log_event("Request error from %s: %s" % (client_address[0] if client_address else "?", exc), "warn")
 
 
+LIBRARY_DIR = os.environ.get("INSTMON_LIBRARY_DIR", "/var/lib/asl_dvs/instmon/library")
+SUITE_DIR = os.environ.get("INSTMON_CONFIG_DIR", "/etc/asl_dvs")
+MONITOR_UNIT = "instmon.service"
+TOOL = "dmrgate"
+TOOL_LINE = 'SERVICE_NAME = "dmrgate.service"'
+LIB_SUBDIRS = {TOOL: os.path.join(LIBRARY_DIR, TOOL)}
+ALLOWED_EXT = {TOOL: (".py",)}
+HOME_SCAN_PATTERN_MAP = [(TOOL, ["dmrgate*.py"])]
+_NAME_GLOB_ALIASES = {}
+GH_CATEGORIES = (TOOL,)
+COMP = {"name": APP_NAME, "category": TOOL, "install_link": INSTALL_BIN_PATH}
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+GITHUB_FILE_MAX_BYTES = MAX_UPLOAD_BYTES
+GITHUB_REPO =os .environ .get ("INSTMON_GITHUB_REPO","kd8pgk/ASL-DVS").strip ("/")
+GITHUB_BRANCH =os .environ .get ("INSTMON_GITHUB_BRANCH","main")
+GITHUB_RAW_BASE =f"https://raw.githubusercontent.com/{GITHUB_REPO }/{GITHUB_BRANCH }"
+GITHUB_API_LIST_URL =(f"https://api.github.com/repos/{GITHUB_REPO }/contents"
+f"?ref={urllib .parse .quote (GITHUB_BRANCH ,safe ='')}")
+GITHUB_STABLE_URL =GITHUB_RAW_BASE +"/channels/stable.json"
+GITHUB_TIMEOUT_SEC =int (os .environ .get ("INSTMON_GITHUB_TIMEOUT_SEC","30"))
+GITHUB_RETRIES = max(0, int(os.environ.get("INSTMON_GITHUB_RETRIES", "2")))
+GITHUB_MIN_BPS = max(50, int(os.environ.get("INSTMON_GITHUB_MIN_BPS", "300")))
+GITHUB_MAX_DOWNLOAD_SLOW_SEC = int(os.environ.get("INSTMON_GITHUB_MAX_DOWNLOAD_SLOW_SEC", "14400"))
+GITHUB_HEAD_STEPS = (4096, 65536)
+GITHUB_TIMEOUT_MAX_SEC = 120
+GITHUB_MAX_STALLED_FILES = 3
+GITHUB_MAX_DOWNLOAD_SEC = int(os.environ.get("INSTMON_GITHUB_MAX_DOWNLOAD_SEC", "1800"))
+GITHUB_LIST_MAX_BYTES =1024 *1024
+GITHUB_MAX_ENTRIES =1000
+GITHUB_MAX_REDIRECTS = 5
+GITHUB_REDIRECT_CODES = (301, 302, 303, 307, 308)
+PARTIAL_KEEP_SEC = 7 * 24 * 3600
+GH_FRESH_SEC =int (os .environ .get ("INSTMON_GH_FRESH_SEC","600"))
+_GH_REPO_RE =re .compile (r'^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$')
+_GH_NAME_RE =re .compile (r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+_GH_SHA1_RE =re .compile (r'^[0-9a-f]{40}$')
+_GH_VERSION_CACHE_MAX =200
+_CHANNELS =("stable","testing")
+_PREF_SECTION = "instmon"
+_PREF_PLAIN = {"channel": "channel", "build": "pi02w_build", "skip_manuals": "on"}
+XFER_WINDOW_SEC =5.0
+XFER_FAILED_KEEP_SEC =120.0
+XFER_LINE_MAX =120
+XFER_STALL_SEC =20
+_SYNTAX_CHECK_SEC = 180
+_SYNTAX_CHECK_CODE = (
+    "import sys, traceback\n"
+    "try:\n"
+    "    with open(sys.argv[1], 'rb') as fh:\n"
+    "        compile(fh.read(), sys.argv[1], 'exec', dont_inherit=True)\n"
+    "except (SyntaxError, ValueError) as exc:\n"
+    "    print(''.join(traceback.format_exception_only(type(exc), exc)).strip())\n"
+    "    sys.exit(3)\n"
+    "except MemoryError:\n"
+    "    sys.exit(4)\n")
+_FILE_META_CACHE_MAX =2000
+INSTMON_CONF = os.path.join(SUITE_DIR, "instmon.conf")
+LOCKS_PATH = os.path.join(SUITE_DIR, "instmon_locks.json")
+_CHANNEL_PREF_PATH = os.path.join(SUITE_DIR, "instmon_channel.json")
+PARTIAL_DIR = os.path.join(STATE_DIR, "partial")
+_GH_VERSION_PATH = os.path.join(STATE_DIR, "versions.json")
+_pref_lock = threading.Lock()
+_locks_mutex = threading.Lock()
+_file_meta_cache = collections.OrderedDict()
+_file_meta_cache_lock = threading.Lock()
+_gh_rate_lock = threading.Lock()
+_gh_rate = {"bps": None}
+_gh_lock = threading.Lock()
+_gh_state = {"gen": 0, "progress_at": None}
+_gh_version_cache = {}
+_gh_versions_state = {"loaded": False}
+_gh_conns = threading.local()
+_xfer_lock = threading.Lock()
+_xfer = {}
+_xfer_local = threading.local()
+
+
+def ensure_dirs ():
+    for path in LIB_SUBDIRS .values ():
+        os .makedirs (path ,exist_ok =True )
+
+
+def safe_join (base_dir ,filename ):
+    base_real =os .path .realpath (base_dir )
+    candidate =os .path .realpath (os .path .join (base_dir ,os .path .basename (filename )))
+    if candidate ==base_real or not candidate .startswith (base_real +os .sep ):
+        return None 
+    return candidate 
+
+
+def _file_sha256_uncached (path ):
+    if not os .path .isfile (path ):
+        return None 
+    h =hashlib .sha256 ()
+    with open (path ,"rb")as f :
+        for chunk in iter (lambda :f .read (65536 ),b""):
+            h .update (chunk )
+    return h .hexdigest ()
+
+
+def compare_before_write (dest_path ,data_bytes ):
+    dest_dir =os .path .dirname (dest_path )
+    if dest_dir :
+        os .makedirs (dest_dir ,exist_ok =True )
+    if os .path .isfile (dest_path ):
+        with open (dest_path ,"rb")as f :
+            existing =f .read ()
+        if existing ==data_bytes :
+            return False ,"unchanged (skipped write)"
+    base =os .path .basename (dest_path )
+    fd ,tmp_path =tempfile .mkstemp (prefix =base +".",suffix =".tmp",dir =dest_dir or ".")
+    try :
+        os .fchmod (fd ,0o600 )
+        with os .fdopen (fd ,"wb")as f :
+            f .write (data_bytes )
+        os .replace (tmp_path ,dest_path )
+    except BaseException :
+        try :
+            os .unlink (tmp_path )
+        except OSError :
+            pass 
+        raise 
+    return True ,"written"
+
+
+def _pref_encode(key, obj):
+    if key in _PREF_PLAIN:
+        val = obj.get(_PREF_PLAIN[key]) if isinstance(obj, dict) else None
+        if isinstance(val, bool):
+            return "true" if val else "false"
+        return str(val if val is not None else "")
+    return json.dumps(obj, sort_keys=True)
+
+
+def _pref_decode(key, text):
+    if key in _PREF_PLAIN:
+        field = _PREF_PLAIN[key]
+        if field == "on":
+            return {field: text.strip().lower() in ("true", "on", "yes", "1")}
+        return {field: text.strip()}
+    return json.loads(text)
+
+
+def _pref_load(key, old_path):
+    try:
+        conf_mtime = os.stat(INSTMON_CONF).st_mtime_ns
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(INSTMON_CONF, encoding="utf-8")
+        raw = cp.get(_PREF_SECTION, key, fallback=None)
+    except (OSError, configparser.Error):
+        conf_mtime, raw = -1, None
+    try:
+        old_newer = os.stat(old_path).st_mtime_ns > conf_mtime
+    except OSError:
+        old_newer = False
+    if raw is not None and not old_newer:
+        try:
+            return _pref_decode(key, raw)
+        except ValueError:
+            pass
+    with open(old_path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _pref_save(key, old_path, obj):
+    with _pref_lock:
+        compare_before_write(old_path, json.dumps(obj, indent=2).encode("utf-8"))
+        try:
+            with open(INSTMON_CONF, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError:
+            text = ""
+        atomic_write(INSTMON_CONF, ini_update(text, _PREF_SECTION, {key: _pref_encode(key, obj)}), mode=0o644, new_mode=0o644)
+
+
+def _locks_read():
+    try:
+        data = _pref_load("locks", LOCKS_PATH)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for cat, names in data.items():
+        if cat in LIB_SUBDIRS and isinstance(names, list):
+            out[cat] = {n for n in names if isinstance(n, str)}
+    return out
+
+
+def lib_locked(category, name):
+    return bool(category) and bool(name) and os.path.basename(name) in _locks_read().get(category, set())
+
+
+def lib_lock_set(category, name, locked, confirm=False):
+    if category not in LIB_SUBDIRS:
+        return 400, {"error": f"Unknown category '{category}'"}
+    target = safe_join(LIB_SUBDIRS[category], name or "")
+    if target is None or not os.path.isfile(target):
+        return 404, {"error": f"Library file not found: {name}"}
+    name = os.path.basename(target)
+    if not locked and not confirm:
+        return 400, {"error": f"Unlocking {name} needs confirmation."}
+    with _locks_mutex:
+        locks = _locks_read()
+        names = locks.setdefault(category, set())
+        if locked:
+            names.add(name)
+        else:
+            names.discard(name)
+        ensure_dirs()
+        payload = {c: sorted(v) for c, v in sorted(locks.items()) if v}
+        _pref_save("locks", LOCKS_PATH, payload)
+    if locked:
+        log_event(f"Locked {name} in the {category} library: it can't be deleted or overwritten", "ok")
+        return 200, {"message": f"{name} is locked: it can't be deleted or overwritten until you unlock it.", "level": "ok"}
+    log_event(f"Unlocked {name} in the {category} library", "warn")
+    return 200, {"message": f"{name} is unlocked: it can be deleted or overwritten again.", "level": "warn"}
+
+
+def _locked_msg(name):
+    return f"{name} is locked in the library -- uncheck Lock on its row first (it asks to confirm)."
+
+
+def _stage_library_file(category, filename, filedata, force=False, source="upload"):
+    if category not in LIB_SUBDIRS:
+        return 400, {"error": f"Unknown category '{category}'"}
+    if not filename or filedata is None:
+        return 400, {"error": "No file provided"}
+    filename = os.path.basename(filename)
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ALLOWED_EXT[category]:
+        return 400, {"error": f"'{ext}' not allowed for category '{category}' (expected {ALLOWED_EXT[category]})"}
+
+    expected_patterns = dict(HOME_SCAN_PATTERN_MAP).get(category, [])
+    name_matches = any(fnmatch.fnmatch(filename.lower(), g.lower()) for g in expected_patterns)
+    if expected_patterns and not name_matches and not force:
+        return 400, {
+            "error": f"'{filename}' doesn't look like a {category} file -- expected a name matching {' / '.join(expected_patterns)}.",
+            "mismatch": True,
+            "expected": expected_patterns,
+        }
+    if expected_patterns and not name_matches and force:
+        log_event(f"{'Imported' if source == 'usb' else 'Uploaded'} {filename} to {category} library despite naming mismatch (forced)", "warn")
+
+    ensure_dirs()
+    dest = safe_join(LIB_SUBDIRS[category], filename)
+    if dest is None:
+        return 400, {"error": "Invalid filename"}
+    if os.path.isfile(dest) and lib_locked(category, filename) and file_sha256(dest) != hashlib.sha256(filedata).hexdigest():
+        log_event(f"Refused to overwrite locked {filename} in the {category} library", "warn")
+        return 409, {"error": _locked_msg(filename)}
+    wrote, reason = compare_before_write(dest, filedata)
+    verb = {"usb": "Imported from USB:", "restore": "Restored from backup:"}.get(source, "Uploaded")
+    log_event(f"{verb} {filename} to {category} library ({reason})", "ok")
+    message = f"Staged {filename} in the {category} library." if wrote else f"{filename} already staged (unchanged)."
+    return 200, {"name": filename, "wrote": wrote, "reason": reason, "message": message, "level": "ok" if wrote else "info"}
+
+
+def _scan_file_header_uncached (path ):
+
+    if not os .path .isfile (path ):
+        return None ,False ,False 
+    try :
+        with open (path ,"r",encoding ="utf-8",errors ="replace")as f :
+            content =f .read ()
+    except OSError :
+        return None ,False ,False 
+    return _scan_header_text (content )
+
+
+def _scan_header_text (content ):
+    m =re .search (r'^\s*VERSION\s*=\s*"([^"]+)"',content ,re .MULTILINE )
+    version =m .group (1 )if m else None 
+    self_install =('add_argument("--install"'in content )and ("def install_service"in content )
+    self_uninstall =('add_argument("--uninstall"'in content )and ("def uninstall_service"in content )
+
+    if version is None :
+        m =re .search (r'^\s*SCRIPT_VERSION\s*=\s*"([^"]+)"',content ,re .MULTILINE )
+        version =m .group (1 )if m else None 
+    if version is None :
+        m =re .search (r'^\s*APP_VERSION\s*=\s*"([^"]+)"',content ,re .MULTILINE )
+        version =m .group (1 )if m else None 
+    if version is None :
+        m =re .search (r'^\s*#\s*Version\s*:\s*([0-9]+(?:\.[0-9]+)*)',content ,re .MULTILINE |re .IGNORECASE )
+        version =m .group (1 )if m else None 
+    if version is None :
+        head ="\n".join (content .split ("\n",10 )[:10 ])
+        m =re .search (r'^#\s*[A-Za-z0-9._-]+\.(?:sh|py)\s+v([0-9]+(?:\.[0-9]+)*)\b',head ,re .MULTILINE )
+        version =m .group (1 )if m else None 
+    if not self_install :
+        self_install =("--install)"in content )and ("do_install"in content )
+    if not self_uninstall :
+        self_uninstall =("--uninstall)"in content )and ("do_uninstall"in content )
+
+    return version ,self_install ,self_uninstall 
+
+
+def _file_meta (path ):
+
+    try :
+        st =os .stat (path )
+    except OSError :
+        return None ,None ,False ,False 
+    stamp =(st .st_mtime ,st .st_size )
+    with _file_meta_cache_lock :
+        cached =_file_meta_cache .get (path )
+        if cached and cached [0 ]==stamp :
+            _file_meta_cache .move_to_end (path )
+            return cached [1 ],cached [2 ],cached [3 ],cached [4 ]
+    sha =_file_sha256_uncached (path )
+    ver ,self_install ,self_uninstall =_scan_file_header_uncached (path )
+    with _file_meta_cache_lock :
+        _file_meta_cache [path ]=(stamp ,sha ,ver ,self_install ,self_uninstall )
+        _file_meta_cache .move_to_end (path )
+        while len (_file_meta_cache )>_FILE_META_CACHE_MAX :
+            _file_meta_cache .popitem (last =False )
+    return sha ,ver ,self_install ,self_uninstall 
+
+
+def file_sha256 (path ):
+    sha ,_ver ,_self_install ,_self_uninstall =_file_meta (path )
+    return sha 
+
+
+def read_installed_version (path ):
+    _sha ,ver ,_self_install ,_self_uninstall =_file_meta (path )
+    return ver 
+
+
+def script_has_self_install (path ):
+
+    _sha ,_ver ,self_install ,_self_uninstall =_file_meta (path )
+    return self_install 
+
+
+def check_python_syntax(path):
+    try:
+        r = subprocess.run([sys.executable, "-I", "-W", "ignore", "-c", _SYNTAX_CHECK_CODE, path],
+                           capture_output=True, text=True, errors="replace", timeout=_SYNTAX_CHECK_SEC)
+    except subprocess.TimeoutExpired:
+        return f"Could not check syntax: no result after {_SYNTAX_CHECK_SEC} seconds. Quiet the system and try again."
+    except OSError as exc:
+        return f"Could not check syntax: {exc}"
+    if r.returncode == 0:
+        return None
+    if r.returncode == 3:
+        return r.stdout.strip() or "syntax error"
+    if r.returncode in (4, -9):
+        return "Could not check syntax: this node ran out of free memory. Quiet the system and try again."
+    return "Could not check syntax: " + ((r.stderr or "").strip().splitlines() or [f"exit code {r.returncode}"])[-1]
+
+
+def human_size (num_bytes ):
+    for unit in ("B","KB","MB","GB"):
+        if num_bytes <1024 :
+            return f"{num_bytes :.0f} {unit }"if unit =="B"else f"{num_bytes :.1f} {unit }"
+        num_bytes /=1024 
+    return f"{num_bytes :.1f} TB"
+
+
+def _version_sort_key (ver ):
+    if not ver or ver =="?":
+        return (-1 ,)
+    if ver and ver [0 ]in ("v","V"):
+        ver =ver [1 :]
+    parts =[]
+    for p in ver .split ("."):
+        m =re .match (r"\d+",p )
+        parts .append (int (m .group ())if m else 0 )
+    return tuple (parts )
+
+
+def _gh_rate_note(nbytes, secs):
+    if nbytes < 8192 or secs <= 0:
+        return
+    bps = nbytes / secs
+    with _gh_rate_lock:
+        old = _gh_rate["bps"]
+        _gh_rate["bps"] = bps if old is None else old * 0.5 + bps * 0.5
+
+
+class GhRejected (Exception ):
+    pass
+
+
+def _gh_kind_for_name (name ):
+    lname =name .lower ()
+    for category ,globs in HOME_SCAN_PATTERN_MAP :
+        for g in globs :
+            if fnmatch .fnmatch (lname ,g .lower ()):
+                return category ,_NAME_GLOB_ALIASES .get (g ,g ).lower ()
+    return None ,None 
+
+
+def _git_blob_id (data ):
+    return hashlib .sha1 (b"blob %d\x00"%len (data )+data ).hexdigest ()
+
+
+def _gh_local_blob_id (path ):
+    try :
+        with open (path ,"rb")as f :
+            return _git_blob_id (f .read ())
+    except OSError :
+        return None 
+
+
+def channel_get ():
+    try :
+        val =_pref_load ("channel",_CHANNEL_PREF_PATH ).get ("channel")
+    except (OSError ,ValueError ,AttributeError ):
+        return "stable"
+    return val if val in _CHANNELS else "stable"
+
+
+def _gh_entry_url (entry ):
+    return entry .get ("url")or _gh_file_url (entry ["name"])
+
+
+def _gh_stable_cands ():
+    try :
+        raw =_gh_fetch_impl (GITHUB_STABLE_URL ,GITHUB_LIST_MAX_BYTES )
+    except GhRejected as exc :
+        if "404"in str (exc ):
+            raise GhRejected ("this repo has no stable list (channels/stable.json) yet -- switch to Testing to update")
+        raise 
+    try :
+        data =json .loads (raw .decode ("utf-8"))
+    except (UnicodeDecodeError ,json .JSONDecodeError )as exc :
+        raise GhRejected (f"the stable list could not be read ({exc })")
+    tools =data .get ("tools")if isinstance (data ,dict )else None 
+    if not isinstance (tools ,dict ):
+        raise GhRejected ("the stable list has no tools section")
+    out =[]
+    skipped =0 
+    for stem ,t in sorted (tools .items ()):
+        if not isinstance (t ,dict ):
+            continue 
+        name ,blob ,commit =t .get ("file"),t .get ("blob"),t .get ("commit")
+        category ,glob =_gh_kind_for_name (name )if isinstance (name ,str )else (None ,None )
+        reason =None 
+        if category is None or category not in GH_CATEGORIES :
+            continue 
+        if not _GH_NAME_RE .match (name ):
+            reason ="file name has characters instmon refuses"
+        elif os .path .splitext (name )[1 ].lower ()not in ALLOWED_EXT .get (category ,()):
+            reason =f"not allowed in the {category } library"
+        elif not isinstance (blob ,str )or not _GH_SHA1_RE .match (blob ):
+            reason ="no file id"
+        elif not isinstance (commit ,str )or not _GH_SHA1_RE .match (commit ):
+            reason ="no commit id"
+        if reason :
+            skipped +=1 
+            log_event (f"Stable list: skipped {name }: {reason }","warn")
+            continue 
+        out .append ({"name":name ,"category":category ,"glob":glob ,"blob":blob ,"size":None ,
+        "url":f"https://raw.githubusercontent.com/{GITHUB_REPO }/{commit }/{urllib .parse .quote (name )}"})
+    return out ,skipped 
+
+
+class _GhRetry(Exception):
+    pass
+
+
+class _GhBadGzip(Exception):
+    pass
+
+
+def _gh_gunzip(data, max_bytes, shown):
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        out = d.decompress(data, max_bytes + 1)
+    except zlib.error as exc:
+        raise _GhBadGzip(f"{shown} arrived damaged ({exc})")
+    if len(out) > max_bytes or d.unconsumed_tail:
+        raise GhRejected(f"{shown} is larger than the {max_bytes // 1024} KB limit")
+    if not d.eof:
+        raise _GhBadGzip(f"{shown} arrived incomplete")
+    return out
+
+
+def _gh_conn_pool():
+    pool = getattr(_gh_conns, "pool", None)
+    if pool is None:
+        pool = _gh_conns.pool = {}
+    return pool
+
+
+class _GhReply:
+    def __init__(self, host, conn, resp, url):
+        self._host = host
+        self._conn = conn
+        self._resp = resp
+        self._url = url
+        self._closed = False
+        self.status = resp.status
+        self.headers = resp.headers
+
+    def read(self, n=-1):
+        return self._resp.read(n)
+
+    def getcode(self):
+        return self.status
+
+    def geturl(self):
+        return self._url
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self._resp.isclosed() and not self._resp.will_close:
+            _gh_conn_pool()[self._host] = self._conn
+        else:
+            self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def _gh_open(url, headers, ctx, timeout):
+    for _hop in range(GITHUB_MAX_REDIRECTS + 1):
+        parts = urllib.parse.urlsplit(url)
+        host = parts.netloc
+        path = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
+        conn = _gh_conn_pool().pop(host, None)
+        if conn is None:
+            conn = http.client.HTTPSConnection(host, timeout=timeout, context=ctx)
+        else:
+            conn.timeout = timeout
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout)
+        try:
+            conn.request("GET", path, headers=headers)
+            resp = conn.getresponse()
+        except BaseException:
+            conn.close()
+            raise
+        if resp.status in GITHUB_REDIRECT_CODES:
+            location = resp.headers.get("Location")
+            resp.read()
+            if resp.isclosed() and not resp.will_close:
+                _gh_conn_pool()[host] = conn
+            else:
+                conn.close()
+            if not location:
+                raise urllib.error.HTTPError(url, resp.status, "redirect without a location", resp.headers, None)
+            url = urllib.parse.urljoin(url, location)
+            continue
+        if resp.status >= 400:
+            conn.close()
+            raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, None)
+        return _GhReply(host, conn, resp, url)
+    raise urllib.error.URLError("GitHub redirected too many times")
+
+
+def _gh_part_key(url):
+    base = os.path.join(PARTIAL_DIR, hashlib.sha1(url.encode("utf-8")).hexdigest())
+    return base + ".part", base + ".json"
+
+
+def _gh_part_drop(url):
+    for path in _gh_part_key(url):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _gh_part_meta(url, coding, etag):
+    _part, meta_path = _gh_part_key(url)
+    try:
+        os.makedirs(PARTIAL_DIR, exist_ok=True)
+        tmp = meta_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"coding": coding, "etag": etag or ""}, fh)
+        os.replace(tmp, meta_path)
+    except OSError:
+        _gh_part_drop(url)
+
+
+def _gh_part_load(url):
+    part, meta_path = _gh_part_key(url)
+    try:
+        with open(meta_path, encoding="utf-8") as fh:
+            meta = json.load(fh)
+        with open(part, "rb") as fh:
+            data = fh.read()
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(meta, dict) or not data:
+        return None, None
+    return data, meta
+
+
+def _gh_part_append(url, chunk):
+    part, _meta = _gh_part_key(url)
+    try:
+        with open(part, "ab") as fh:
+            fh.write(chunk)
+    except OSError:
+        _gh_part_drop(url)
+
+
+def _gh_part_prune():
+    try:
+        names = os.listdir(PARTIAL_DIR)
+    except OSError:
+        return
+    now = time.time()
+    for name in names:
+        path = os.path.join(PARTIAL_DIR, name)
+        try:
+            if now - os.path.getmtime(path) > PARTIAL_KEEP_SEC:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
+def _gh_fetch_once(url, headers, ctx, deadline, shown, max_bytes, chunks, total, enc=None):
+    if enc is None:
+        enc = {}
+    head = enc.get("head")
+    started = time.monotonic()
+    with _gh_open(url, headers, ctx, enc.get("timeout", GITHUB_TIMEOUT_SEC)) as resp:
+        if not resp.geturl().lower().startswith("https://"):
+            raise GhRejected("GitHub redirected the download off HTTPS")
+        coding = (resp.headers.get("Content-Encoding") or "").strip().lower()
+        if coding not in ("", "identity", "gzip"):
+            raise GhRejected(f"GitHub answered {shown} with an unsupported encoding ({coding})")
+        coding = "gzip" if coding == "gzip" else ""
+        if total and resp.getcode() != 206:
+            chunks.clear()
+            total = 0
+            if not head:
+                _gh_part_drop(url)
+        if total and enc.get("coding") != coding:
+            chunks.clear()
+            if not head:
+                _gh_part_drop(url)
+            enc.clear()
+            if head:
+                enc["head"] = head
+            raise _GhRetry(f"GitHub changed how it sends {shown}; starting that file again")
+        enc["coding"] = coding
+        if not head:
+            enc["etag"] = resp.headers.get("ETag") or enc.get("etag") or ""
+            _gh_part_meta(url, coding, enc["etag"])
+        length = resp.headers.get("Content-Length")
+        expect = int(length) if length and length.isdigit() else None
+        xfer_total = total + expect if expect is not None and not head else 0
+        if expect is not None and not head and not coding and total + expect > max_bytes:
+            raise GhRejected(f"{shown} is larger than the {max_bytes // 1024} KB limit")
+        if expect is not None and not head:
+            deadline = max(deadline, started + min(expect / GITHUB_MIN_BPS, GITHUB_MAX_DOWNLOAD_SLOW_SEC))
+        got = 0
+        while True:
+            now = time.monotonic()
+            if now > deadline:
+                raise GhRejected(f"download of {shown} took longer than {max(1, int((deadline - started) // 60))} minutes "
+                                 "-- the connection to GitHub is too slow")
+            if got >= 65536 and now - started > 120 and got / (now - started) < GITHUB_MIN_BPS:
+                raise GhRejected(f"download of {shown} is moving at under {GITHUB_MIN_BPS} bytes a second "
+                                 "-- the connection to GitHub is too slow")
+            chunk = resp.read(8192 if head else 65536)
+            if not chunk:
+                break
+            got += len(chunk)
+            total += len(chunk)
+            if not head and total > max_bytes:
+                raise GhRejected(f"{shown} is larger than the {max_bytes // 1024} KB limit")
+            if not head:
+                _gh_part_append(url, chunk)
+                _xfer_bytes(total, xfer_total)
+                _gh_progress()
+            chunks.append(chunk)
+            if head and total >= head:
+                break
+        if expect is not None and got < expect and not head:
+            raise _GhRetry(f"the connection to GitHub dropped during {shown} ({total // 1024} KB received)")
+    _gh_rate_note(got, time.monotonic() - started)
+    return total
+
+
+def _gh_fetch_https_core(url, max_bytes, head=None):
+    if not url.lower().startswith("https://"):
+        raise GhRejected("the GitHub address must start with https://")
+    if not _GH_REPO_RE.match(GITHUB_REPO):
+        raise GhRejected(f"'{GITHUB_REPO}' is not an owner/repo name")
+    shown = url.split("?", 1)[0].rsplit("/", 1)[-1] or url
+    ctx = ssl.create_default_context()
+    chunks, total, last = [], 0, ""
+    enc = {"head": head} if head else {}
+    if not head:
+        _gh_part_prune()
+        data, meta = _gh_part_load(url)
+        if data:
+            chunks.append(data)
+            total = len(data)
+            enc["coding"] = meta.get("coding") or ""
+            enc["etag"] = meta.get("etag") or ""
+            enc["resumed"] = True
+        else:
+            _gh_part_drop(url)
+    tries = GITHUB_RETRIES + 1
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(2 * attempt)
+        deadline = time.monotonic() + GITHUB_MAX_DOWNLOAD_SEC
+        headers = {
+            "User-Agent": f"instmon/{VERSION}",
+            "Accept": "application/vnd.github+json" if "api.github.com" in url else "*/*",
+            "Cache-Control": "no-cache",
+            "Accept-Encoding": "identity" if head else "gzip",
+        }
+        enc["timeout"] = min(GITHUB_TIMEOUT_SEC * (attempt + 1), max(GITHUB_TIMEOUT_SEC, GITHUB_TIMEOUT_MAX_SEC))
+        if head:
+            headers["Range"] = f"bytes={total}-{head - 1}"
+        elif total:
+            headers["Range"] = f"bytes={total}-"
+            enc["resumed"] = True
+            if enc.get("etag"):
+                headers["If-Range"] = enc["etag"]
+        try:
+            _gh_fetch_once(url, headers, ctx, deadline, shown, max_bytes, chunks, total, enc)
+            data = b"".join(chunks)
+            if head:
+                return data[:head]
+            _gh_part_drop(url)
+            if enc.get("coding") == "gzip":
+                data = _gh_gunzip(data, max_bytes, shown)
+            return data
+        except GhRejected:
+            if not head:
+                _gh_part_drop(url)
+            raise
+        except _GhBadGzip as exc:
+            if not enc.get("resumed"):
+                _gh_part_drop(url)
+                raise GhRejected(str(exc))
+            chunks.clear()
+            enc.clear()
+            if not head:
+                _gh_part_drop(url)
+            last = f"{exc}; starting that file again"
+        except _GhRetry as exc:
+            last = str(exc)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and total:
+                chunks.clear()
+                enc.clear()
+                if head:
+                    enc["head"] = head
+                if not head:
+                    _gh_part_drop(url)
+                last = f"GitHub refused to resume {shown}"
+            elif exc.code == 404:
+                if not head:
+                    _gh_part_drop(url)
+                raise GhRejected(f"{shown} was not found on GitHub (HTTP 404) -- check the repo name and branch")
+            elif exc.code in (403, 429):
+                if not head:
+                    _gh_part_drop(url)
+                raise GhRejected("GitHub's hourly limit for this node was reached -- try again later "
+                                 f"(HTTP {exc.code})")
+            elif exc.code >= 500:
+                last = f"GitHub answered HTTP {exc.code} for {shown}"
+            else:
+                if not head:
+                    _gh_part_drop(url)
+                raise GhRejected(f"GitHub answered HTTP {exc.code} for {shown}")
+        except urllib.error.URLError as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise GhRejected(f"GitHub's certificate could not be verified ({reason})")
+            if isinstance(reason, (socket.timeout, TimeoutError)):
+                last = f"GitHub did not answer within {enc['timeout']}s"
+            else:
+                last = f"cannot reach GitHub -- is this node online? ({reason})"
+        except (socket.timeout, TimeoutError):
+            last = f"GitHub stopped sending {shown} -- nothing arrived for {enc['timeout']}s"
+        except (OSError, http.client.HTTPException) as exc:
+            last = f"the connection to GitHub dropped during {shown} ({exc})"
+        except ValueError as exc:
+            if not head:
+                _gh_part_drop(url)
+            raise GhRejected(f"download of {shown} failed: {exc}")
+        total = sum(len(c) for c in chunks)
+        if not total:
+            chunks.clear()
+            if not head:
+                _gh_part_drop(url)
+    raise GhRejected(f"{last} (tried {tries} times)")
+
+
+def _gh_fetch_https(url, max_bytes, head=None):
+    key = None if head else getattr(_xfer_local, "category", None)
+    if not key:
+        return _gh_fetch_https_core(url, max_bytes, head)
+    _xfer_begin(key, getattr(_xfer_local, "name", ""), "downloading")
+    try:
+        data = _gh_fetch_https_core(url, max_bytes, head)
+    except BaseException as exc:
+        _xfer_finish(key, False, str(exc))
+        raise
+    _xfer_finish(key, True)
+    return data
+
+
+def _gh_file_url (name ):
+    return GITHUB_RAW_BASE +"/"+urllib .parse .quote (name )
+
+
+def _gh_parse_listing (raw ):
+    try :
+        data =json .loads (raw .decode ("utf-8"))
+    except (UnicodeDecodeError ,json .JSONDecodeError )as exc :
+        raise GhRejected (f"GitHub's file list could not be read ({exc })")
+    if not isinstance (data ,list ):
+        raise GhRejected ("GitHub did not return a file list -- check the repo name and branch")
+    if len (data )>GITHUB_MAX_ENTRIES :
+        raise GhRejected (f"the repo lists more than {GITHUB_MAX_ENTRIES } files")
+    out =[]
+    skipped =0 
+    for item in data :
+        if not isinstance (item ,dict )or item .get ("type")!="file":
+            continue 
+        name =item .get ("name")
+        if not isinstance (name ,str ):
+            continue 
+        category ,glob =_gh_kind_for_name (name )
+        if category is None or category not in GH_CATEGORIES :
+            continue 
+        reason =None 
+        ext =os .path .splitext (name )[1 ].lower ()
+        blob =item .get ("sha")
+        size =item .get ("size")
+        if not _GH_NAME_RE .match (name ):
+            reason ="file name has characters instmon refuses"
+        elif ext not in ALLOWED_EXT .get (category ,()):
+            reason =f"'{ext }' files are not allowed in the {category } library"
+        elif not isinstance (blob ,str )or not _GH_SHA1_RE .match (blob ):
+            reason ="GitHub gave no file id"
+        elif not isinstance (size ,int )or size <=0 :
+            reason ="empty file"
+        elif size >GITHUB_FILE_MAX_BYTES :
+            reason =f"larger than the {GITHUB_FILE_MAX_BYTES //1024 } KB limit"
+        if reason :
+            skipped +=1 
+            log_event (f"GitHub: skipped {name }: {reason }","warn")
+            continue 
+        out .append ({"name":name ,"category":category ,"glob":glob ,"blob":blob ,"size":size })
+    return out ,skipped 
+
+
+def _gh_variant(version):
+    m = re.search(r"-([A-Za-z0-9]+)\s*$", version or "")
+    return m.group(1).lower() if m else ""
+
+
+def _gh_local_files (category ,glob ):
+    out =[]
+    d =LIB_SUBDIRS [category ]
+    try :
+        names =os .listdir (d )
+    except OSError :
+        return out 
+    for n in names :
+        full =os .path .join (d ,n )
+        if not os .path .isfile (full ):
+            continue 
+        if _gh_kind_for_name (n )!=(category ,glob ):
+            continue 
+        ver =read_installed_version (full )
+        out .append ((n ,ver ,_version_sort_key (ver ),full ))
+    return out 
+
+
+def _gh_versions_load():
+    if _gh_versions_state["loaded"]:
+        return
+    _gh_versions_state["loaded"] = True
+    try:
+        with open(_GH_VERSION_PATH, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        return
+    if isinstance(saved, dict):
+        for blob, ver in list(saved.items())[-_GH_VERSION_CACHE_MAX:]:
+            if isinstance(blob, str) and (ver is None or isinstance(ver, str)):
+                _gh_version_cache.setdefault(blob, ver)
+
+
+def _gh_version_store(blob, ver):
+    if len(_gh_version_cache) >= _GH_VERSION_CACHE_MAX:
+        _gh_version_cache.clear()
+    _gh_version_cache[blob] = ver
+    try:
+        os.makedirs(os.path.dirname(_GH_VERSION_PATH), exist_ok=True)
+        atomic_write(_GH_VERSION_PATH, json.dumps(dict(_gh_version_cache)), new_mode=0o644)
+    except OSError:
+        pass
+
+
+def _gh_version_of (cand ,local ):
+    for _n ,ver ,_key ,full in local :
+        if ver and _gh_local_blob_id (full )==cand ["blob"]:
+            return ver 
+    _gh_versions_load ()
+    if cand ["blob"]in _gh_version_cache :
+        cached =_gh_version_cache [cand ["blob"]]
+        if cached is None :
+            raise GhRejected ("no version line in the first 64 KB of the file")
+        return cached 
+    ver =None 
+    for step in GITHUB_HEAD_STEPS :
+        data =_gh_fetch_impl (_gh_entry_url (cand ),GITHUB_FILE_MAX_BYTES ,head =step )
+        whole =len (data )<step 
+        if whole and _git_blob_id (data )!=cand ["blob"]:
+            raise GhRejected ("the download did not match GitHub's file list (changed mid-check?)")
+        try :
+            text =data .decode ("utf-8")if whole else data .decode ("utf-8","ignore")
+        except UnicodeDecodeError :
+            raise GhRejected ("not UTF-8 text")
+        ver ,_si ,_su =_scan_header_text (text )
+        if ver or whole :
+            break 
+    _gh_version_store (cand ["blob"],ver or None )
+    if not ver :
+        raise GhRejected ("no version line in the first 64 KB of the file")
+    return ver 
+
+
+def _gh_version_known (cand ,local ):
+    if cand ["blob"]in _gh_version_cache :
+        return True 
+    return any (ver and _gh_local_blob_id (full )==cand ["blob"]for _n ,ver ,_key ,full in local )
+
+
+def _xfer_begin (cat ,name ,phase ,now =None ):
+    now =time .monotonic ()if now is None else now
+    with _xfer_lock :
+        _xfer [cat ]={"started":now ,"moved":now ,"name":name ,"phase":phase ,"done":0 ,"total":0 ,"samples":[],"line":"","error":"","ended":None }
+
+
+def _xfer_bytes (done ,total ,now =None ):
+    cat =getattr (_xfer_local ,"category",None )
+    if not cat :
+        return
+    now =time .monotonic ()if now is None else now
+    with _xfer_lock :
+        rec =_xfer .get (cat )
+        if rec is None or rec ["phase"]!="downloading":
+            return
+        if done !=rec ["done"]:
+            rec ["moved"]=now
+        rec ["done"]=done
+        if total :
+            rec ["total"]=total
+        rec ["samples"].append ((now ,done ))
+        while len (rec ["samples"])>2 and rec ["samples"][1 ][0 ]<now -XFER_WINDOW_SEC :
+            rec ["samples"].pop (0 )
+
+
+def _xfer_finish (cat ,ok ,error ="",now =None ):
+    now =time .monotonic ()if now is None else now
+    with _xfer_lock :
+        rec =_xfer .get (cat )
+        if rec is None or rec ["phase"]=="failed":
+            return
+        if ok :
+            del _xfer [cat ]
+            return
+        rec ["phase"]="failed"
+        rec ["error"]=error [:XFER_LINE_MAX ]
+        rec ["ended"]=now
+
+
+def _xfer_speed (rec ,now ):
+    s =rec ["samples"]
+    if len (s )<2 or now -s [-1 ][0 ]>3.0 :
+        return 0.0
+    dt =s [-1 ][0 ]-s [0 ][0 ]
+    db =s [-1 ][1 ]-s [0 ][1 ]
+    if dt <=0.5 or db <0 :
+        return 0.0
+    return db /dt
+
+
+def _xfer_snapshot (now =None ):
+    now =time .monotonic ()if now is None else now
+    out ={}
+    with _xfer_lock :
+        for cat ,rec in list (_xfer .items ()):
+            if rec ["ended"]is not None and now -rec ["ended"]>XFER_FAILED_KEEP_SEC :
+                del _xfer [cat ]
+                continue
+            span =rec ["samples"][-1 ][0 ]-rec ["samples"][0 ][0 ]if len (rec ["samples"])>=2 else 0.0 
+            out [cat ]={"name":rec ["name"],"phase":rec ["phase"],"done":rec ["done"],"total":rec ["total"],
+            "speed":_xfer_speed (rec ,now ),"steady":span >=3.0 ,"line":rec ["line"],"error":rec ["error"],
+            "elapsed":max (0 ,int (now -rec ["started"])),"idle":max (0 ,int (now -rec ["moved"]))}
+    return out
+
+
+@contextlib .contextmanager
+def _xfer_for (cat ,name =""):
+    prev =(getattr (_xfer_local ,"category",None ),getattr (_xfer_local ,"name",None ))
+    _xfer_local .category ,_xfer_local .name =cat ,name
+    try :
+        yield
+    finally :
+        _xfer_local .category ,_xfer_local .name =prev
+
+
+def _gh_compare (entry ):
+    variant =_gh_variant (entry .get ("version"))
+    local =[l for l in _gh_local_files (entry ["category"],entry ["glob"])if _gh_variant (l [1 ])==variant ]
+    entry ["local_name"]=None 
+    entry ["local_version"]=None 
+    for n ,ver ,_key ,full in local :
+        if _gh_local_blob_id (full )==entry ["blob"]:
+            entry ["status"]="up_to_date"
+            entry ["local_name"]=n 
+            entry ["local_version"]=ver 
+            entry ["message"]=f"already in the library as {n }"
+            return entry 
+    if not local :
+        entry ["status"]="missing"
+        entry ["message"]="no copy of this file in the library yet"
+        return entry 
+    newest =max (local ,key =lambda t :t [2 ])
+    entry ["local_name"]=newest [0 ]
+    entry ["local_version"]=newest [1 ]
+    rkey =_version_sort_key (entry ["version"])
+    if rkey >newest [2 ]:
+        entry ["status"]="update"
+        entry ["message"]=f"library newest is v{newest [1 ]or '?'}"
+    elif rkey <newest [2 ]:
+        entry ["status"]="newer_local"
+        entry ["message"]=f"library has v{newest [1 ]} -- GitHub is older, not offered"
+    else :
+        entry ["status"]="conflict"
+        entry ["message"]=(f"library {newest [0 ]} has the same version but different content -- "
+        "not updated (never reuse a version number)")
+    return entry 
+
+
+def _gh_collect_full (gen =None ):
+    def progress (msg ):
+        if gen is not None and _gh_state ["gen"]==gen :
+            log_event (msg ,"info")
+    if channel_get ()=="stable":
+        cands ,skipped =_gh_stable_cands ()
+        progress (f"GitHub: the stable list has {len (cands )} file(s)")
+    else :
+        raw =_gh_fetch_impl (GITHUB_API_LIST_URL ,GITHUB_LIST_MAX_BYTES )
+        cands ,skipped =_gh_parse_listing (raw )
+        progress (f"GitHub: main lists {len (cands )} file(s)")
+    listed =[dict (c )for c in cands ]
+    newest ={}
+    stalled =0 
+    _gh_progress ()
+    for n ,cand in enumerate (cands ,1 ):
+        local =_gh_local_files (cand ["category"],cand ["glob"])
+        if gen is not None and not _gh_version_known (cand ,local ):
+            progress (f"GitHub: reading {cand ['name']} ({n } of {len (cands )})")
+        try :
+            ver =_gh_version_of (cand ,local )
+        except GhRejected as exc :
+            if _gh_is_network_error (exc ):
+                if not _gh_is_stall (exc )or stalled +1 >=GITHUB_MAX_STALLED_FILES :
+                    raise 
+                stalled +=1 
+                skipped +=1 
+                log_event (f"GitHub: {cand ['name']} did not arrive ({exc }) -- left for the next check","warn")
+                continue 
+            skipped +=1 
+            log_event (f"GitHub: skipped {cand ['name']}: {exc }","warn")
+            continue 
+        stalled =0 
+        _gh_progress ()
+        cand ["version"]=ver 
+        kind =(cand ["category"],cand ["glob"],_gh_variant (ver ))
+        if kind not in newest or _version_sort_key (ver )>_version_sort_key (newest [kind ]["version"]):
+            newest [kind ]=cand 
+    entries =[_gh_compare (e )for e in sorted (newest .values (),key =lambda e :(e ["category"],e ["name"]))]
+    return entries ,skipped ,listed 
+
+
+def _gh_progress():
+    with _gh_lock:
+        _gh_state["progress_at"] = time.monotonic()
+
+
+def _gh_is_stall(exc):
+    text = str(exc)
+    return any(s in text for s in ("did not answer", "stopped sending", "connection to GitHub dropped", "too slow"))
+
+
+def _gh_is_network_error(exc):
+    text = str(exc)
+    return any(s in text for s in ("reach GitHub", "hourly limit", "did not answer",
+                                   "stopped sending", "connection to GitHub", "refused to resume"))
+
+
+def stage_installed_copy_if_missing (comp ):
+
+    target =resolve_installed_target (comp )
+    target_hash =file_sha256 (target )
+    if target_hash is None :
+        return False ,None ,"",f"could not hash the installed {comp ['name']} file at {target }"
+
+    lib_dir =LIB_SUBDIRS [comp ["category"]]
+    ensure_dirs ()
+    try :
+        existing_names =os .listdir (lib_dir )
+    except OSError as exc :
+        return False ,None ,"",f"could not read the {comp ['category']} library dir: {exc }"
+
+    for existing_name in existing_names :
+        full =os .path .join (lib_dir ,existing_name )
+        if os .path .isfile (full )and file_sha256 (full )==target_hash :
+            return False ,existing_name ,f"already present in the library as {existing_name }",None 
+
+    base_name =os .path .basename (target )
+    candidate =base_name 
+    n =2 
+    while os .path .exists (os .path .join (lib_dir ,candidate )):
+        stem ,ext =os .path .splitext (base_name )
+        candidate =f"{stem }_{n }{ext }"
+        n +=1 
+
+    try :
+        shutil .copy2 (target ,os .path .join (lib_dir ,candidate ))
+    except OSError as exc :
+        return False ,None ,"",f"could not stage a library copy before uninstall: {exc }"
+
+    log_event (f"Staged installed {comp ['name']} file into the library as {candidate } before uninstall","info")
+    return True ,candidate ,f"staged a library copy as {candidate }",None 
+
+
+_gh_fetch_impl = _gh_fetch_https
+
+
+def resolve_installed_target(comp):
+    return os.path.realpath(comp["install_link"])
+
+
+UPDATE_LOCK = threading.Lock()
+UPDATE = {"busy": "", "said": "", "tone": "", "checked": 0, "fresh": 0.0, "found": None, "channel": ""}
+SWAP_UNIT = "dmrgate-update"
+SWAP_PATH = os.path.join(STATE_DIR, "update.json")
+SWAP_START_SEC = 60
+SWAP_STEADY_SEC = 15
+NO_FILE = "That file is not in the list any more."
+
+
+def monitor_here():
+    return os.path.isfile(os.path.join(UNIT_DIR, MONITOR_UNIT))
+
+
+def update_say(text, tone="", **more):
+    with UPDATE_LOCK:
+        UPDATE.update(more, said=text, tone=tone)
+    log_event("Updates: %s" % text, {"bad": "err", "": "info"}.get(tone, tone))
+
+
+def update_check():
+    channel = channel_get()
+    entries = _gh_collect_full(0)[0]
+    found = max(entries, key=lambda e: _version_sort_key(e["version"])) if entries else None
+    with UPDATE_LOCK:
+        UPDATE.update(found=found, checked=int(time.time()), fresh=time.monotonic(), channel=channel)
+    return found
+
+
+def update_none():
+    if channel_get() == "stable":
+        return "No stable version on GitHub yet. The Testing channel has the newest one."
+    return "No version of this page was found on GitHub."
+
+
+def file_checked(name, data, entry=None):
+    if entry and _git_blob_id(data) != entry["blob"]:
+        raise GhRejected("the download does not match the file GitHub listed. Press Check GitHub again")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise GhRejected("it is not a text file") from None
+    version, installs, _removes = _scan_header_text(text)
+    if not re.match(r"#!.*\bpython3?\b", text) or not installs or TOOL_LINE not in text:
+        raise GhRejected("it is not a version of %s" % APP_NAME)
+    if not version or (entry and version != entry["version"]):
+        raise GhRejected("it says it is version %s" % (version or "?"))
+    fd, tmp = tempfile.mkstemp(prefix="dmrgate_", suffix=".py")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        bad = check_python_syntax(tmp)
+    finally:
+        os.unlink(tmp)
+    if bad:
+        at = re.search(r"line (\d+)", bad)
+        raise GhRejected("%s%s" % ("line %s: " % at[1] if at else "", bad.strip().splitlines()[-1].strip()))
+    return version
+
+
+def update_get():
+    with UPDATE_LOCK:
+        entry = UPDATE["found"] if UPDATE["channel"] == channel_get() and time.monotonic() - UPDATE["fresh"] < GH_FRESH_SEC else None
+    entry = entry or update_check()
+    if not entry:
+        return update_none(), "warn"
+    entry = _gh_compare(dict(entry))
+    name, version = entry["name"], entry["version"]
+    if entry["status"] == "up_to_date":
+        return "Version %s is in the library already.%s" % (version, "" if version == VERSION else " Press Install on it to use it."), "ok"
+    if entry["status"] == "newer_local":
+        return "The library has version %s, newer than GitHub's %s. Nothing was replaced." % (entry["local_version"], version), "warn"
+    folder = LIB_SUBDIRS[TOOL]
+    dest = safe_join(folder, name)
+    if dest and os.path.isfile(dest) and lib_locked(TOOL, name):
+        raise GhRejected("%s is locked" % name)
+    with _xfer_for(TOOL, name):
+        data = _gh_fetch_impl(_gh_entry_url(entry), GITHUB_FILE_MAX_BYTES)
+    file_checked(name, data, entry)
+    ensure_dirs()
+    compare_before_write(dest, data)
+    using = file_sha256(resolve_installed_target(COMP))
+    gone = [old for old, ver, _key, full in _gh_local_files(TOOL, entry["glob"])
+            if old != name and _gh_variant(ver) == _gh_variant(version) and not lib_locked(TOOL, old) and file_sha256(full) != using]
+    for old in gone:
+        os.unlink(os.path.join(folder, old))
+    with UPDATE_LOCK:
+        UPDATE["found"] = _gh_compare(dict(entry))
+    return "Downloaded version %s. Press Install on it to use it.%s" % (version, " Deleted the old copy %s." % ", ".join(gone) if gone else ""), "ok"
+
+
+def update_look():
+    found = update_check()
+    if not found:
+        return update_none(), "warn"
+    return ("Version %s is the newest on GitHub." % found["version"]), "ok"
+
+
+def update_run(work):
+    try:
+        said, tone = work()
+    except GhRejected as exc:
+        said, tone = "Not updated: %s." % str(exc).rstrip("."), "bad"
+    except Exception as exc:
+        said, tone = "Not updated: %s: %s" % (type(exc).__name__, exc), "bad"
+    update_say(said, tone, busy="", **({"fresh": float("-inf")} if tone == "bad" else {}))
+
+
+def update_start(what):
+    with UPDATE_LOCK:
+        if UPDATE["busy"]:
+            return 409, "GitHub is being read already."
+        UPDATE.update(busy=what, said="", tone="")
+    log_event("Updates: %s, %s channel" % ("checking GitHub" if what == "check" else "update asked for", channel_get()))
+    threading.Thread(target=update_run, args=(update_look if what == "check" else update_get,), daemon=True).start()
+    return 200, "Checking GitHub."
+
+
+def update_channel(choice):
+    if choice not in _CHANNELS:
+        return 400, "Pick Stable or Testing."
+    if monitor_here():
+        return 409, "Install Monitor is on this Pi. Change the channel there."
+    with UPDATE_LOCK:
+        if UPDATE["busy"]:
+            return 409, "GitHub is being read already."
+    os.makedirs(SUITE_DIR, exist_ok=True)
+    _pref_save("channel", _CHANNEL_PREF_PATH, {"channel": choice})
+    with UPDATE_LOCK:
+        UPDATE.update(found=None, said="", tone="", checked=0, fresh=0.0)
+    log_event("Updates: the channel is %s now" % choice.capitalize())
+    return 200, "Channel: %s. Press Check GitHub." % choice.capitalize()
+
+
+def lib_path(name):
+    path = safe_join(LIB_SUBDIRS[TOOL], name) if isinstance(name, str) and name and "\0" not in name else None
+    return path if path and path.endswith(".py") and os.path.isfile(path) else None
+
+
+def lib_files():
+    try:
+        names = [name for name in os.listdir(LIB_SUBDIRS[TOOL]) if lib_path(name)]
+    except OSError:
+        return []
+    using = file_sha256(resolve_installed_target(COMP))
+    locked = _locks_read().get(TOOL, set())
+    out = []
+    for name in names:
+        path = os.path.join(LIB_SUBDIRS[TOOL], name)
+        sha, version, _installs, _removes = _file_meta(path)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        out.append({"name": name, "version": version or "?", "size": human_size(st.st_size), "at": int(st.st_mtime),
+                    "installed": sha is not None and sha == using, "locked": name in locked,
+                    "old": _version_sort_key(version) < _version_sort_key("0.9.0")})
+    return sorted(out, key=lambda row: (_version_sort_key(row["version"]), row["at"]), reverse=True)
+
+
+def swap_blank():
+    return {"running": False, "pid": 0, "started": 0, "ended": 0, "ok": False, "name": "", "version": "", "message": ""}
+
+
+def swap_now():
+    swap = swap_blank()
+    try:
+        with open(SWAP_PATH, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return swap
+    if isinstance(raw, dict):
+        swap.update({key: raw[key] for key, blank in swap.items() if type(raw.get(key)) is type(blank)})
+    if swap["running"] and not _pid_is_job(swap["pid"], b"--swap") and (swap["pid"] or time.time() - swap["started"] > 20):
+        swap.update(running=False, ok=False, message="The install stopped before it finished.")
+    return swap
+
+
+def swap_save(swap):
+    os.makedirs(STATE_DIR, mode=0o711, exist_ok=True)
+    atomic_write(SWAP_PATH, json.dumps(swap, sort_keys=True), mode=0o600)
+
+
+def update_install(name):
+    path = lib_path(name)
+    if not path:
+        return 404, NO_FILE
+    if job_now()["running"]:
+        return 409, "The hotspot programs are being built. Install this when that is done."
+    with UPDATE_LOCK:
+        if UPDATE["busy"]:
+            return 409, "GitHub is being read already."
+    with open(path, "rb") as fh:
+        data = fh.read()
+    try:
+        version = file_checked(name, data)
+    except GhRejected as exc:
+        return 409, "%s was not installed: %s." % (name, str(exc).rstrip("."))
+    with _JOB_START:
+        if swap_now()["running"]:
+            return 409, "An install is running."
+        new = dict(swap_blank(), running=True, started=int(time.time()), name=name, version=version)
+        atomic_write(step_log("update"), "", mode=0o600)
+        swap_save(new)
+        bad = unit_spawn(SWAP_UNIT, "--swap", path)
+        if bad:
+            swap_save(dict(new, running=False, message=bad))
+            return 500, bad
+    with UPDATE_LOCK:
+        UPDATE.update(said="", tone="")
+    log_event("Updates: installing %s" % name)
+    return 200, "Installing version %s. This page restarts." % version
+
+
+def service_pid():
+    done = _systemctl("show", "-p", "ActiveState,MainPID", SERVICE_NAME)
+    facts = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    return facts.get("MainPID", "0") if facts.get("ActiveState") == "active" else "0"
+
+
+def page_answers():
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d/api/health" % PORT, timeout=5) as r:
+            return r.status == 200
+    except (OSError, ValueError):
+        return False
+
+
+def page_steady():
+    end = time.monotonic() + SWAP_START_SEC
+    while not (service_pid() != "0" and page_answers()):
+        if time.monotonic() > end:
+            return "the page did not come up"
+        time.sleep(1)
+    pid, end = service_pid(), time.monotonic() + SWAP_STEADY_SEC
+    while time.monotonic() < end:
+        time.sleep(1)
+        if service_pid() != pid:
+            return "the page stopped again"
+    return "" if page_answers() else "the page stopped answering"
+
+
+def swap_in(path, say):
+    say("$ python3 %s --install" % path)
+    code = stream_job(["/usr/bin/python3", path, "--install"], say, lambda _text, _pct: None, timeout=600)
+    return "its installer ended with error %d" % code if code else page_steady()
+
+
+def swap_job(path):
+    swap = dict(swap_now(), running=True, pid=os.getpid())
+    swap_save(swap)
+
+    def say(text):
+        with open(step_log("update"), "a", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        log_event(text)
+
+    def finish(ok, message):
+        say(message)
+        swap_save(dict(swap, running=False, ok=ok, ended=int(time.time()), message=message))
+        return 0 if ok else 1
+    _saved, old, note, bad = stage_installed_copy_if_missing(COMP)
+    if bad:
+        return finish(False, "Nothing was installed: %s." % bad)
+    say("The version in use is kept in the library: %s." % note)
+    bad = swap_in(path, say)
+    if not bad:
+        return finish(True, "Version %s is installed and running." % swap["version"])
+    say("Version %s did not work: %s. Putting the old version back." % (swap["version"], bad))
+    worse = swap_in(os.path.join(LIB_SUBDIRS[TOOL], old), say)
+    if worse:
+        return finish(False, "Version %s did not work, and the old version did not come back either: %s." % (swap["version"], worse))
+    return finish(False, "Version %s did not work: %s. The old version is back." % (swap["version"], bad))
+
+
+def update_view():
+    with UPDATE_LOCK:
+        now = dict(UPDATE)
+    channel = channel_get()
+    files, found = lib_files(), None
+    if now["found"] and now["channel"] == channel:
+        entry = _gh_compare(dict(now["found"]))
+        mine = next((row for row in files if row["name"] == entry["local_name"]), None)
+        text, tone = {"update": ("Update available", "warn"), "missing": ("Not in the library", "warn"),
+                      "newer_local": ("The library is newer", ""), "conflict": ("Same version, different file", "warn"),
+                      "up_to_date": ("Installed", "ok") if mine and mine["installed"] else ("In the library, not installed", "warn")}[entry["status"]]
+        found = {"version": entry["version"], "text": text, "tone": tone}
+    bar = _xfer_snapshot().get(TOOL)
+    return {"channel": channel, "follows": monitor_here(), "busy": now["busy"], "said": now["said"], "tone": now["tone"], "checked": now["checked"],
+            "found": found, "bar": bar if bar and bar["phase"] == "downloading" else None, "files": files,
+            "swap": dict(swap_now(), log=step_stamp("update"))}
+
+
+def update_do(body):
+    action, name = body.get("action"), body.get("name")
+    if action in ("check", "update"):
+        return update_start(action)
+    if action == "channel":
+        return update_channel(body.get("channel"))
+    if action == "install":
+        return update_install(name)
+    if action not in ("delete", "lock") or not lib_path(name):
+        return (404, NO_FILE) if action in ("delete", "lock") else (400, "Unknown action.")
+    if action == "lock":
+        code, said = lib_lock_set(TOOL, name, body.get("locked") is True, body.get("confirm") is True)
+        return code, said.get("message") or said["error"]
+    if lib_locked(TOOL, name):
+        return 409, "%s is locked." % name
+    os.remove(lib_path(name))
+    log_event("Updates: deleted %s from the library" % name, "warn")
+    return 200, "Deleted %s." % name
+
+
+def lib_view(name):
+    path = lib_path(name)
+    if not path:
+        raise SettingsError(NO_FILE)
+    with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+        text = fh.read()
+    return {"ok": True, "name": os.path.basename(path), "path": path, "exists": True, "text": text, "mark": line_mark(text), "changed": 0}
+
+
+def lib_save(name, data, mark):
+    if not mark:
+        code, said = _stage_library_file(TOOL, name, data)
+        return code, dict(said, ok=code == 200, message=said.get("message") or said["error"])
+    old = lib_view(name)
+    if mark != old["mark"]:
+        raise SettingsError("This file changed after you opened it. Copy your changes, then press Reload.")
+    if lib_locked(TOOL, name):
+        raise SettingsError("%s is locked. Take the lock off first." % name)
+    try:
+        file_checked(name, data)
+    except GhRejected as exc:
+        why = str(exc).rstrip(".")
+        raise SettingsError("Not saved: %s." % why if not why.startswith("line ") else "L%s. Nothing was saved." % why[1:]) from None
+    compare_before_write(old["path"], data)
+    log_event("Updates: %s was changed by hand" % name)
+    return 200, {"ok": True, "message": "Saved %s. Press Install on it to use it." % name}
+
+
 GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/health": ("open", "get_health"), "/api/ping": ("open", "get_health"),
               "/api/whoami": ("open", "get_whoami"), "/api/status": ("auth", "get_status"),
               "/api/settings": ("auth", "get_settings"), "/api/system": ("auth", "get_system"),
               "/api/log": ("auth", "get_log"), "/api/install/log": ("auth", "get_install_log"),
               "/api/install/plan": ("auth", "get_install_plan"), "/api/heard": ("auth", "get_heard"),
-              "/api/files": ("auth", "get_files"), "/api/file": ("auth", "get_file")}
+              "/api/files": ("auth", "get_files"), "/api/file": ("auth", "get_file"),
+              "/api/library/file": ("auth", "get_library_file"), "/api/library/download": ("auth", "get_library_download")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
                "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/start": ("auth", "post_start"), "/api/install": ("auth", "post_install"),
                "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"),
-               "/api/sdtest": ("auth", "post_sdtest"), "/api/file": ("auth", "post_file")}
+               "/api/sdtest": ("auth", "post_sdtest"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update")}
+UPLOAD_PATH = "/api/library/upload"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -6535,6 +8183,9 @@ class Handler(BaseHTTPRequestHandler):
         if self._wan_refused():
             return
         path = urllib.parse.urlsplit(self.path).path
+        if path == UPLOAD_PATH:
+            self.post_library_upload()
+            return
         body = self._read_json()
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self._say(403, "Missing X-Requested-With header.")
@@ -6590,9 +8241,46 @@ class Handler(BaseHTTPRequestHandler):
         except SettingsError as exc:
             self._say(400, str(exc))
 
+    def get_library_file(self):
+        try:
+            self._json(200, lib_view(self._query("name")))
+        except SettingsError as exc:
+            self._say(400, str(exc))
+
+    def get_library_download(self):
+        path = lib_path(self._query("name"))
+        if not path:
+            self._say(404, NO_FILE)
+            return
+        with open(path, "rb") as fh:
+            data = fh.read()
+        self._head(200, "text/x-python; charset=utf-8", len(data), {"Content-Disposition": 'attachment; filename="%s"' % re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(path))})
+        self.wfile.write(data)
+
+    def post_library_upload(self):
+        self.close_connection = True
+        if self.headers.get("X-Requested-With") != "XMLHttpRequest":
+            self._say(403, "Missing X-Requested-With header.")
+            return
+        if not self._guard("auth"):
+            return
+        size = self.headers.get("Content-Length", "")
+        if not size.isdigit() or not 0 < int(size) <= MAX_UPLOAD_BYTES:
+            self._say(400, "The file is empty or larger than %d MB." % (MAX_UPLOAD_BYTES >> 20))
+            return
+        data = self.rfile.read(int(size))
+        if len(data) != int(size):
+            self._say(400, "The file did not arrive whole. Try again.")
+            return
+        try:
+            code, said = lib_save(self._query("name"), data, self._query("mark"))
+        except SettingsError as exc:
+            code, said = 400, {"ok": False, "message": str(exc)}
+        self._json(code, said)
+
     def get_install_log(self):
         step = self._query("step")
-        if step not in STEPS and step != "reset":
+        if step not in STEPS and step not in ("reset", "update"):
             self._say(400, "Pick a step.")
         else:
             self._json(200, {"ok": True, "text": _job_log(step_log(step))})
@@ -6650,8 +8338,11 @@ class Handler(BaseHTTPRequestHandler):
     def post_file(self, body):
         self._save(file_save, body)
 
+    def post_update(self, body):
+        self._save(update_do, body)
+
     def post_tune(self, body):
-        self._save(tune, body)
+        self._save(tune_cycle, body)
 
     def post_start(self, body):
         self._save(start, body)
@@ -6746,6 +8437,9 @@ nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue);backgr
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 #keyrow{align-items:center}
 .acts .btn{flex:1 1 130px}
+#tform{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto auto}
+#tform select,#tform input{width:100%;min-width:0}
+#tnet{grid-area:1/1}#toff{grid-area:2/1}
 label,.lab{display:block;margin-bottom:4px;font-size:14px}
 input,select{width:100%;font-size:16px;color:var(--text);background:var(--bg);border:1px solid var(--border2);border-radius:4px;min-height:44px;padding:0 12px}
 .hint{margin:0;font-size:14px;color:var(--soft)}
@@ -6781,6 +8475,11 @@ dl:last-child>div:last-child{border-bottom:0}
 .line{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border)}
 .fav{display:grid;grid-template-columns:86px 10px minmax(0,1fr);align-items:center;gap:10px;width:100%;min-height:50px;padding:6px 16px;font-size:15px;text-align:left;color:var(--text);cursor:pointer;border:0;border-bottom:1px solid var(--border);background:transparent}
 .fav:last-child{border-bottom:0}
+.fav.blank{cursor:default}.fav.blank:hover{background:transparent}
+#picks{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);grid-auto-rows:1fr;gap:16px}
+#favs{flex:1 1 0;min-height:200px;overflow-y:scroll;overscroll-behavior:contain}
+#favs::-webkit-scrollbar{width:12px}#favs::-webkit-scrollbar-track{background:var(--head);border-left:1px solid var(--border)}#favs::-webkit-scrollbar-thumb{background:var(--soft);border:3px solid var(--head);border-radius:6px}
+@media (max-width:900px){#picks{grid-template-columns:minmax(0,1fr)}}
 .fav:hover:not(:disabled){background:rgba(255,255,255,.05)}
 .fav:disabled{cursor:default;opacity:.6}
 .fav span:first-child{text-align:right;font-variant-numeric:tabular-nums}
@@ -6827,7 +8526,11 @@ pre{margin:0;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6;colo
 .step-pill.danger{color:var(--red);border-color:var(--red);background:rgba(255,61,90,.10)}
 .step-body{font-size:14px;color:var(--soft);margin-top:.3rem;overflow-wrap:anywhere}
 .step-actions{margin-top:.55rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
-.cardhead .step-actions,#resetbox .step-actions{margin-top:0}
+.cardhead .step-actions,#resetbox .step-actions,#upbox .step-actions{margin-top:0}
+#uplibhead{border-top:1px solid var(--border)}
+.lib{padding:10px 16px;border-bottom:1px solid var(--border)}
+.lib b{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:17px}.lib small{display:block;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 .steps-reset{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem}
 .steps-reset .hint{flex:1 1 200px}
 .asl3-console{font-size:13px;color:#ffffff;background:#05080f;border:1px solid var(--border2);border-radius:4px;padding:.5rem .6rem;margin-top:.5rem;white-space:pre-wrap;max-height:260px;overflow-y:auto}
@@ -6867,8 +8570,8 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .meters{display:flex;flex-wrap:wrap;gap:12px}
 .meter{flex:1 1 200px;background:var(--surface2);border:1px solid var(--border2);border-radius:5px;padding:12px 14px}
 .meter b{display:block;font-size:28px;line-height:1.2}
-.meter .bar{height:6px;margin:8px 0 6px;border-radius:3px;background:var(--bg);overflow:hidden}
-.meter .bar i{display:block;height:6px;border-radius:3px;background:var(--green)}
+.meter .bar,#upbar .bar{height:6px;margin:8px 0 6px;border-radius:3px;background:var(--bg);overflow:hidden}
+.meter .bar i,#upbar .bar i{display:block;height:6px;border-radius:3px;background:var(--green)}
 .meter small{font-size:13px;color:var(--soft)}
 .svc{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(150px,1.6fr) 176px;gap:6px 12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border)}
 .svc:last-child{border-bottom:0}
@@ -6890,6 +8593,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .stop{flex-basis:130px;padding:10px}.stop b{font-size:14px;gap:6px}
   #air{padding:10px 12px}#air b{font-size:26px}
   .line{padding:10px 12px}
+  #tform{grid-template-columns:repeat(2,minmax(min-content,1fr))}#tnum{grid-area:1/2}#tsave{grid-column:1/-1}
   .line .btn{flex:1 1 auto}
   .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}
   th,td{font-size:13px;padding:9px 4px}th:first-child,td:first-child{padding-left:12px}th:last-child,td:last-child{padding-right:12px}
@@ -6918,15 +8622,15 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
 <section id="path" aria-label="Signal path"></section>
 <div class="say" id="pend" role="status" hidden></div>
-<div class="cols">
-<section class="card col wide" style="gap:0"><h2>Favorites</h2>
-<form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network" style="flex:1 1 150px;width:auto"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9" style="flex:1 1 110px;width:auto"><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button></form>
+<div id="picks">
+<section class="card col" style="gap:0"><h2>Favorites</h2>
+<form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><button class="btn red" type="button" id="toff">Disconnect</button><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button></form>
 <div id="favs"></div></section>
-<section class="card col side" style="gap:0"><h2>Through this gateway</h2><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table>
+<section class="card col" style="gap:0"><h2>Through this gateway</h2><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table>
 <p class="hint" style="padding:12px 16px;color:var(--text)">Leave the handheld on TG 9 to use this page's pick. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p></section>
 </div>
-<div class="acts" id="keyrow"><button class="btn green" type="button" id="tstart">Start</button><p class="hint">Keys up on the picked talkgroup for you: one second of silence, sent to the network only.</p></div>
-<div class="acts"><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
+<div class="acts" id="keyrow"><button class="btn green" type="button" id="tstart">Start</button><p class="hint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></div>
+<div class="acts"><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 </div>
 <div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
 <div class="cols">
@@ -6971,6 +8675,9 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="col side">
 <section class="card"><h2>Network</h2><dl id="netfacts"></dl></section>
 <section class="card"><h2>SD card</h2><dl id="sdfacts"></dl><div class="body" style="border-top:1px solid var(--border)"><p class="hint" id="sdnote" role="status" hidden></p><button class="btn blue" type="button" id="sdtest">Test the card</button></div></section>
+<section class="card" id="upcard"><div class="cardhead"><h2>Updates</h2><div class="step-actions"><button class="btn small" type="button" id="upcheck">Check GitHub</button><button class="btn small green" type="button" id="upget">Update</button></div></div><dl id="upfacts"></dl>
+<div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div>
+<div class="cardhead" id="uplibhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
 <section class="card"><h2>Power</h2><div class="body"><div class="acts"><button class="btn amber" type="button" id="p-reboot">Restart Pi</button><button class="btn red" type="button" id="p-off">Shut down</button></div><p class="hint">Each one asks first. The radio leaves hotspot mode about 20 seconds after the Pi stops.</p></div></section>
 </div></div></div>
 <div class="panel" id="p-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
@@ -7095,7 +8802,7 @@ function pasteCmd(cmd) {
 function liftToast(){const t=$("toast"),go=$("tstart").getBoundingClientRect();t.style.bottom="";const at=t.getBoundingClientRect();if(at.height&&go.height&&go.top<at.bottom&&go.bottom>at.top)t.style.bottom=innerHeight-go.top+8+"px";}
 function toast(text,bad){const t=$("toast");t.textContent=text;t.className=bad?"bad":"";t.hidden=false;liftToast();clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},bad?9000:5000);}
 async function api(path,body){
-  const opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},body:JSON.stringify(body)};
+  const raw=body instanceof Blob,opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":raw?"application/octet-stream":"application/json","X-Requested-With":"XMLHttpRequest"},body:raw?body:JSON.stringify(body)};
   let r,d;
   try{r=await fetch(path,opt);d=await r.json();}catch(e){throw new Error("This Pi does not answer.");}
   if(r.status===401&&path!=="/api/login"){showLogin();throw new Error("Log in first.");}
@@ -7339,8 +9046,9 @@ function drawFile(f){
   b.addEventListener("click",()=>{if(f.name.endsWith(".json")&&!settled())return;act(b,()=>openFile(f.name));});row.append(name,b);return row;
 }
 async function loadFiles(){if(_edCollapsed.fbody)return;try{put($("files"),(await api("/api/files")).files.map(drawFile));}catch(e){toast(e.message,true);}}
+const isLib=(name)=>name.endsWith(".py"),libUrl=(what,name)=>"/api/library/"+what+"?name="+encodeURIComponent(name);
 async function openFile(name){
-  const d=await api("/api/file?name="+encodeURIComponent(name)),t=$("uf-textarea"),fresh=ufName!==name,at=t.scrollTop;
+  const d=await api(isLib(name)?libUrl("file",name):"/api/file?name="+encodeURIComponent(name)),t=$("uf-textarea"),fresh=ufName!==name,at=t.scrollTop;
   ufName=name;ufMark=d.mark;$("uf-title").textContent=name;$("uf-path").textContent=d.path;t.value=d.text;ufText=t.value;$("uf-save").disabled=true;$("uf-undo").hidden=!d.changed;
   ufStatus((d.exists?"":"This file is not on the Pi yet. Your changes are kept for when it is written. ")+(d.changed?lines(d.changed)+".":""),"warn");
   findReset("uf");for(const x of ["app","top"])$(x).inert=true;$("uf-overlay").hidden=false;t.scrollTop=fresh?0:at;if(fresh){t.setSelectionRange(0,0);$("uf-box").focus();}
@@ -7348,7 +9056,7 @@ async function openFile(name){
 function shutFile(){const n=ufName;ufName=ufText=ufMark="";$("uf-textarea").value="";$("uf-overlay").hidden=true;for(const x of ["app","top"])$(x).inert=false;return n;}
 async function closeFile(){
   if(ufDirty()&&!await ask("Close without saving?","Your changes in "+ufName+" are lost.","Close","red"))return;
-  const n=shutFile();await loadFiles();const b=[...document.querySelectorAll("[data-file]")].find((x)=>x.dataset.file===n);if(b)b.focus();
+  const n=shutFile();await loadFiles();const b=[...document.querySelectorAll("[data-file],[data-lib]")].find((x)=>x.dataset.file===n||x.dataset.lib==="Edit "+n);if(b)b.focus();
 }
 function toLine(text){
   const m=/^Line (\d+)/.exec(text),t=$("uf-textarea");if(!m)return;
@@ -7358,7 +9066,7 @@ function toLine(text){
 async function sendFile(button,body,title,text,yes,cls){
   if(busy||!await ask(title,text,yes,cls))return;
   const name=ufName;let bad="";
-  const ok=await act(button,async()=>{try{return await api("/api/file",Object.assign({name:name,mark:ufMark},body));}catch(e){bad=e.message;throw e;}});
+  const ok=await act(button,async()=>{try{return isLib(name)?await api(libUrl("upload",name)+"&mark="+ufMark,new Blob([body.text])):await api("/api/file",Object.assign({name:name,mark:ufMark},body));}catch(e){bad=e.message;throw e;}});
   if(ufName!==name)return;
   if(ok){try{await openFile(name);if(name.endsWith(".json")){await reload();showRadio();}}catch(e){toast(e.message,true);}}
   else{ufStatus(bad,"bad");toLine(bad);}
@@ -7413,19 +9121,40 @@ function drawPath(s){
   else if(t.dial)text="The handheld last keyed "+placeText(t.dial)+"."+(picked?" Go back to TG 9 for "+placeText(t)+".":"");
   p.textContent=text;p.hidden=!text;p.className=soft?"say soft":"say";
 }
+let favShown=["",""];
+const listTells=CSS.supports("selector(:open)");
+let listOpen=false,listTimer=0;
+function drawOff(){$("toff").disabled=listOpen||keying||$("tgo").disabled;}
+function netList(open){
+  clearTimeout(listTimer);const now=listTells?$("tnet").matches(":open"):open;
+  if(now||!listOpen){listOpen=now;drawOff();if(now&&listTells)listTimer=setTimeout(netList,150);return;}
+  listTimer=setTimeout(()=>{listOpen=listTells&&$("tnet").matches(":open");drawOff();if(listOpen)netList(true);},300);
+}
+function watchList(){
+  const sel=$("tnet"),soon=(open)=>setTimeout(()=>netList(open),30);
+  sel.addEventListener("pointerdown",()=>soon(!listOpen));
+  sel.addEventListener("keydown",(e)=>{if(e.key===" "||e.key==="F4"||e.altKey&&e.key==="ArrowDown")soon(!listOpen);else if(["Escape","Enter","Tab"].includes(e.key))soon(false);});
+  if(listTells)sel.addEventListener("click",()=>soon(true));
+  for(const what of["change","blur"])sel.addEventListener(what,()=>soon(false));
+  document.addEventListener("pointermove",(e)=>{if(listOpen&&!listTells&&e.target!==sel)netList(false);});
+}
 function drawFavs(s){
   const sel=$("tnet");
   if(!favNet&&sel.length){if([...sel.options].some((o)=>o.value===s.open))sel.value=s.open;favNet=true;}
   const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
-  $("tgo").disabled=!ready;$("toff").disabled=!ready;
+  $("tgo").disabled=!ready;drawOff();
   if(key===favKey)return;favKey=key;
-  const favs=savedOn(name);
-  put($("favs"),favs.length?favs.map((f,i)=>{
+  const favs=savedOn(name),box=$("favs"),pick=t.net+" "+t.tg,top=favShown[0]===name?box.scrollTop:0,seek=favShown[0]!==name||favShown[1]!==pick;
+  const free=name?Math.max(10,Math.ceil(favs.length/10)*10)-favs.length:0;
+  put(box,(favs.length?favs.map((f,i)=>{
     const now=name===t.net&&f.num===t.tg,b=el("button","fav"+(now&&live?" live":""));
     b.type="button";b.setAttribute("aria-pressed",String(now));b.disabled=!on;
     b.append(el("span","",f.num.replace("#","")),el("span","dot"+(now?" ok":"")),el("b","",f.label));
-    b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",name?"No favorites on "+name+" yet. Type a talkgroup and press Save, or add them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]);
-  if(!favs.length)$("favs").firstChild.style.padding="12px 16px";
+    b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",name?"No favorites on "+name+" yet. Type a talkgroup and press Save, or add them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]).concat(Array.from({length:free},()=>{const d=el("div","fav blank");d.setAttribute("aria-hidden","true");return d;})));
+  if(!favs.length){box.firstChild.style.padding="12px 16px";box.firstChild.style.borderBottom="1px solid var(--border)";}
+  box.scrollTop=top;favShown=[name,pick];
+  const hit=seek&&box.querySelector("[aria-pressed=true]");
+  if(hit){const a=box.getBoundingClientRect(),b=hit.getBoundingClientRect();if(b.top<a.top)box.scrollTop-=a.top-b.top;else if(b.bottom>a.bottom)box.scrollTop+=b.bottom-a.bottom;}
   if(favAt>=0&&document.activeElement===document.body&&$("favs").children[favAt])$("favs").children[favAt].focus({preventScroll:true});
   favAt=-1;
 }
@@ -7441,9 +9170,16 @@ function drawNets(s){
     if(line.dataset.key===key)continue;line.dataset.key=key;h.querySelector(".dot").className="dot "+tone(x);put(line,[el("span",tone(x),x.text),el("span","",rest)]);
   }
 }
-function go(button,net,tg){return act(button,()=>api("/api/tune",{net:net,tg:tg}));}
+async function cycle(button,body,text){
+  if(keying){toast("Still busy with the last one. Wait a few seconds.",true);return false;}
+  if(busy||!status)return false;
+  keying=true;drawStart(status);toast(text);
+  const ok=await act(button,()=>api("/api/tune",Object.assign({key:true},body)));
+  keying=false;if(status)drawStart(status);drawOff();return ok;
+}
+const go=(button,net,tg)=>cycle(button,{net:net,tg:tg},"Tuning "+tgText(tg)+" on "+net+": disconnect, switch, key up. This takes a few seconds.");
 let keying=false;
-function drawStart(s){const b=$("tstart");b.textContent=keying?"Starting\u2026":"Start";b.disabled=keying||!s.install.complete||!s.host.on||!s.tune.tg;}
+function drawStart(s){const b=$("tstart");b.textContent=keying?"Starting\u2026":"Start";b.disabled=keying||!s.install.complete||!s.host.on||!s.tune.tg;drawOff();}
 async function startPick(){
   if(keying||!status)return;keying=true;drawStart(status);
   try{toast((await api("/api/start",{})).message);}catch(e){toast(e.message,true);}
@@ -7549,6 +9285,7 @@ function drawSystem(s){
   const n=s.net;facts($("netfacts"),[[n.link.label,n.link.text,n.link.tone],["Address",n.ips.join(", ")||"None",""]].concat(n.reach.map((r)=>{const x=status&&status.nets.find((y)=>y.name===r.name);return[r.name,(x?x.text.replace(/\.$/,"")+". ":"")+r.text,x&&x.state!=="ok"?tone(x):r.tone];})));
   const sd=s.sd;facts($("sdfacts"),[["Health",sd.health.text,sd.health.tone],["Written since the start",sd.written===null?"Not known":sd.written<1e9?Math.round(sd.written/1e6)+" MB":gb(sd.written),""],["Logs kept in memory",sd.logs,""]]);
   $("sdnote").textContent=sd.test.text;$("sdnote").hidden=!sd.test.text;$("sdnote").className="hint "+sd.test.tone;$("sdtest").disabled=sd.test.running||!sd.can_test;
+  drawUpdate(s.update);
 }
 function drawService(x){
   const row=el("div","svc"),name=el("div"),acts=el("div","acts");
@@ -7561,6 +9298,47 @@ async function service(b,x,a){
   if(a==="stop"&&!await ask("Stop "+x.name+"?","The hotspot goes off the air until you start it again.","Stop","red"))return;
   act(b,()=>api("/api/service",{unit:x.unit,action:a}));
 }
+let upKey="",upBusy=false,upOpen=false,upChan="";
+const size=(n)=>n<1024?n+" bytes":n<1048576?Math.round(n/1024)+" KB":(n/1048576).toFixed(1)+" MB";
+const day=(t)=>new Date(t*1000).toLocaleDateString([],{month:"short",day:"numeric",year:"numeric"});
+function barText(b){
+  if(!b.done)return "Waiting for GitHub, "+span(b.elapsed);
+  return size(b.done)+(b.total?" of "+size(b.total):"")+(b.idle>=20?". Nothing arrived for "+span(b.idle)+". The line may be down.":(b.speed?", "+size(Math.round(b.speed))+" a second":"")+(b.steady&&b.speed&&b.total>b.done?", about "+span((b.total-b.done)/b.speed)+" left":""));
+}
+const upAct=(b,action,more)=>act(b,()=>api("/api/update",Object.assign({action:action},more)));
+function drawLib(f){
+  const row=el("div","lib"),name=el("b","","Version "+f.version),acts=el("div","step-actions");
+  const button=(text,cls,work,off)=>{const b=el("button","btn small"+cls,text);b.type="button";b.disabled=!!off;b.dataset.lib=text+" "+f.name;b.setAttribute("aria-label",text+" "+f.name);b.addEventListener("click",()=>work(b));acts.append(b);return b;};
+  if(f.installed)name.append(el("span","step-pill done","Installed"));if(f.locked)name.append(el("span","step-pill","Locked"));
+  row.append(name,el("small","",f.name),el("small","",f.size+", "+day(f.at)));
+  button(f.installed?"Reinstall":"Install"," green",async(b)=>{if(await ask("Install version "+f.version+"?","This page restarts. The hotspot stays on the air. If the version does not run, the one you have now comes back by itself."+(f.old?" This version has no Updates card, so you need Install Monitor or a terminal to go forward again.":""),f.installed?"Reinstall":"Install"))upAct(b,"install",{name:f.name});});
+  button("Edit"," blue",(b)=>act(b,()=>openFile(f.name)));
+  const get=el("a","btn small","Download");get.href=libUrl("download",f.name);get.setAttribute("download",f.name);get.setAttribute("aria-label","Download "+f.name);acts.append(get);
+  button("Delete"," red",async(b)=>{if(await ask("Delete "+f.name+"?",f.installed?"The copy in the library goes. The page that runs now stays installed.":"The copy in the library goes.","Delete","red"))upAct(b,"delete",{name:f.name});},f.locked);
+  button(f.locked?"Unlock":"Lock","",async(b)=>{if(!f.locked||await ask("Unlock "+f.name+"?","It can be deleted or overwritten again.","Unlock"))upAct(b,"lock",{name:f.name,locked:!f.locked,confirm:true});});
+  row.append(acts);return row;
+}
+function drawUpdate(u){
+  const w=u.swap,busy=u.busy||w.running,channel=u.channel==="testing"?"Testing":"Stable";
+  facts($("upfacts"),[["This page","Version __VERSION__",""],["On GitHub",u.found?"Version "+u.found.version+". "+u.found.text:u.busy?"Checking":u.checked?"None found":"Not checked yet",u.found?u.found.tone:"off"],["Channel",channel+(u.follows?", set in Install Monitor":""),""]].concat(u.checked?[["Last check",clock(u.checked),""]]:[]));
+  $("upcheck").disabled=$("upget").disabled=!!busy;$("upget").textContent=u.busy==="update"?"Updating\u2026":"Update";$("upcheck").textContent=u.busy==="check"?"Checking\u2026":"Check GitHub";
+  $("upchan").hidden=u.follows;if(!u.follows&&upChan!==u.channel){upChan=u.channel;pickRow($("upchan"),[["stable","Stable"],["testing","Testing"]],u.channel,pickChannel);}
+  $("upbar").hidden=!u.bar;if(u.bar){$("upbar").firstChild.textContent=barText(u.bar);$("upbar").querySelector("i").style.width=(u.bar.total?Math.min(100,100*u.bar.done/u.bar.total):0)+"%";}
+  const said=w.running?"Installing version "+w.version+". It takes a minute or two.":w.ended>0||w.message?w.message:"",tone=w.running?"":w.ok?"ok":"bad",mine=u.said||u.busy;
+  $("upsaid").textContent=mine?u.said:said;$("upsaid").className="hint "+(mine?u.tone:tone);$("upsaid").hidden=!$("upsaid").textContent;
+  loadOut("update",w.log,()=>{}).then(()=>{$("upbox").hidden=!out("update").text;box($("upout"),out("update").text.trimEnd());});
+  $("upbody").hidden=u.follows&&!u.bar&&$("upsaid").hidden&&!out("update").text;
+  const now=JSON.stringify([u.files,busy]);
+  if(now!==upKey){upKey=now;const at=document.activeElement&&document.activeElement.dataset.lib;put($("uprows"),u.files.length?u.files.map(drawLib):[el("p","hint lib","No versions kept yet. Press Update to get the newest one.")]);
+    if(busy)for(const b of $("uprows").querySelectorAll("button"))b.disabled=true;
+    const same=at&&[...$("uprows").querySelectorAll("[data-lib]")].find((b)=>b.dataset.lib===at);if(same)same.focus({preventScroll:true});}
+  if(upOpen&&!u.busy){upOpen=false;if(u.tone==="ok")fold("uplib",false);}
+  upBusy=!!busy;
+}
+async function pickChannel(v){
+  if(v===upChan||!await ask(v==="testing"?"Use the Testing channel?":"Use the Stable channel?",v==="testing"?"Update gets the newest version as soon as it is on GitHub. It passed the automatic tests, but it is not proven on many nodes yet.":"Update gets only versions that have been in use for a while.",v==="testing"?"Use Testing":"Use Stable"))return;
+  upAct($("upcheck"),"channel",{channel:v});
+}
 const LOGS=[["radio","Radio"],["networks","Networks"],["page","This page"]];
 function drawLogPick(){pickRow($("logpick"),LOGS,logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
 async function loadLog(jump){try{const which=logWhich,p=$("logtext"),end=jump||p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/log?which="+which);if(which!==logWhich)return;p.textContent=d.text||"No lines yet.";p.classList.toggle("placeholder",!d.text);if(end)p.scrollTop=p.scrollHeight;}catch(e){}}
@@ -7568,10 +9346,10 @@ async function tick(){
   clearTimeout(timer);
   if($("app").hidden)return;
   if(!document.hidden){
-    try{const d=await api("/api/status");drawStatus(d);if(d.lists!==saved.lists&&!busy&&!(tab==="edit"&&(netOpen||$("nets").contains(document.activeElement))))await reload();if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
+    try{const d=await api("/api/status");if(d.version!=="__VERSION__"&&["gateway","heard","system"].includes(tab)&&!unsaved()&&!ufName&&!$("ask").open){location.hash=tab;location.reload();return;}drawStatus(d);if(d.lists!==saved.lists&&!busy&&!(tab==="edit"&&(netOpen||$("nets").contains(document.activeElement))))await reload();if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
     catch(e){if($("app").hidden)return;$("next").textContent=e.message+" Trying again.";$("next").hidden=false;}
   }
-  clearTimeout(timer);timer=setTimeout(tick,tab==="system"?5000:tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
+  clearTimeout(timer);timer=setTimeout(tick,tab==="system"?(upBusy?1500:5000):tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
 const TABS=["gateway","heard","radio","system","edit"];
 function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
@@ -7579,7 +9357,7 @@ TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 digits("tnum");
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
-fold("fbody",true);
+fold("fbody",true);fold("uplib",true);
 $("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
 $("uf-find-inp").addEventListener("input",()=>findStart("uf"));$("uf-find-inp").addEventListener("keydown",(e)=>findKey(e,"uf"));
 const ufStep=(way)=>{findStep("uf",way);if(matchMedia("(hover:hover)").matches)$("uf-textarea").focus({preventScroll:true});};
@@ -7587,16 +9365,17 @@ $("uf-find-prev").addEventListener("click",()=>ufStep(-1));$("uf-find-next").add
 $("uf-copy").addEventListener("click",()=>copyTextToClipboard($("uf-textarea").value,$("uf-copy")));
 $("uf-close").addEventListener("click",closeFile);
 $("uf-overlay").addEventListener("keydown",(e)=>{if(e.key==="Escape"&&e.target!==$("uf-find-inp")){e.preventDefault();closeFile();}});
-$("uf-save").addEventListener("click",()=>sendFile($("uf-save"),{text:$("uf-textarea").value},"Save "+ufName+"?","This overwrites the file on the Pi. If the hotspot is on, it restarts with your changes and is off the air for a few seconds.","Save"));
+$("uf-save").addEventListener("click",()=>sendFile($("uf-save"),{text:$("uf-textarea").value},"Save "+ufName+"?",isLib(ufName)?"This overwrites the copy in the library. The page that runs now does not change until you press Install.":"This overwrites the file on the Pi. If the hotspot is on, it restarts with your changes and is off the air for a few seconds.","Save"));
 $("uf-undo").addEventListener("click",()=>sendFile($("uf-undo"),{undo:true},"Undo your changes?","Every line you changed by hand in "+ufName+" goes back to what this page writes. If the hotspot is on, it restarts.","Undo","red"));
 $("uf-reload").addEventListener("click",async()=>{if(!ufDirty()||await ask("Reload the file?","Your changes in "+ufName+" are lost.","Reload","red"))act($("uf-reload"),()=>openFile(ufName));});
 addEventListener("resize",()=>{if(saved)editNote();});
 $("tnet").addEventListener("change",()=>{if(status)drawFavs(status);});
+watchList();
 $("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=$("tnum").value;if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});
 $("tsave").addEventListener("click",()=>{const t=status&&(status.tune.dial||status.tune),typed=$("tnum").value,num=typed||(t&&!t.off?t.tg:""),net=typed?$("tnet").value:t?t.net:"";
   if(!num){toast("Type a talkgroup number first.",true);$("tnum").focus();return;}if(!drafts[net]){toast("Pick a network first.",true);return;}rowOn(net,num);});
 $("tstart").addEventListener("click",startPick);
-$("toff").addEventListener("click",async()=>{if(await act($("toff"),()=>api("/api/tune",{off:true}))&&status&&status.host.on)startPick();});
+$("toff").addEventListener("click",()=>cycle($("toff"),{off:true},"Disconnecting."));
 $("txoff").addEventListener("click",()=>act($("txoff"),async()=>{const on=status&&status.host.on;await api("/api/service",{unit:"mmdvmhost.service",action:on?"stop":"start"});return{message:on?"Transmit is off. It comes back when you turn it on, or when the Pi restarts.":"Transmit is on."};}));
 async function saveFavs(button){
   for(const n of saved.nets){const i=drafts[n.name].findIndex((r)=>r.label.trim()&&!r.num);if(i>=0){fold(sectionOf(n.name),false);toast(drafts[n.name][i].label.trim()+" on "+n.name+" needs its talkgroup number.",true);$(sectionOf(n.name)).querySelectorAll(".slot")[i].querySelector(".t").focus();return;}}
@@ -7636,13 +9415,18 @@ $("logall").addEventListener("click",async()=>{const b=$("logall");b.disabled=tr
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
 $("hhold").addEventListener("click",()=>holdHeard(!heardHeld));
 $("hcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Last Heard states\n"+heardNets.map((n)=>n.name+": "+n.text).join("\n"),$("hcopy")));
+$("upcheck").addEventListener("click",()=>upAct($("upcheck"),"check"));
+$("upget").addEventListener("click",async()=>{if(await upAct($("upget"),"update"))upOpen=true;});
+$("upcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Install output\n"+out("update").text.trim(),$("upcopy")));
+$("upfile").addEventListener("click",()=>$("upfin").click());
+$("upfin").addEventListener("change",()=>{const f=$("upfin").files[0];if(!f)return;act($("upfile"),async()=>{try{if(f.size>5242880)throw new Error("That file is larger than 5 MB, so it is not a version of this page.");return await api(libUrl("upload",f.name),f);}finally{$("upfin").value="";}});});
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
 $("p-reboot").addEventListener("click",async()=>{if(await ask("Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"))act($("p-reboot"),()=>api("/api/power",{action:"reboot",confirm:true}));});
 $("p-off").addEventListener("click",async()=>{if(await ask("Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down","red"))act($("p-off"),()=>api("/api/power",{action:"shutdown",confirm:true}));});
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});}catch(e){}showLogin();});
 $("loginform").addEventListener("submit",async(e)=>{e.preventDefault();const b=$("login-btn");b.disabled=true;$("lerr").textContent="";try{await api("/api/login",{password:$("pw").value});$("pw").value="";await showApp();}catch(x){$("lerr").textContent=x.message;}b.disabled=false;});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)tick();});
-(async()=>{try{const d=await api("/api/whoami");if(d.auth)await showApp();else showLogin();}catch(e){showLogin();$("lerr").textContent=e.message;}})();
+(async()=>{try{const d=await api("/api/whoami");if(d.auth){await showApp();const at=location.hash.slice(1);if(at){history.replaceState(null,"","/");if(TABS.includes(at))show(at);}}else showLogin();}catch(e){showLogin();$("lerr").textContent=e.message;}})();
 })();
 </script>
 </body>
@@ -7811,6 +9595,7 @@ def main():
     parser.add_argument("--uninstall", action="store_true", help="Stop & remove the services and the hotspot programs")
     parser.add_argument("--hotspot", choices=("install", "update", "rebuild", "reset"),
                         help="Build, build again or reset the hotspot programs (what the page's Install card runs)")
+    parser.add_argument("--swap", metavar="FILE", help="Install another version of this page, and go back if it does not start (what the page's Updates card runs)")
     parser.add_argument("--port", type=int, default=PORT, help="Port to listen on (default %d)" % PORT)
     parser.add_argument("--version", action="version", version="%s %s (%s)" % (APP_NAME, VERSION, DATE_STR))
     args = parser.parse_args()
@@ -7823,6 +9608,8 @@ def main():
         return 0
     if args.hotspot:
         return hotspot_job(args.hotspot)
+    if args.swap:
+        return swap_job(args.swap)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be 1 to 65535")
     return run_server(args.port)
