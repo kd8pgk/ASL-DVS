@@ -363,8 +363,8 @@ class Networks(Base):
         self.m.tune({"net": "BrandMeister", "tg": "9990#"})
         self.assertEqual(self.rules(), {"BrandMeister": ["TypeRewrite=2,9,2,9990,1", "SrcRewrite=2,9990,2,9,1", "PassAllTG=2", "PassAllPC=2"],
                                         "TGIF": [QUIET, "TGRewrite=2,5000001,2,1,999999"]})
-        self.assertEqual(self.m.tune({"off": True}), (200, "Press Start, or key up once on TG 9, to finish disconnecting."))
-        self.assertEqual(self.rules()["BrandMeister"][0], "TGRewrite=2,9,2,4000,1")
+        self.assertEqual(self.m.tune({"off": True}), (200, "This Pi is silent now. Press Start, or key up once on TG 9, to tell BrandMeister too."))
+        self.assertEqual(self.rules(), {"BrandMeister": [QUIET, "TGRewrite=2,9,2,4000,1", "PassAllTG=2", "PassAllPC=2"], "TGIF": [QUIET, "TGRewrite=2,5000001,2,1,999999"]})
         self.assertEqual({c[0] for c in self.calls}, {"restart"})
         self.assertEqual({c[1:] for c in self.calls}, {("dmrgateway.service",)})
         self.assertEqual(self.m.load_settings()["tunes"][-1]["tg"], "4000")
@@ -936,6 +936,202 @@ class IniFiles(Base):
         self.fill()
         self.m.save_settings({"radio": {"cwid": 0}})
         self.assertEqual(ini(self.m.mmdvm_ini(self.m.settings_now(), "/dev/ttyACM0"))["CW Id"]["Enable"], "0")
+
+
+class ConfigFiles(Base):
+    NET, HOST = "DMRGateway.ini", "MMDVM-Host.ini"
+
+    def setUp(self):
+        super().setUp()
+        self.two()
+        self.installed()
+        self.m.write_hotspot_files(self.m.settings_now())
+
+    def text(self, name):
+        return self.m.file_view(name)["text"]
+
+    def disk(self, name):
+        return ini(read(self.m.CONFIG_DIR, name))
+
+    def save(self, name, change, **more):
+        view = self.m.file_view(name)
+        text = change(view["text"])
+        self.assertNotEqual(text, view["text"])
+        return self.m.file_save(dict({"name": name, "text": text, "mark": view["mark"]}, **more))
+
+    def swap(self, name, old, new, count=1):
+        self.assertIn(old, self.text(name))
+        return self.save(name, lambda text: text.replace(old, new, count))
+
+    def edits(self):
+        return [(row["part"], row["key"], row["now"]) for row in self.m.load_settings()["edits"]]
+
+    def test_the_list_and_the_text(self):
+        rows = self.m.files_view()["files"]
+        self.assertEqual([(row["name"], row["exists"], row["changed"]) for row in rows], [(self.NET, True, 0), (self.HOST, True, 0), ("dmrgate.json", True, 0)])
+        for row in rows:
+            self.assertEqual(row["path"], os.path.join(self.m.CONFIG_DIR, row["name"]))
+            self.assertEqual(self.m.INI_HEAD * row["name"].endswith(".ini") + self.text(row["name"]), read(row["path"]))
+        for name in ("", "dvs.json", "../dmrgate.json", "/etc/shadow"):
+            with self.assertRaises(self.m.SettingsError):
+                self.m.file_view(name)
+            with self.assertRaises(self.m.SettingsError):
+                self.m.file_save({"name": name, "text": "x", "mark": ""})
+
+    def test_a_changed_line_is_used_and_outlives_picks_and_saves(self):
+        code, said = self.swap(self.NET, "RuleTrace=0", "RuleTrace=1")
+        self.assertEqual((code, said), (200, "Saved DMRGateway.ini."))
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+        self.swap(self.HOST, "TXHang=4", "TXHang=6")
+        self.assertEqual(self.calls[1:], [("restart", "dmrgateway.service"), ("try-restart", "mmdvmhost.service")])
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        self.net("ADN", password="key-of-adn", prefix=7)
+        self.assertIn("DMR networks: Saved ADN.", self.m.log_view("page"))
+        self.m.save_settings({"radio": dict(GOOD_RADIO, freq="434.100")})
+        self.assertEqual((self.disk(self.NET)["General"]["RuleTrace"], self.disk(self.HOST)["DMR"]["TXHang"], self.disk(self.HOST)["Modem"]["RXFrequency"]), ("1", "6", "434100000"))
+        self.assertIn("TGRewrite=2,9,2,31665,1", read(self.m.CONFIG_DIR, self.NET))
+        self.assertEqual([row["changed"] for row in self.m.files_view()["files"]], [1, 1, 0])
+        self.m._SETTINGS["now"] = None
+        self.assertEqual(self.m.gateway_ini(self.m.settings_now()), read(self.m.CONFIG_DIR, self.NET))
+        self.assertFalse(self.m.keep_net())
+
+    def test_the_same_setting_on_the_page_wins(self):
+        self.swap(self.HOST, "ColorCode=3", "ColorCode=5")
+        self.assertEqual(self.disk(self.HOST)["DMR"]["ColorCode"], "5")
+        self.m.save_settings({"radio": dict(GOOD_RADIO, limit=180)})
+        self.assertEqual((self.disk(self.HOST)["DMR"]["ColorCode"], self.disk(self.HOST)["General"]["Timeout"]), ("5", "180"))
+        self.m.save_settings({"radio": dict(GOOD_RADIO, cc=7)})
+        self.assertEqual((self.disk(self.HOST)["DMR"]["ColorCode"], self.edits()), ("7", []))
+        self.assertIn("MMDVM-Host.ini: your change to ColorCode in [DMR] ended", self.m.log_view("page"))
+        self.m.save_settings({"radio": GOOD_RADIO})
+        self.assertEqual(self.disk(self.HOST)["DMR"]["ColorCode"], "3")
+
+    def test_added_and_removed_lines(self):
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        self.save(self.NET, lambda text: text.replace("TGRewrite=2,9,2,31665,1\n", "TGRewrite=2,9,2,31665,1\nTGRewrite=2,8,2,9050,1\n").replace("Description=DMR_1701_Gateway\n", "") + "\n[Extra Part]\nNew-Key = two words \n")
+        self.m.tune({"net": "TGIF", "tg": "777"})
+        text = read(self.m.CONFIG_DIR, self.NET)
+        self.assertIn("TGRewrite=2,9,2,777,1\nTGRewrite=2,5000001,2,1,999999\nTGRewrite=2,8,2,9050,1\nPassword=", text)
+        self.assertNotIn("Description", text)
+        self.assertIn("[Extra Part]\nNew-Key=two words\n", text)
+        self.assertEqual(text.count("[DMR Network "), 2)
+        self.save(self.NET, lambda text: text.replace("TGRewrite=2,8,2,9050,1\n", "").replace("[Extra Part]\nNew-Key=two words\n", ""))
+        self.assertEqual(self.edits(), [("Info", "Description", None)])
+        self.swap(self.NET, "Debug=0\n", "Debug=0\nDebug=1\n")
+        self.assertEqual(self.disk(self.NET)["General"]["Debug"], "1")
+        self.assertEqual(read(self.m.CONFIG_DIR, self.NET).split("[Log]")[0].count("Debug="), 1)
+
+    def test_a_line_stays_with_its_network(self):
+        self.save(self.NET, lambda text: text.replace("Location=0", "Location=1").replace("Location=1", "Location=0", 1))
+        self.assertEqual(self.edits(), [("DMR Network tgif.network:62031", "Location", "1")])
+        self.net("ADN", password="key-of-adn", prefix=7)
+        self.net("BrandMeister", on=False)
+        self.assertEqual([(part["Name"], part["Location"]) for name, part in self.disk(self.NET).items() if name.startswith("DMR Network")], [("TGIF", "1"), ("ADN", "0")])
+        self.net("TGIF", on=False)
+        self.assertNotIn("Location=1", read(self.m.CONFIG_DIR, self.NET))
+        self.net("TGIF", on=True)
+        self.assertEqual(self.disk(self.NET)["DMR Network 1"]["Location"], "1")
+        self.net("TGIF", "remove")
+        self.assertEqual(self.edits(), [])
+
+    def test_a_forgotten_password_is_gone_from_the_changed_lines_too(self):
+        for only in (False, True):
+            if only:
+                self.net("TGIF", "remove")
+                self.net("BrandMeister", password=WORD)
+            self.swap(self.NET, 'Password="%s"' % WORD, 'Password="typed-by-hand"')
+            self.assertIn("typed-by-hand", read(self.m.CONFIG_DIR, self.NET))
+            self.net("BrandMeister", "forget")
+            self.assertNotIn("typed-by-hand", read(self.m.CONF_PATH))
+            self.assertNotIn(WORD, read(self.m.CONF_PATH))
+        self.swap_fails("Add your BrandMeister hotspot password first")
+
+    def swap_fails(self, says, name=None, change=lambda text: text):
+        before, calls = read(self.m.CONF_PATH), list(self.calls)
+        with self.assertRaises(self.m.SettingsError) as told:
+            self.save(name or self.NET, lambda text: change(text) if change(text) != text else text + " ")
+        self.assertIn(says, str(told.exception))
+        self.assertEqual((read(self.m.CONF_PATH), self.calls), (before, calls))
+
+    def test_what_would_break_the_page_is_refused(self):
+        net, host = self.NET, self.HOST
+        for says, name, change in (
+                ("Rename the network on its card", net, lambda t: t.replace("Name=TGIF", "Name=Mine")),
+                ("finds the radio's port by itself", host, lambda t: t.replace("UARTPort=/dev/ttyACM0", "UARTPort=/dev/ttyS0")),
+                ("[DMR Network 3] is not on this page", net, lambda t: t + "\n[DMR Network 3]\nEnabled=1\n"),
+                ("[DMR Network 2] is a network on this page", net, lambda t: t.replace("[DMR Network 2]", "[Other]")),
+                ("Line 1 comes before the first [section]", net, lambda t: "Id=5\n" + t),
+                ("Line 2 is not a Name=value line", net, lambda t: t.replace("Id=", "Id ", 1)),
+                ("Line 1 is not a [section]", net, lambda t: t.replace("[General]", "[General")),
+                ("Line 2 is too long", net, lambda t: t.replace("Id=", "Id=" + "9" * 200, 1)),
+                ("Line 2 is too long, or holds a character", net, lambda t: t.replace("Id=", "Id=\x07", 1)),
+                ("too long for this file", net, lambda t: t + "#" * 48001),
+                ("too many lines", net, lambda t: t + "\n[More]\n" + "".join("K%d=1\n" % n for n in range(201)))):
+            with self.subTest(says=says):
+                self.swap_fails(says, name, change)
+        with self.assertRaises(self.m.SettingsError):
+            self.m.file_save({"name": net, "text": None, "mark": self.m.file_view(net)["mark"]})
+
+    def test_an_old_copy_is_not_saved_over_a_new_one(self):
+        view = self.m.file_view(self.NET)
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        with self.assertRaises(self.m.SettingsError) as told:
+            self.m.file_save({"name": self.NET, "text": view["text"].replace("RuleTrace=0", "RuleTrace=1"), "mark": view["mark"]})
+        self.assertIn("changed after you opened it", str(told.exception))
+        self.assertEqual(self.edits(), [])
+
+    def test_undo_and_comments(self):
+        self.assertEqual(self.save(self.NET, lambda text: "# mine\n" + text), (200, "Saved DMRGateway.ini. Comments are not kept in it."))
+        self.assertEqual((self.edits(), self.calls), ([], []))
+        self.swap(self.NET, "RuleTrace=0", "RuleTrace=1")
+        self.swap(self.HOST, "TXHang=4", "TXHang=6")
+        page = self.m.file_view(self.NET)
+        self.assertEqual(self.m.file_save({"name": self.NET, "undo": True, "mark": page["mark"]}), (200, "Your changes in DMRGateway.ini are undone."))
+        self.assertEqual((self.disk(self.NET)["General"]["RuleTrace"], self.edits()), ("0", [("DMR", "TXHang", "6")]))
+        with self.assertRaises(self.m.SettingsError):
+            self.m.file_save({"name": "dmrgate.json", "undo": True, "mark": self.m.file_view("dmrgate.json")["mark"]})
+
+    def test_the_settings_file(self):
+        def change(**more):
+            def work(text):
+                raw = json.loads(text)
+                for path, value in more.items():
+                    part, _, key = path.partition("__")
+                    if key:
+                        raw[part][key] = value
+                    else:
+                        raw[part] = value
+                return json.dumps(raw)
+            return work
+        name = "dmrgate.json"
+        self.assertEqual(self.save(name, change(radio__freq="434.2", favs=[{"label": "ECR", "num": "9050", "net": "TGIF"}])), (200, "Saved dmrgate.json."))
+        self.assertEqual((self.m.settings_now()["radio"]["freq"], self.m.settings_now()["favs"]), ("434.200", [{"label": "ECR", "num": "9050", "net": "TGIF"}]))
+        self.assertEqual(self.disk(self.HOST)["Modem"]["TXFrequency"], "434200000")
+        self.assertEqual(self.text(name), read(self.m.CONF_PATH))
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service"), ("try-restart", "mmdvmhost.service")])
+        lost = json.loads(self.text(name))
+        del lost["favs"]
+        fav = {"label": "ECR", "num": "9050", "net": "TGIF"}
+        for says, work in (("Line 2: ", lambda t: t.replace("\n", "\n,", 1)), ("The file has to be a list of settings", lambda t: "[]"), ("favs is missing", lambda t: json.dumps(lost)),
+                           ("colour is not a setting here", change(colour=1)), ("radio.freqq is not a setting here", change(radio__freqq="1")), ("radio has to be", change(radio=5)),
+                           ("server.https has to be true or false", change(server__https="yes")), ("nets has to be a list", change(nets={})),
+                           ("radio.freq: The DM-1701", change(radio__freq="999.1")), ("one of the favs: TG 9050 on TGIF is already", change(favs=[fav, fav])),
+                           ("one of the favs: ", change(favs=[dict(fav, net="gone")])), ("one of the nets: ", change(nets=[{"name": "x", "address": "a b"}])),
+                           ("one of the edits: ", change(edits=[{"file": "DMRGateway.ini", "part": "Log", "key": "a b", "was": "", "now": "1"}])),
+                           ("one of the edits: The page finds the radio's port", change(edits=[{"file": "MMDVM-Host.ini", "part": "Modem", "key": "UARTPort", "was": "", "now": "1"}])),
+                           ("not a settings file", lambda t: "[" * 40000)):
+            with self.subTest(says=says):
+                self.swap_fails(says, name, work)
+        code, said = self.save(name, change(radio__call=""))
+        self.assertEqual((code, said), (200, "Saved dmrgate.json. The hotspot is off until you add your call sign."))
+        self.assertIn(self.HOST + " (not", " ".join(row["name"] + ("" if row["exists"] else " (not") for row in self.m.files_view()["files"]))
+
+    def test_a_damaged_changed_line_in_the_file_is_left_out(self):
+        good = {"file": self.NET, "part": "General", "key": "RuleTrace", "was": self.m.line_mark("0"), "now": "1"}
+        raw = json.loads(read(self.m.CONF_PATH))
+        raw["edits"] = [good, None, 5, dict(good, file="dmrgate.json"), dict(good, now="1\nId=2"), dict(good, was="", now=None), dict(good, was=["x"]), dict(good, part="[x]"), dict(good, key="Name")]
+        write(self.m.CONF_PATH, json.dumps(raw))
+        self.assertEqual(self.m.load_settings()["edits"], [good])
 
 
 class Radio(Base):
@@ -1857,6 +2053,11 @@ class Copies(Base):
             self.assertIn("\n" + self.theirs("nodecontrol_pi02w", name) + "\n", self.m.PAGE, name)
 
 
+    def test_find_in_the_file_editor_is_sysmon_s_own(self):
+        for name in ("findHits", "findShow", "findScrollTo", "findStart", "findStep", "findKey", "findReset"):
+            self.assertIn("\n" + self.theirs("sysmon_pi02w", name) + "\n", self.m.PAGE, name)
+
+
 class Web(Base):
     def setUp(self):
         super().setUp()
@@ -1890,7 +2091,7 @@ class Web(Base):
             self.assertEqual(self.call("POST", path, {}, xhr=False)[0], 403, path)
 
     def test_views_answer(self):
-        for path in ("/api/status", "/api/settings", "/api/system", "/api/log?which=page", "/api/install/log?step=host", "/api/install/plan", "/api/heard", "/api/heard?all=1"):
+        for path in ("/api/status", "/api/settings", "/api/system", "/api/log?which=page", "/api/install/log?step=host", "/api/install/plan", "/api/heard", "/api/heard?all=1", "/api/files", "/api/file?name=dmrgate.json"):
             code, reply = self.call("GET", path)
             self.assertEqual((code, reply["ok"]), (200, True), path)
         self.assertEqual(self.call("GET", "/api/log?which=zz")[0], 400)
@@ -1908,6 +2109,15 @@ class Web(Base):
             code, reply = self.call("POST", path, body)
             self.assertEqual((code, reply["ok"], bool(reply["message"])), (400, False, True), path)
         self.assertEqual(self.call("POST", "/api/tune", {"net": "BrandMeister", "tg": "91"})[0], 409)
+
+    def test_the_file_editor_s_errors_have_a_message(self):
+        for code, reply in (self.call("GET", "/api/file?name=DMRGateway.ini"), self.call("GET", "/api/file"), self.call("GET", "/api/file?name=../../shadow"),
+                            self.call("POST", "/api/file", {"name": ["x"]}), self.call("POST", "/api/file", {"name": "dmrgate.json", "text": "{", "mark": "old"})):
+            self.assertEqual((code, reply["ok"], bool(reply["message"])), (400, False, True))
+        self.assertFalse(os.path.exists(self.m.CONF_PATH))
+        view = self.call("GET", "/api/file?name=dmrgate.json")[1]
+        self.assertEqual(self.call("POST", "/api/file", {"name": "dmrgate.json", "text": view["text"].replace("438.800", "433.500"), "mark": view["mark"]})[0], 200)
+        self.assertEqual(self.m.load_settings()["radio"]["freq"], "433.500")
 
     def test_power_needs_a_yes(self):
         self.assertEqual(self.call("POST", "/api/power", {"action": "reboot"})[0], 400)
@@ -2017,7 +2227,9 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toast"), b = at("tstart"); return [b.top > 0 && b.bottom < innerHeight, t.bottom <= b.top && t.top >= 8, innerHeight - b.bottom < 60]; });
       await page.setViewportSize(size);
       out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); return at("tstart").bottom <= at("toff").top; });
-      out.off = await said(() => page.click("#toff"));
+      await page.click("#toff");
+      await page.waitForFunction(() => document.querySelector("#toast").textContent === "Keyed up." && /^Disconnected/.test(document.querySelector("#pend").textContent));
+      out.off = [await page.textContent("#pend"), await page.textContent("#path")];
       out.tx = await said(() => page.click("#txoff"));
       await page.fill("#tnum", "3148");
       await page.click("#tsave");
@@ -2035,9 +2247,12 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.waitForTimeout(3500);
       out.kept = [await names("BrandMeister"), await names("TGIF")];
       out.held = [await said(() => page.click("#ffile")), await said(() => page.click("#fnode"))];
-      out.esaid = await said(() => page.click("#esave"));
+      const saves = () => page.$$eval("[data-save]", (all) => all.map((b) => [b.dataset.save, b.disabled, b.getBoundingClientRect().top >= b.closest(".card").querySelector(".slots").getBoundingClientRect().bottom]));
+      out.saves = [await saves()];
+      out.esaid = await said(() => page.click("[data-save=TGIF]"));
       await page.waitForFunction(() => !document.querySelector("#savebar.dirty"));
       out.names = [await names("BrandMeister"), await names("TGIF"), await page.textContent("#enote")];
+      out.saves.push(await saves());
       out.flat = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).favs.map((f) => f.net + " " + f.label));
       await field("TGIF favorite 1, name").fill("Mothership now");
       await page.click("#ereload");
@@ -2252,7 +2467,247 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+HOLD_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], wide: [] };
+  for (const w of [320, 1280]) {
+    const page = await browser.newPage({ viewport: { width: w, height: 800 } });
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    const now = Math.floor(Date.now() / 1000), call = (from, at) => ({ net: "TGIF", at: now - at, from: from, who: "", tg: "9050", secs: 4, live: false, name: "ECR", can: true });
+    let rows = [call("KA1QRM", 90)], text = "Live", asked = 0;
+    await page.route("**/api/heard**", (r) => { asked++; r.fulfill({ json: { ok: true, nets: [{ name: "TGIF", tone: "ok", text: text }], rows: rows } }); });
+    const list = () => page.$$eval("#heard th", (x) => x.map((n) => n.textContent));
+    const button = async () => [await page.textContent("#hhold"), await page.getAttribute("#hhold", "aria-pressed"), await page.getAttribute("#hhold", "aria-label"), await page.isVisible("#hnew") ? await page.textContent("#hnew") : ""];
+    const fits = () => page.evaluate(() => { const h = document.querySelector("#hhold").closest(".cardhead"); return [document.documentElement.scrollWidth - innerWidth, h.scrollWidth - h.clientWidth]; });
+    await page.goto(input.url);
+    await page.waitForSelector("#favs .fav");
+    await page.click("#tab-heard");
+    await page.waitForSelector("#heard .tgb");
+    out.live = await button();
+    await page.click("#hhold");
+    out.held = await button();
+    rows = [call("W4QSO", 5), call("KA1QRM", 90)];
+    text = "Live again";
+    await page.waitForFunction(() => document.querySelector("#hnew").textContent === "1 new" && document.querySelector("#hnets").textContent.includes("Live again"));
+    const at = asked;
+    while (asked < at + 2) await page.waitForTimeout(100);
+    out.wide.push(await fits());
+    out.counted = [await button(), await list()];
+    await page.click("#hhold");
+    out.resumed = [await button(), await list()];
+    rows = [call("DL9XYZ", 1), ...rows];
+    await page.waitForFunction(() => document.querySelectorAll("#heard tr").length === 3);
+    await page.click("#hhold");
+    rows = rows.slice(1);
+    await page.click("#hpick button:nth-child(2)");
+    await page.waitForFunction(() => document.querySelectorAll("#heard tr").length === 2);
+    out.other = await button();
+    await page.close();
+  }
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+FOLLOW_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [] };
+  const open = async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(9000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    await page.goto(input.url);
+    await page.waitForSelector("#favs .fav");
+    return page;
+  };
+  const one = await open(), two = await open(), three = await open();
+  const first = (page) => page.textContent("#favs .fav:nth-child(1) b");
+  const field = "#nets .card:nth-child(1) .slot:nth-child(1) .n", second = "#nets .card:nth-child(1) .slot:nth-child(2) .n";
+  out.before = [await first(one), await first(two)];
+  await three.click("#tab-edit");
+  await three.fill("#nets .card:nth-child(2) .slot:nth-child(1) .n", "Mine");
+  await three.focus("#nets .card:nth-child(2) .slot:nth-child(1) .t");
+  await one.click("#tab-edit");
+  await one.fill(field, "Renamed");
+  await one.click("#esave");
+  await one.waitForFunction(() => document.querySelector("#favs .fav b").textContent === "Renamed");
+  await two.waitForFunction(() => document.querySelector("#favs .fav b").textContent === "Renamed");
+  await three.waitForTimeout(3500);
+  out.typing = await three.evaluate(() => [document.activeElement.className, document.querySelector("#nets .card:nth-child(1) .slot .n").value === "Renamed"]);
+  await three.click("#tab-gateway");
+  await three.waitForFunction(() => document.querySelector("#favs .fav b").textContent === "Renamed");
+  out.kept = await three.inputValue("#nets .card:nth-child(2) .slot:nth-child(1) .n");
+  const look = () => two.$eval("#favs .fav[aria-pressed=true]", (n) => { const s = getComputedStyle(n); return [s.backgroundColor, s.borderLeft, getComputedStyle(n.querySelector("b")).color]; });
+  out.selected = await look();
+  let talk = null;
+  await two.route("**/api/status", async (r) => { const got = await r.fetch(), d = await got.json(); if (talk) d.now = { way: "out", from: "W4QSO", at: d.time, to: "TG 9", place: { net: d.tune.net, tg: talk, name: "" } }; await r.fulfill({ json: d }); });
+  talk = "12345";
+  await two.waitForFunction(() => document.querySelector("#airwho").textContent === "W4QSO");
+  out.elsewhere = await two.$$eval("#favs .live", (x) => x.length);
+  talk = await two.$eval("#favs .fav[aria-pressed=true] span", (n) => n.textContent);
+  await two.waitForSelector("#favs .fav.live[aria-pressed=true]");
+  out.talking = await look();
+  talk = null;
+  await two.waitForFunction(() => !document.querySelector("#favs .live"));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+FILES_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], sizes: {} };
+  for (const [w, h] of [[320, 300], [390, 844], [1280, 900]]) {
+    const page = await browser.newPage({ viewport: { width: w, height: h } });
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error" && !/status of 400/.test(m.text())) out.errors.push(m.text()); });
+    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { window.copied = t; }, readText: async () => window.copied } }));
+    await page.goto(input.url);
+    await page.waitForSelector("#favs .fav");
+    await page.click("#tab-edit");
+    const last = await page.evaluate(() => [...document.querySelectorAll("#p-edit .card")].pop().id);
+    const shut = await page.isVisible("#files");
+    await page.click("[data-fold=fbody]");
+    await page.waitForSelector("[data-file]");
+    out.list = [last, shut, await page.$$eval(".ast-name", (all) => all.map((x) => x.firstChild.textContent))];
+    await page.click("[data-file='DMRGateway.ini']");
+    await page.waitForSelector("#uf-overlay:not([hidden])");
+    await page.fill("#uf-textarea", (await page.inputValue("#uf-textarea")) + "X=1\n");
+    out.sizes[w] = await page.evaluate(() => { const b = document.querySelector("#uf-box"), t = document.querySelector("#uf-textarea").getBoundingClientRect(), r = b.getBoundingClientRect();
+      return { box: [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round), wide: b.scrollWidth - b.clientWidth, high: Math.round(t.height), page: document.documentElement.scrollWidth - innerWidth,
+        spill: [...b.querySelectorAll("button")].filter((x) => x.offsetParent && x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent), taps: Math.min(...[...b.querySelectorAll("button")].filter((x) => x.offsetParent).map((x) => x.getBoundingClientRect().height)) }; });
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#ask[open]");
+    if (w < 1280) { await page.click("#askyes"); await page.waitForSelector("#uf-overlay", { state: "hidden" }); await page.close(); continue; }
+    await page.click("#askno");
+    out.kept = /X=1\n$/.test(await page.inputValue("#uf-textarea"));
+    const status = () => page.textContent("#uf-status"), said = (re) => page.waitForFunction((r) => new RegExp(r).test(document.querySelector("#uf-status").textContent), re), text = () => page.inputValue("#uf-textarea");
+    await page.click("#uf-reload"); await page.click("#askyes");
+    await page.waitForFunction(() => !/X=1/.test(document.querySelector("#uf-textarea").value));
+    out.start = [await page.isDisabled("#uf-save"), await page.isVisible("#uf-undo"), await page.evaluate(() => document.querySelector("#app").inert)];
+    await page.fill("#uf-find-inp", "debug=");
+    out.find = [await page.textContent("#uf-find-count")];
+    await page.click("#uf-find-next"); out.find.push(await page.textContent("#uf-find-count"));
+    out.find.push(await page.evaluate(() => { const t = document.querySelector("#uf-textarea"); return t.value.slice(t.selectionStart, t.selectionEnd); }));
+    await page.press("#uf-find-inp", "Escape");
+    await page.click("#uf-copy"); out.copy = (await page.evaluate(() => window.copied)) === await text();
+    await page.evaluate(() => { document.querySelector("#call").value = "TYPED"; });
+    const good = await text();
+    await page.fill("#uf-textarea", good.replace("RuleTrace=0", "RuleTrace 1"));
+    await page.click("#uf-save"); await page.click("#askyes"); await said("^Line");
+    out.bad = [await status(), await page.evaluate(() => { const t = document.querySelector("#uf-textarea"); return t.value.slice(t.selectionStart, t.selectionEnd); }), await page.isDisabled("#uf-save")];
+    await page.fill("#uf-textarea", good.replace("RuleTrace=0", "RuleTrace=1"));
+    out.typed = [await status(), await page.isDisabled("#uf-save")];
+    await page.click("#uf-save"); out.ask = await page.textContent("#ask"); await page.click("#askyes"); await said("by hand");
+    out.saved = [await status(), await page.isDisabled("#uf-save"), await page.isVisible("#uf-undo"), /RuleTrace=1/.test(await text())];
+    await page.click("#uf-close"); await page.waitForSelector(".ast-name .warn");
+    out.row = [await page.textContent(".ast-name .warn"), await page.evaluate(() => document.activeElement.dataset.file || ""), await page.evaluate(() => document.querySelector("#app").inert)];
+    await page.click("[data-file='DMRGateway.ini']"); await page.click("#uf-undo"); await page.click("#askyes");
+    await page.waitForFunction(() => /RuleTrace=0/.test(document.querySelector("#uf-textarea").value));
+    out.radio = await page.inputValue("#call");
+    out.undone = [await status(), await page.isVisible("#uf-undo")];
+    await page.click("#uf-close");
+    await page.click("[data-file='dmrgate.json']"); await page.waitForSelector("#uf-overlay:not([hidden])");
+    await page.fill("#uf-textarea", (await text()).replace("433.550", "433.600"));
+    await page.click("#uf-save"); await page.click("#askyes");
+    await page.waitForFunction(() => document.querySelector("#freq").value === "433.600");
+    await page.fill("#uf-textarea", (await text()) + " ");
+    await page.route("**/api/status", (r) => r.fulfill({ status: 401, contentType: "application/json", body: "{}" }));
+    await page.waitForSelector("#login:not([hidden])");
+    out.login = [await page.isVisible("#uf-overlay"), await text(), await page.isVisible("#pw")];
+    await page.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 class Page(Web):
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_every_open_page_follows_a_change_and_shows_node_controller_s_colors(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.save_favs({"favs": [{"num": "91", "net": "BrandMeister", "label": "World"}, {"num": "31665", "net": "TGIF", "label": "Mothership"}]})
+        self.m.tune({"net": "BrandMeister", "tg": "91"})
+        out = self.browse(FOLLOW_JS)
+        self.assertEqual((out["errors"], out["before"], out["typing"], out["kept"]), ([], ["World", "World"], ["t", False], "Mine"))
+        self.assertEqual(out["selected"], ["rgba(34, 212, 255, 0.1)", "3px solid rgb(34, 212, 255)", "rgb(255, 255, 255)"])
+        self.assertEqual((out["elsewhere"], out["talking"]), (0, ["rgba(255, 208, 64, 0.1)", "3px solid rgb(255, 208, 64)", "rgb(255, 215, 0)"]))
+
+    def test_the_mark_of_the_lists_moves_only_with_the_lists(self):
+        self.two()
+        self.assertEqual(self.m.status_view()["lists"], self.m.settings_view()["lists"])
+        old = self.m.status_view()["lists"]
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        self.assertEqual(self.m.status_view()["lists"], old)
+        self.m.save_favs({"favs": [{"num": "9050", "net": "TGIF", "label": "ECR"}]})
+        now = self.m.status_view()["lists"]
+        self.assertNotEqual(now, old)
+        self.net("TGIF", password="another")
+        self.assertNotEqual(self.m.status_view()["lists"], now)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_last_heard_list_can_be_held(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.two()
+        self.installed()
+        out = self.browse(HOLD_JS)
+        live = ["Pause", "false", "Pause: stop new entries moving the list", ""]
+        self.assertEqual((out["errors"], out["wide"]), ([], [[0, 0], [0, 0]]))
+        self.assertEqual((out["live"], out["held"]), (live, ["Resume", "true", "Resume", "paused"]))
+        self.assertEqual(out["counted"], [["Resume", "true", "Resume (1 new)", "1 new"], ["KA1QRM"]])
+        self.assertEqual((out["resumed"], out["other"]), ([live, ["W4QSO", "KA1QRM"]], live))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_config_files_in_a_browser(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.two()
+        self.installed()
+        self.m.write_hotspot_files(self.m.settings_now())
+        up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
+        self.m.units_state = lambda: {name: dict(up) for name in self.m.UNITS}
+        self.m._run = lambda cmd, timeout=0: ""
+        out = self.browse(FILES_JS)
+        self.assertEqual(out["errors"], [("Failed to load resource: the server responded with a status of 401 (Unauthorized)")] * len(out["errors"]))
+        self.assertEqual(out["list"], ["fcard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
+        for size, got in out["sizes"].items():
+            self.assertEqual((got["box"], got["wide"], got["page"], got["spill"]), ([0, 0, 0, 0], 0, 0, []), size)
+            self.assertGreaterEqual(got["high"], 220, size)
+            self.assertGreaterEqual(got["taps"], 44, size)
+        self.assertEqual((out["kept"], out["start"], out["copy"]), (True, [True, False, True], True))
+        self.assertEqual(out["find"], ["1 of 3", "2 of 3", "Debug="])
+        self.assertEqual(out["bad"], ["Line 10 is not a Name=value line.", "RuleTrace 1", False])
+        self.assertEqual(out["typed"], ["Not saved yet.", False])
+        self.assertIn("off the air for a few seconds", out["ask"])
+        self.assertEqual(out["saved"], ["1 line changed by hand.", True, True, True])
+        self.assertEqual(out["row"], ["1 line changed by hand", "DMRGateway.ini", False])
+        self.assertEqual(out["undone"], ["", False])
+        self.assertEqual(out["radio"], "TYPED")
+        self.assertEqual(out["login"], [False, "", True])
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_install_card_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
@@ -2408,7 +2863,8 @@ class Page(Web):
         self.assertEqual([text.split("TG 9")[0] for text in out["path"][:1]], ["Your handheld"])
         self.assertEqual((out["tuned"], out["typedtg"]), tuple("TG %s is picked. Press Start, or key up once on TG 9, to start it." % tg for tg in (31665, 3148)))
         self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Press Start, or key up once on TG 9, to start it.")
-        self.assertEqual(out["off"], "Press Start, or key up once on TG 9, to finish disconnecting.")
+        self.assertEqual(out["off"][0], "Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.")
+        self.assertIn("1 of 2 networks signed in, silent until you pick a talkgroup", out["off"][1])
         self.assertIn("Transmit is off", out["tx"])
         self.assertIn("1 of 2 networks signed in, BrandMeister is quiet", out["quiet"])
         self.assertTrue(out["gap"][0] and out["gap"][1] >= 0, out["gap"])
@@ -2423,6 +2879,7 @@ class Page(Web):
         bm = ["North America 93", "Worldwide 91", "Texas 3148", "Parrot (echo test) 9990#"]
         self.assertEqual(out["kept"], [bm, ["Mothership 31665", " 5009050"]])
         self.assertEqual(out["held"], ["Save your favorites first, or press Reload to drop the changes."] * 2)
+        self.assertEqual(out["saves"], [[["BrandMeister", False, True], ["TGIF", False, True]], [["BrandMeister", True, True], ["TGIF", True, True]]])
         self.assertEqual(out["esaid"], "Saved as TG 9050. 5009050 is its number on the handheld.")
         self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "2 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
         self.assertEqual(out["flat"], ["BrandMeister North America", "BrandMeister Worldwide", "BrandMeister Texas", "BrandMeister Parrot (echo test)", "TGIF Mothership", "TGIF TG 9050"])
@@ -2503,7 +2960,7 @@ class Start(Base):
     def pick(self, net="TGIF", tg="9050"):
         self.installed()
         self.m.tune({"net": net, "tg": tg})
-        self.m.key_up = self.sent.append
+        self.m.key_up = lambda _settings, number=9: self.sent.append(number)
 
     def says(self, unit, words):
         self.m.WATCH.feed(unit, time.time(), "M: 2026-12-28 12:00:00.000 " + words)
@@ -2536,9 +2993,49 @@ class Start(Base):
         self.on = "active"
         with self.m.KEY_LOCK:
             self.refused("already on its way")
-        self.key("TG 9050", "received network", end=False)
-        self.refused("Someone is talking")
         self.assertTrue(self.m.status_view()["tune"]["pending"])
+        self.key("TG 9", "received network", end=False)
+        self.refused("Someone is talking")
+        self.key("TG 777", end=False)
+        self.m.tune({"off": True})
+        self.refused("Someone is talking")
+
+    def test_a_call_on_another_talkgroup_does_not_hold_you(self):
+        self.pick()
+        self.signed_in()
+        self.key("TG 9", "received network", end=False)
+        for body, said in (({"off": True}, "The disconnect is sent to TGIF."), ({"net": "TGIF", "tg": "31665"}, "Keyed up on TG 31665 on TGIF for you. Leave the handheld on TG 9 to hear it.")):
+            self.m.tune(body)
+            self.assertEqual(self.m.start({}), (200, said))
+
+    def test_a_disconnect_silences_this_pi_until_a_talkgroup_is_used(self):
+        self.pick()
+        self.signed_in()
+        self.m.tune({"off": True})
+        quiet = lambda: [net["quiet"] for net in self.m.status_view()["nets"]]
+        self.assertEqual((quiet(), self.m.status_view()["tune"]["silent"]), ([True, True], True))
+        self.assertTrue(self.m.silent(self.m.load_settings()))
+        self.assertIn("\nNetwork in use: none, disconnected\n", self.m.log_view("all"))
+        self.key("TG 9")
+        self.assertFalse(self.m.keep_net())
+        self.assertEqual(self.m.start({}), (200, "The disconnect is sent to TGIF."))
+        self.assertEqual((quiet(), self.m.status_view()["tune"]["pending"]), ([True, True], False))
+        self.key("TG 5000777")
+        self.assertTrue(self.m.keep_net())
+        self.assertEqual((quiet(), self.m.status_view()["tune"]["silent"]), ([True, False], False))
+        self.m.tune({"off": True})
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        self.assertEqual(quiet(), [True, False])
+
+    def test_one_network_alone_is_silenced_and_brought_back_too(self):
+        self.pick("BrandMeister", "91")
+        self.net("TGIF", on=False)
+        self.m.tune({"off": True})
+        self.assertEqual(self.m.net_rules(*self.m.net_links(self.m.settings_now())[0], self.m.tune_now(self.m.settings_now()), True)[0], ("TGRewrite", QUIET.partition("=")[2]))
+        self.assertIn(QUIET, read(self.m.CONFIG_DIR, "DMRGateway.ini"))
+        self.key("TG 3100")
+        self.assertTrue(self.m.keep_net())
+        self.assertNotIn(QUIET, read(self.m.CONFIG_DIR, "DMRGateway.ini"))
 
     def test_a_pick_is_started(self):
         self.pick()
@@ -2546,9 +3043,15 @@ class Start(Base):
         self.calls.clear()
         self.assertTrue(self.m.status_view()["tune"]["pending"])
         self.assertEqual(self.m.start({}), (200, "Keyed up on TG 9050 on TGIF for you. Leave the handheld on TG 9 to hear it."))
-        self.assertEqual((len(self.sent), self.calls, self.m.status_view()["tune"]["pending"]), (1, [], False))
+        self.assertEqual((self.sent, self.calls, self.m.status_view()["tune"]["pending"]), ([5004000, 9], [], False))
         self.pick(tg="31665")
         self.assertTrue(self.m.status_view()["tune"]["pending"])
+        self.pick("BrandMeister", "91")
+        self.m.start({})
+        self.pick("BrandMeister", "9990#")
+        self.m.start({})
+        self.assertEqual(self.sent, [5004000, 9, 4000, 9, 9])
+        self.m.tune({"net": "TGIF", "tg": "31665"})
         self.m.tune({"off": True})
         self.assertEqual(self.m.start({}), (200, "The disconnect is sent to TGIF."))
 
@@ -2575,7 +3078,7 @@ class Start(Base):
                 self.signed_in()
         self.m.time.sleep = nap
         self.assertEqual(self.m.start({})[0], 200)
-        self.assertEqual((len(naps), len(self.sent)), (3, 1))
+        self.assertEqual((naps[:3], self.sent), ([1, 1, 1], [5004000, 9]))
         self.sent.clear()
         self.pick(tg="31665")
         self.m.WATCH.nets.clear()
@@ -2586,7 +3089,7 @@ class Start(Base):
         self.pick()
         self.signed_in()
 
-        def no(_settings):
+        def no(_settings, _number=9):
             raise PermissionError(1, "Operation not permitted")
         self.m.key_up = no
         self.refused("could not be sent", 500)
@@ -2689,7 +3192,7 @@ class RealGateway(Base):
         self.addCleanup(setattr, master, "on", False)
         return master
 
-    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin=""):
+    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin="", typed=None):
         self.two()
         self.master, self.second = self.server(word), self.server("key-of-tgif")
         host = None
@@ -2711,6 +3214,8 @@ class RealGateway(Base):
         if pick:
             s["tunes"] = [dict(zip(("net", "tg"), pick), at=time.time())]
             s["open"] = dialed
+        if typed:
+            s["edits"] = self.m.ini_diff("DMRGateway.ini", self.m.ini_page("DMRGateway.ini", s), typed(self.m.file_text("DMRGateway.ini", s)))
         self.m.write_hotspot_files(s)
         path = os.path.join(self.m.CONFIG_DIR, "DMRGateway.ini")
         text = read(path)
@@ -2784,6 +3289,15 @@ class RealGateway(Base):
             if not os.path.isfile(source) or any(new and new not in read(source) for _old, new in edits):
                 return False
         return True
+
+    def test_a_line_changed_by_hand_is_read_by_the_program(self):
+        host, gate = self.gateway(WORD, pick=("TGIF", "31665"), typed=lambda text: text.replace("TGRewrite=2,5000001", "TGRewrite=2,8,2,9050,1\nTGRewrite=2,5000001").replace("RuleTrace=0", "RuleTrace = 1"))
+        self.wait_net("ok")
+        for dial, number in ((8, 9050), (9, 31665)):
+            host.sendto(dmrd(1234567, dial), gate)
+            self.assertEqual(self.heard(self.second), number)
+            time.sleep(1.3)
+        self.assertTrue(any("Rule trace: yes" in line for line in self.lines), self.lines[:20])
 
     def test_a_name_that_is_not_found_leaves_the_other_networks_alone(self):
         if not self.changed():
@@ -2871,6 +3385,34 @@ class RealGateway(Base):
         time.sleep(1.3)
         self.assertEqual(self.arrives(host, dmrd(3112345, 3100), self.master), (3112345, 9, False))
         self.assertEqual(self.arrives(host, dmrd(3112345, 3101), self.master), (3112345, 3101, False))
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_a_disconnect_in_the_middle_of_a_call_goes_out_and_silences_this_pi(self):
+        host, _gate = self.gateway(WORD, pick=("BrandMeister", "4000"))
+        self.wait_net("ok")
+        over = threading.Event()
+
+        def chat():
+            for n in range(1000):
+                if over.wait(0.06):
+                    return
+                self.master.sock.sendto(dmrd(3112345, 91, count=n % 256), self.master.peer)
+        talk = threading.Thread(target=chat, daemon=True)
+        talk.start()
+        self.addCleanup(talk.join)
+        self.addCleanup(over.set)
+        time.sleep(0.5)
+        self.m.key_up(self.m.settings_now())
+        self.until(lambda: len(self.master.seen) == 20, 3)
+        self.assertEqual({(int.from_bytes(data[8:11], "big"), data[15] & 0xC0) for data in self.master.seen}, {(4000, 0x80)})
+        host.settimeout(0.5)
+        slots, end = set(), time.time() + 1
+        while time.time() < end:
+            with contextlib.suppress(TimeoutError):
+                data = host.recv(2048)
+                if data.startswith(b"DMRD"):
+                    slots.add(data[15] & 0x80)
+        self.assertEqual(slots, {0})
 
     @unittest.skipUnless(os.geteuid() == 0, "needs root")
     def test_start_is_a_whole_call_on_the_picked_talkgroup(self):
