@@ -6,11 +6,14 @@ import base64
 import collections
 import configparser
 import contextlib
+import csv
 import datetime as _dt
 import fnmatch
+import functools
 import glob
 import hashlib
 import http.client
+import io
 import ipaddress
 import json
 import os
@@ -40,7 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import zip_longest
 from pathlib import Path
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -1690,7 +1693,7 @@ def default_settings():
             "nets": [bm_net()],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": [], "open": "", "node_skip": [], "edits": []}
+            "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True}
 
 
 def _text(value, limit=200):
@@ -1930,6 +1933,7 @@ def clean_settings(raw, say=left_out):
     out["favs"] = [fav for fav in out["favs"] if fav["net"] in names]
     out["tunes"] = out["tunes"][-TUNES_KEPT:]
     out["open"] = _text(raw.get("open"), 24)
+    out["ids_daily"] = raw.get("ids_daily") is not False
     skip = raw.get("node_skip")
     out["node_skip"] = [name for name in (_text(item, 24) for item in skip[:50]) if name] if isinstance(skip, list) else []
     return out
@@ -3914,7 +3918,7 @@ def net_states(settings, units, seen, old=False):
 
 
 def lists_mark(settings):
-    return line_mark(json.dumps([settings["nets"], settings["favs"]], sort_keys=True))
+    return line_mark(json.dumps([settings["nets"], settings["favs"], hosts_mark()], sort_keys=True))
 
 
 def status_view():
@@ -3936,6 +3940,7 @@ def status_view():
             call["place"] = place(settings, call["to"], call["at"])
             if settings["radio"]["call"] and call["from"] == settings["radio"]["id"]:
                 call["from"] = settings["radio"]["call"]
+            ids_name(call)
     return {
         "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()), "lists": lists_mark(settings),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
@@ -3956,7 +3961,7 @@ def settings_view():
     return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
             "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"])) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [list(row) for row in NET_HINTS], "prefix": free_prefix(settings["nets"]),
-            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS),
+            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS), "hosts": hosts_now(),
             "installed": hotspot_complete(), "lists": lists_mark(settings)}
 
 
@@ -4320,7 +4325,7 @@ def keep_net():
 def keeper_loop():
     beat, said = 0, {}
     while True:
-        for what, check, every in (("Network in use", keep_net, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("User IDs", ids_keep, 100)):
             if beat % every:
                 continue
             try:
@@ -6459,8 +6464,8 @@ def heard_view(whole):
         rows = [(item["n"], item["r"]) for item in HUB.active.list() if whole or HUB._passes(item["n"], item["r"])][:HEARD_SHOWN]
     out = []
     for nid, r in rows:
-        on = heard_on(settings, nid, r["tg"])
-        out.append({"net": on["net"], "at": r["t"], "from": r["call"], "who": r.get("name") or "", "tg": r["tg"], "secs": r.get("dur"), "live": bool(r.get("live")),
+        on, known = heard_on(settings, nid, r["tg"]), ids_who(r["call"])
+        out.append({"net": on["net"], "at": r["t"], "from": known[0] if known else r["call"], "who": r.get("name") or (known[1] if known else ""), "tg": r["tg"], "secs": r.get("dur"), "live": bool(r.get("live")),
                     "name": on["name"] or r.get("tgname") or "", "can": on["can"]})
     return {"ok": True, "nets": heard_nets(), "rows": out}
 
@@ -8033,14 +8038,241 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/settings": ("auth", "get_settings"), "/api/system": ("auth", "get_system"),
               "/api/log": ("auth", "get_log"), "/api/install/log": ("auth", "get_install_log"),
               "/api/install/plan": ("auth", "get_install_plan"), "/api/heard": ("auth", "get_heard"),
-              "/api/files": ("auth", "get_files"), "/api/file": ("auth", "get_file"),
+              "/api/ids": ("auth", "get_ids"), "/api/files": ("auth", "get_files"), "/api/file": ("auth", "get_file"),
               "/api/library/file": ("auth", "get_library_file"), "/api/library/download": ("auth", "get_library_download")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
                "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/start": ("auth", "post_start"), "/api/install": ("auth", "post_install"),
                "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"),
-               "/api/sdtest": ("auth", "post_sdtest"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update")}
+               "/api/sdtest": ("auth", "post_sdtest"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update"),
+               "/api/ids": ("auth", "post_ids")}
 UPLOAD_PATH = "/api/library/upload"
+
+
+IDS_URL = os.environ.get("DMRGATE_IDS_URL", "https://radioid.net/static/user.csv")
+IDS_PATH = os.path.join(STATE_DIR, "radioid.txt")
+IDS_MAX_BYTES = 64 * 1024 * 1024
+IDS_LEAST = 50000
+IDS_COLUMNS = ("RADIO_ID", "CALLSIGN", "FIRST_NAME", "CITY", "STATE", "COUNTRY")
+IDS_AGE = (20 * 3600, 36 * 3600)
+IDS_NIGHT = range(2, 6)
+IDS_RETRY_SEC = 3600
+IDS_QUIET_SEC = 300
+IDS_CALL = re.compile(r"[A-Z0-9/-]{3,10}")
+HOSTS_URL = os.environ.get("DMRGATE_HOSTS_URL", "https://www.pistar.uk/downloads/DMR_Hosts.txt")
+HOSTS_PATH = os.path.join(STATE_DIR, "DMR_Hosts.txt")
+HOSTS_MAX_BYTES = 1024 * 1024
+HOSTS_LEAST = 50
+HOST_KINDS = (("BM_", BM_NAME), ("TGIF_", "TGIF"), ("FreeDMR_", "FreeDMR"), ("FreeSTAR_", "FreeSTAR"), ("FD_ADN_", "ADN"), ("FD_AmComm_", "AmComm"),
+              ("FD_US_Hamunited_", "Ham United"), ("HB_US_Quadnet_", "QuadNet"), ("DMR+_IPSC2-", "DMR+"), ("FD_", ""), ("HB_", ""))
+IDS_LOCK = threading.Lock()
+IDS = {"busy": False, "said": "", "tone": "", "tried": float("-inf")}
+
+
+def ids_pack(data):
+    rows = csv.reader(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace", newline=""))
+    lines, last = [], 0
+    try:
+        head = [name.strip().upper() for name in next(rows, [])]
+        at = [head.index(name) for name in IDS_COLUMNS]
+        for n, row in enumerate(rows):
+            if n % 2000 == 1999:
+                time.sleep(0.002)
+            if len(row) != len(head):
+                continue
+            number, call, first, city, state, country = (" ".join(row[i].split()) for i in at)
+            call = call.upper()
+            if not re.fullmatch(r"[1-9][0-9]{0,7}", number) or not IDS_CALL.fullmatch(call):
+                continue
+            where = ", ".join([part for part in (city, state) if part][:2]) or country
+            lines.append((int(number), ("%s\t%s\t%s\t%s\n" % (number, call, first[:40], where[:60])).encode()))
+    except (ValueError, csv.Error):
+        lines = []
+    if len(lines) < IDS_LEAST:
+        raise GhRejected("what arrived is not the list of user IDs")
+    lines.sort(key=lambda line: line[0])
+    out = [b"0\t%d\t\t\n"]
+    for number, line in lines:
+        if number != last:
+            out.append(line)
+            last = number
+    out[0] %= len(out) - 1
+    return b"".join(out)
+
+
+@functools.lru_cache(maxsize=1024)
+def _ids_find(number, _stamp):
+    with open(IDS_PATH, "rb") as fh:
+        low, high = 0, os.fstat(fh.fileno()).st_size
+        while low < high:
+            middle = (low + high) // 2
+            if middle:
+                fh.seek(middle - 1)
+                fh.readline()
+            else:
+                fh.seek(0)
+            line = fh.readline()
+            have = int(line.split(b"\t", 1)[0]) if line else number + 1
+            if have == number:
+                return tuple(line.decode("utf-8", "replace").rstrip("\n").split("\t")[1:4])
+            if have < number:
+                low = fh.tell()
+            else:
+                high = middle
+    return None
+
+
+def ids_find(number):
+    try:
+        info = os.stat(IDS_PATH)
+        return _ids_find(int(number), (info.st_mtime_ns, info.st_size))
+    except (OSError, ValueError):
+        return None
+
+
+def ids_who(text):
+    if not re.fullmatch(r"[0-9]{6,9}", text):
+        return None
+    return ids_find(text) or (ids_find(text[:7]) if len(text) == 9 else None)
+
+
+def ids_name(call):
+    found = ids_who(call["from"])
+    if found:
+        call.update({"id": call["from"], "from": found[0], "name": found[1], "where": found[2]})
+
+
+def hosts_read(text):
+    rows = []
+    for line in text.splitlines():
+        part = line.split()
+        head, net = next(((head, net) for head, net in HOST_KINDS if line.startswith(head)), ("", ""))
+        if not head or len(part) != 5:
+            continue
+        try:
+            address = _norm_net({"name": "x", "address": ("%s:%s" % (part[2], part[4])).lower(), "password": "-", "url": ""})["address"]
+        except ValueError:
+            continue
+        own = net in (BM_NAME, "TGIF") or not 4 <= len(part[3]) <= 64 or not part[3].isascii() or not part[3].isprintable()
+        rows.append([address, net, part[0][len(head):].replace("_", " ")[:60], "" if own else part[3]])
+    return rows
+
+
+@functools.lru_cache(maxsize=1)
+def _hosts_file(_stamp):
+    with open(HOSTS_PATH, encoding="utf-8", errors="replace") as fh:
+        return hosts_read(fh.read(HOSTS_MAX_BYTES))
+
+
+def hosts_mark():
+    try:
+        info = os.stat(HOSTS_PATH)
+    except OSError:
+        return ""
+    return "%d-%d" % (info.st_mtime_ns, info.st_size)
+
+
+def hosts_now():
+    mark = hosts_mark()
+    try:
+        return _hosts_file(mark) if mark else []
+    except OSError:
+        return []
+
+
+def hosts_get():
+    data = _gh_fetch_impl(HOSTS_URL, HOSTS_MAX_BYTES)
+    if len(hosts_read(data.decode("utf-8", "replace"))) < HOSTS_LEAST:
+        raise GhRejected("what arrived is not the list of servers")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    atomic_write(HOSTS_PATH, data, mode=0o644, new_mode=0o644)
+    return "%d servers" % len(hosts_now())
+
+
+def ids_get():
+    with _xfer_for("ids", "user.csv"):
+        data = _gh_fetch_impl(IDS_URL, IDS_MAX_BYTES)
+    packed = ids_pack(data)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    atomic_write(IDS_PATH, packed, mode=0o644, new_mode=0o644)
+    return "%s user IDs" % format(int(ids_find(0)[0]), ",")
+
+
+def ids_run():
+    got, bad = [], []
+    for site, work in (("pistar.uk", hosts_get), ("radioid.net", ids_get)):
+        try:
+            got.append(work())
+        except GhRejected as exc:
+            bad.append("%s: %s" % (site, str(exc).split(" -- check the repo")[0].replace("GitHub", site).rstrip(".")))
+        except Exception as exc:
+            bad.append("%s: %s: %s" % (site, type(exc).__name__, exc))
+    said = " ".join(([" and ".join(got) + " are here."] if got else []) + ["Not updated, %s." % why for why in bad])
+    with IDS_LOCK:
+        IDS.update(busy=False, said=said, tone="bad" if bad else "ok")
+    log_event("User IDs and servers: %s" % said, "err" if bad else "ok")
+
+
+def ids_start():
+    with IDS_LOCK:
+        if IDS["busy"]:
+            return 409, "The lists are on their way already."
+        IDS.update(busy=True, said="", tone="", tried=time.monotonic())
+    threading.Thread(target=ids_run, daemon=True, name="ids").start()
+    return 200, "Getting the lists from pistar.uk and radioid.net."
+
+
+def ids_at():
+    try:
+        return int(os.stat(IDS_PATH).st_mtime)
+    except OSError:
+        return 0
+
+
+def ids_due():
+    settings, at, now = settings_now(), ids_at(), time.time()
+    if not settings["ids_daily"] or not at or IDS["busy"] or time.monotonic() - IDS["tried"] < IDS_RETRY_SEC:
+        return False
+    old = now - at
+    if not (old > IDS_AGE[1] or (old > IDS_AGE[0] and time.localtime(now).tm_hour in IDS_NIGHT)):
+        return False
+    seen = WATCH.refresh(settings["radio"]["limit"])
+    return not seen["now"] and not [call for call in seen["calls"] if now - call["at"] < IDS_QUIET_SEC]
+
+
+def ids_keep():
+    if ids_due():
+        log_event("User IDs: daily update")
+        ids_start()
+
+
+def ids_view():
+    with IDS_LOCK:
+        now = dict(IDS)
+    at, count, bar, nets = ids_at(), ids_find(0), _xfer_snapshot().get("ids"), collections.Counter(row[1] or "Others" for row in hosts_now())
+    return {"ok": True, "busy": now["busy"], "said": now["said"], "tone": now["tone"], "at": at, "count": int(count[0]) if count else 0,
+            "hosts": sum(nets.values()), "nets": sorted(nets.items(), key=lambda row: (row[0] == "Others", -row[1], row[0])),
+            "daily": settings_now()["ids_daily"], "bar": bar if now["busy"] and bar and bar["phase"] == "downloading" else None}
+
+
+def ids_do(body):
+    action = body.get("action")
+    if action == "get":
+        return ids_start()
+    if action == "daily" and isinstance(body.get("on"), bool):
+        change_settings(lambda new: new.update(ids_daily=body["on"]))
+        return 200, "The lists are renewed once a day, at night." if body["on"] else "The lists stay as they are until you press Update."
+    if action != "remove":
+        return 400, "Unknown action."
+    if IDS["busy"]:
+        return 409, "The lists are on their way. Try again when they are here."
+    for path in (IDS_PATH, HOSTS_PATH):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
+    with IDS_LOCK:
+        IDS.update(said="", tone="")
+    log_event("User IDs and servers: the lists were removed", "warn")
+    return 200, "The lists are removed."
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -8323,6 +8555,12 @@ class Handler(BaseHTTPRequestHandler):
             code, message = 500, "The settings could not be written."
         self._say(code, message)
 
+    def get_ids(self):
+        self._json(200, ids_view())
+
+    def post_ids(self, body):
+        self._save(ids_do, body)
+
     def post_settings(self, body):
         self._save(save_settings, body)
 
@@ -8570,8 +8808,8 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .meters{display:flex;flex-wrap:wrap;gap:12px}
 .meter{flex:1 1 200px;background:var(--surface2);border:1px solid var(--border2);border-radius:5px;padding:12px 14px}
 .meter b{display:block;font-size:28px;line-height:1.2}
-.meter .bar,#upbar .bar{height:6px;margin:8px 0 6px;border-radius:3px;background:var(--bg);overflow:hidden}
-.meter .bar i,#upbar .bar i{display:block;height:6px;border-radius:3px;background:var(--green)}
+.meter .bar,#upbar .bar,#idbar .bar{height:6px;margin:8px 0 6px;border-radius:3px;background:var(--bg);overflow:hidden}
+.meter .bar i,#upbar .bar i,#idbar .bar i{display:block;height:6px;border-radius:3px;background:var(--green)}
 .meter small{font-size:13px;color:var(--soft)}
 .svc{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(150px,1.6fr) 176px;gap:6px 12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border)}
 .svc:last-child{border-bottom:0}
@@ -8619,7 +8857,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="next" role="status" hidden></div>
 <nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true">Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1">Last Heard</button><button type="button" role="tab" id="tab-radio" aria-controls="p-radio" aria-selected="false" tabindex="-1">Radio</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1">Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
-<section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
+<section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b><small id="airname"></small></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
 <section id="path" aria-label="Signal path"></section>
 <div class="say" id="pend" role="status" hidden></div>
 <div id="picks">
@@ -8695,6 +8933,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="acts"><button class="btn green" type="submit" id="nsave" style="flex-grow:2">Save network</button><button class="btn" type="button" id="nclose">Close</button><button class="btn" type="button" id="nforget">Forget password</button><button class="btn red" type="button" id="ndrop">Remove</button></div>
 </form></section>
 <section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
+<section class="card" id="idcard"><div class="cardhead"><h2>User IDs and servers</h2><div class="step-actions"><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><dl id="idfacts"></dl>
+<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): pick one in the Server box when you add a network. The daily update runs at night, while nobody talks.</p></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
 </div>
 </main>
@@ -8925,7 +9165,7 @@ function drawCards(){
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
 function showLists(){keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
-async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();}
+async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();serverList();}
 function rowOn(name,num){
   const r=drafts[name];let i=r.findIndex((x)=>x.num===num);const had=i>=0;
   if(!had){i=r.findIndex((x)=>!written(x));if(i<0){i=r.length;while(r.length<i+10)r.push(blankRow());}r[i].num=num;}
@@ -8945,12 +9185,26 @@ function fillPre(open){
 }
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";
   const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";}
-function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n.startsWith("tgif")?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
+function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(givenWord&&$("nword").value===givenWord?"This password came with the server list. If the network gave you your own, type that one.":n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n.startsWith("tgif")?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
+let givenWord="";
+function serverList(){
+  const typed=$("nname").value.trim().toLowerCase(),rows=saved.hosts.map(([a,net,label])=>[host(a),net,label]),mine=typed?rows.filter(([,net])=>net&&typed.startsWith(net.toLowerCase())):[],shown=mine.length?mine:rows,have=new Set(shown.map(([a])=>a));
+  const plain=mine.length?[]:saved.servers.concat(saved.known.map(([,a])=>a)).filter((a,i,all)=>a&&!have.has(a)&&all.indexOf(a)===i);
+  put($("servers"),plain.map((a)=>[a,"",""]).concat(shown).map(([a,net,label])=>{const o=el("option");o.value=a;if(label)o.label=(net?net+", ":"")+label;return o;}));
+}
+function serverPicked(){
+  const at=$("naddr").value.trim().toLowerCase(),hit=at&&saved.hosts.find(([a])=>host(a)===at),word=$("nword");
+  if(hit&&!$("nname").value){$("nname").value=(hit[1]||hit[2]).slice(0,24).trim();serverList();}
+  if(hit&&(!word.value||word.value===givenWord)){word.value=givenWord=hit[3];}
+  else if(!hit&&givenWord&&word.value===givenWord)word.value=givenWord="";
+  wordNote();
+}
 function openNet(n){
+  givenWord="";
   editing=n?n.name:"";netOpen=true;
   $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value=n?n.password:"";
   fillPre(true);$("non").value=!n||n.on?"1":"";
-  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;wordNote();placeForm();
+  $("nforget").hidden=!(n&&n.has_password);$("ndrop").hidden=!n;serverList();wordNote();placeForm();
 }
 const closeNet=()=>{netOpen=false;editing="";placeForm();};
 const FIND_TEXTAREA={uf:"uf-textarea"},_findIdx={};
@@ -9045,6 +9299,21 @@ function drawFile(f){
   name.append(el("small","",f.about),el("small","",f.path+(f.exists?"":" (not written yet)")));if(f.changed)name.append(el("small","warn",lines(f.changed)));
   b.addEventListener("click",()=>{if(f.name.endsWith(".json")&&!settled())return;act(b,()=>openFile(f.name));});row.append(name,b);return row;
 }
+let idTimer=0,idDaily=null;
+function drawIds(d){
+  clearTimeout(idTimer);
+  facts($("idfacts"),[["User IDs",d.count?d.count.toLocaleString("en-US"):"No list yet",d.count?"ok":"off"],["Servers",d.hosts?String(d.hosts):"No list yet",d.hosts?"ok":"off"]].concat(d.hosts?[["Networks",d.nets.map(([n,c])=>n+" "+c).join(", "),""]]:[],[["Updated",d.at?day(d.at):"Never",d.at?"":"off"]]));
+  $("idget").disabled=d.busy;$("idget").textContent=d.busy?"Updating\u2026":d.count||d.hosts?"Update":"Download";$("iddrop").disabled=d.busy||!(d.count||d.hosts);
+  if(idDaily!==d.daily){idDaily=d.daily;pickRow($("iddaily"),[[true,"Update daily"],[false,"Only when I press"]],d.daily,async(on)=>{await idAct({action:"daily",on:on});});}
+  $("idbar").hidden=!d.bar;if(d.bar){$("idbar").firstChild.textContent=barText(d.bar,"radioid.net");$("idbar").querySelector("i").style.width=(d.bar.total?Math.min(100,100*d.bar.done/d.bar.total):0)+"%";}
+  $("idsaid").textContent=d.busy&&!d.bar?"Reading the lists.":d.said;$("idsaid").className="hint "+d.tone;$("idsaid").hidden=!$("idsaid").textContent;
+  if(d.busy&&tab==="edit")idTimer=setTimeout(loadIds,1500);
+}
+async function loadIds(){clearTimeout(idTimer);if($("app").hidden)return;try{drawIds(await api("/api/ids"));}catch(e){if(!$("app").hidden)idTimer=setTimeout(loadIds,5000);}}
+async function idAct(body,button){
+  try{const d=await api("/api/ids",body);toast(d.message);}catch(e){toast(e.message,true);}
+  await loadIds();if(button&&!button.disabled)button.focus({preventScroll:true});
+}
 async function loadFiles(){if(_edCollapsed.fbody)return;try{put($("files"),(await api("/api/files")).files.map(drawFile));}catch(e){toast(e.message,true);}}
 const isLib=(name)=>name.endsWith(".py"),libUrl=(what,name)=>"/api/library/"+what+"?name="+encodeURIComponent(name);
 async function openFile(name){
@@ -9078,8 +9347,7 @@ async function loadSettings(){
   fill($("cwid"),saved.cwid.map((m)=>[m,m?"Every "+m+" minutes":"Off"]));
   fill($("limit"),saved.limits.map((s)=>[s,s/60+(s===60?" minute":" minutes")]));
   put($("known"),saved.known.map(([n])=>{const o=el("option");o.value=n;return o;}));
-  put($("servers"),saved.servers.concat(saved.known.map(([,a])=>a).filter((a)=>a&&!saved.servers.includes(a))).map((s)=>{const o=el("option");o.value=s;return o;}));
-  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();
+  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();serverList();
 }
 async function act(button,work){
   if(busy)return false;let ok=false;busy=true;button.disabled=true;
@@ -9099,6 +9367,7 @@ function drawAir(s){
   $("air").className=c?c.way:"";
   $("airhead").textContent=c?c.way==="in"?"Talking now, from the handheld":"Talking now, from the network":"On the air now";
   $("airwho").textContent=c?c.from||"Unknown":"Nobody";
+  $("airname").textContent=c&&c.id?[c.name,c.where].filter(Boolean).join(", "):"";
   $("airtg").textContent=p?p.name||tgText(p.tg):l?"Last: "+(l.from||"unknown")+", "+clock(l.at):"";
   $("airnet").textContent=p?(p.name?tgText(p.tg)+" on ":"on ")+p.net:l?placeText(l.place):"No call yet";
   airTime();
@@ -9301,8 +9570,8 @@ async function service(b,x,a){
 let upKey="",upBusy=false,upOpen=false,upChan="";
 const size=(n)=>n<1024?n+" bytes":n<1048576?Math.round(n/1024)+" KB":(n/1048576).toFixed(1)+" MB";
 const day=(t)=>new Date(t*1000).toLocaleDateString([],{month:"short",day:"numeric",year:"numeric"});
-function barText(b){
-  if(!b.done)return "Waiting for GitHub, "+span(b.elapsed);
+function barText(b,from="GitHub"){
+  if(!b.done)return "Waiting for "+from+", "+span(b.elapsed);
   return size(b.done)+(b.total?" of "+size(b.total):"")+(b.idle>=20?". Nothing arrived for "+span(b.idle)+". The line may be down.":(b.speed?", "+size(Math.round(b.speed))+" a second":"")+(b.steady&&b.speed&&b.total>b.done?", about "+span((b.total-b.done)/b.speed)+" left":""));
 }
 const upAct=(b,action,more)=>act(b,()=>api("/api/update",Object.assign({action:action},more)));
@@ -9352,7 +9621,7 @@ async function tick(){
   clearTimeout(timer);timer=setTimeout(tick,tab==="system"?(upBusy?1500:5000):tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
 const TABS=["gateway","heard","radio","system","edit"];
-function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
+function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 digits("tnum");
@@ -9370,6 +9639,8 @@ $("uf-undo").addEventListener("click",()=>sendFile($("uf-undo"),{undo:true},"Und
 $("uf-reload").addEventListener("click",async()=>{if(!ufDirty()||await ask("Reload the file?","Your changes in "+ufName+" are lost.","Reload","red"))act($("uf-reload"),()=>openFile(ufName));});
 addEventListener("resize",()=>{if(saved)editNote();});
 $("tnet").addEventListener("change",()=>{if(status)drawFavs(status);});
+$("idget").addEventListener("click",()=>idAct({action:"get"}));
+$("iddrop").addEventListener("click",async()=>{if(await ask("Remove both lists?","This page shows DMR IDs as numbers again, and the Server box offers only a few servers. Your networks stay. Daily updates stop until you press Download.","Remove","red"))idAct({action:"remove"});});
 watchList();
 $("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=$("tnum").value;if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});
 $("tsave").addEventListener("click",()=>{const t=status&&(status.tune.dial||status.tune),typed=$("tnum").value,num=typed||(t&&!t.off?t.tg:""),net=typed?$("tnet").value:t?t.net:"";
@@ -9384,8 +9655,8 @@ $("esave").addEventListener("click",()=>saveFavs($("esave")));
 $("ereload").addEventListener("click",async()=>{if(!unsaved()||await ask("Drop your changes?","The favorites go back to what is saved on this Pi.","Reload"))act($("ereload"),async()=>{await reload(-1,true);return{message:"Loaded again."};});});
 $("nadd").addEventListener("click",()=>{openNet(null);$("nname").focus();});
 $("nclose").addEventListener("click",()=>{const n=editing;closeNet();(n?$(sectionOf(n)).previousElementSibling.querySelector("[data-net]"):$("nadd")).focus();});
-$("nname").addEventListener("input",()=>{const k=saved.known.find(([n])=>n.toLowerCase()===$("nname").value.trim().toLowerCase());if(!editing&&k&&k[1]&&!$("naddr").value)$("naddr").value=k[1];fillPre();wordNote();});
-$("naddr").addEventListener("input",()=>fillPre());
+$("nname").addEventListener("input",()=>{const k=saved.known.find(([n])=>n.toLowerCase()===$("nname").value.trim().toLowerCase());if(!editing&&k&&k[1]&&!$("naddr").value)$("naddr").value=k[1];fillPre();serverList();wordNote();});
+$("naddr").addEventListener("input",()=>{serverPicked();fillPre();});$("nword").addEventListener("input",()=>wordNote());
 $("npre").addEventListener("change",preNote);
 $("nform").addEventListener("submit",(e)=>{e.preventDefault();act($("nsave"),async()=>{
   const at=saved.nets.findIndex((n)=>n.name===editing);if(at>=0&&saved.nets[at].has_password&&!$("nword").value)throw new Error("Type the password, or press Forget password.");const d=await api("/api/net",{action:"save",was:editing,net:{name:$("nname").value,address:$("naddr").value,password:$("nword").value,prefix:$("npre").value,on:$("non").value==="1"}});await reload(at);closeNet();return d;});});
