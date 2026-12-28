@@ -122,7 +122,8 @@ class Base(unittest.TestCase):
 
     def net(self, name, action="save", was=None, **more):
         old = self.m.find_net(self.m.settings_now()["nets"], name if was is None else was)
-        net = {"name": name, "address": old["address"] if old else "tgif.network", "prefix": old["prefix"] if old else 5}
+        home = "tgif.network" if "tgif" in name.lower() else re.sub("[^a-z0-9]", "", name.lower()) + ".example"
+        net = {"name": name, "address": old["address"] if old else home, "prefix": old["prefix"] if old else 5}
         return self.m.save_net({"action": action, "was": old["name"] if old else "", "net": dict(net, **more)})
 
     def two(self):
@@ -256,10 +257,96 @@ class Networks(Base):
         with self.assertRaises(self.m.SettingsError):
             self.net("H", password="word")
 
+    def three(self):
+        self.two()
+        self.net("TGIF 2", password="other-key", prefix=8)
+        self.net("BM 2", was="", address="3102.master.brandmeister.network", password=WORD, prefix=9)
+        self.calls.clear()
+
+    def prefixes(self):
+        return {net["name"]: net["prefix"] for net in self.m.load_settings()["nets"]}
+
+    def test_the_same_server_has_one_prefix_and_one_sign_in(self):
+        self.three()
+        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 5, "TGIF 2": 5, "BM 2": 0})
+        self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,5000001,2,1,999999"]})
+        self.assertEqual(self.m.settings_view()["prefix"], 8)
+        self.installed()
+        self.m.tune({"net": "TGIF 2", "tg": "9050"})
+        text = read(self.m.CONFIG_DIR, "DMRGateway.ini")
+        self.assertEqual(self.rules(), {"BrandMeister": [QUIET, "PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,9,2,9050,1", "TGRewrite=2,5000001,2,1,999999"]})
+        self.assertEqual((text.count("Address=tgif.network"), 'Password="other-key"' in text, "key-of-tgif" in text), (1, True, False))
+        self.m.tune({"net": "BM 2", "tg": "91"})
+        text = read(self.m.CONFIG_DIR, "DMRGateway.ini")
+        self.assertEqual((text.count("brandmeister.network"), text.count("Address=3102.master.brandmeister.network")), (1, 1))
+        self.assertEqual(self.rules()["BrandMeister"], ["TGRewrite=2,9,2,91,1", "PassAllTG=2", "PassAllPC=2"])
+        self.assertIn(QUIET, self.rules()["TGIF"])
+
+    def test_a_new_prefix_goes_to_every_network_on_that_server(self):
+        self.three()
+        self.net("TGIF 2", prefix=7)
+        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 7, "TGIF 2": 7, "BM 2": 0})
+        with self.assertRaisesRegex(self.m.SettingsError, "BrandMeister already uses no prefix. Each server needs its own"):
+            self.net("TGIF", prefix=0)
+        self.net("TGIF 2", address="prime.example")
+        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 7, "TGIF 2": 5, "BM 2": 0})
+        self.net("TGIF 2", address="tgif.network:62031")
+        self.assertEqual(self.prefixes()["TGIF 2"], 7)
+        self.net("TGIF 2", address="tgif.network:62030")
+        self.assertNotEqual(self.prefixes()["TGIF 2"], 7)
+
+    def test_an_older_file_gets_matching_prefixes(self):
+        nets = [{"name": name, "address": address, "password": "word", "prefix": prefix} for name, address, prefix in (
+            ("BM Canada", "3104.master.brandmeister.network:62031", 4), ("TGIF", "tgif.network:62031", 5), ("BrandMeister", "3102.master.brandmeister.network:62031", 0),
+            ("TGIF 2", "tgif.network:62031", 8), ("ADN", "adn.example:62031", 7))]
+        write(self.m.CONF_PATH, json.dumps({"nets": nets, "favs": [{"num": "9050", "net": "TGIF 2", "label": "ECR"}]}))
+        self.assertEqual(self.prefixes(), {"BM Canada": 0, "TGIF": 5, "BrandMeister": 0, "TGIF 2": 5, "ADN": 7})
+        self.assertEqual(self.m.load_settings()["favs"][0]["net"], "TGIF 2")
+
+    def test_ten_servers_and_twenty_networks_fit(self):
+        self.fill()
+        for n in range(9):
+            self.net("Net %d" % n, password="word", prefix=n + 1)
+        with self.assertRaisesRegex(self.m.SettingsError, "networks on 10 different servers"):
+            self.net("One more", password="word", prefix=0)
+        for n in range(10):
+            self.net("Copy %d" % n, was="", address="net%d.example" % (n % 9), password="word", prefix=0)
+        self.assertEqual(self.prefixes()["Copy 3"], 4)
+        with self.assertRaisesRegex(self.m.SettingsError, "holds 20 networks"):
+            self.net("Copy 10", was="", address="net1.example", password="word")
+
+    def test_a_server_counts_once_on_the_page(self):
+        self.three()
+        self.installed()
+        self.m.save_favs({"favs": [{"num": "9050", "net": "TGIF", "label": "ECR"}, {"num": "31665", "net": "TGIF 2", "label": "Mothership"}]})
+        self.m.tune({"net": "TGIF 2", "tg": "31665"})
+        up = {name: {"active": "active"} for name in ("mmdvmhost.service", "dmrgateway.service")}
+        self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 TGIF, Logged into the master successfully")
+        s = self.m.settings_now()
+        rows = {net["name"]: (net["state"], net["quiet"], net["shares"]) for net in self.m.net_states(s, up, self.m.WATCH.refresh(180))}
+        self.assertEqual(rows, {"BrandMeister": ("wait", True, ""), "TGIF": ("ok", False, ""), "TGIF 2": ("ok", False, "TGIF"), "BM 2": ("wait", True, "BrandMeister")})
+        self.assertEqual(self.m.place(s, "TG 5009050", time.time()), {"net": "TGIF 2", "tg": "9050", "name": "ECR"})
+        self.assertEqual(self.m.place(s, "TG 91", time.time())["net"], "BrandMeister")
+        self.m.tune({"net": "BM 2", "tg": "3100"})
+        self.assertEqual(self.m.place(self.m.settings_now(), "TG 91", time.time())["net"], "BM 2")
+
+    def test_a_direct_call_on_the_server_in_use_restarts_nothing(self):
+        self.three()
+        self.installed()
+        self.m.tune({"net": "TGIF 2", "tg": "31665"})
+        self.calls.clear()
+        self.m.units_state = lambda: {"dmrgateway.service": {"active": "active"}}
+        heard = []
+        self.m.WATCH.refresh = lambda limit: {"now": None, "calls": list(heard)}
+        heard.append({"way": "in", "to": "TG 5009050", "at": time.time() + 1})
+        self.assertEqual((self.m.keep_net(), self.calls, self.m.open_net(self.m.settings_now())), (False, [], "TGIF 2"))
+        heard.append({"way": "in", "to": "TG 91", "at": time.time() + 2})
+        self.assertEqual((self.m.keep_net(), self.calls, self.m.open_net(self.m.settings_now())), (True, [("restart", "dmrgateway.service")], "BrandMeister"))
+
     def test_names_that_look_alike_stay_apart(self):
         self.fill()
         self.net("System X", password="word", prefix=1)
-        self.net("SystemX", was="", password="word", prefix=2)
+        self.net("SystemX", was="", address="other.example", password="word", prefix=2)
         self.net("\u00fcber, net", was="", password="word", prefix=3)
         self.assertEqual(list(self.rules()), ["BrandMeister", "SystemX", "SystemXx", "bernet"])
 
@@ -632,7 +719,25 @@ class NodeController(Base):
     def test_two_brandmeister_networks_do_not_take_turns(self):
         self.conf(("TGIF|tgif-word", "BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word"))
         self.m.node_sync()
-        self.assertEqual(self.nets()[0][1:3], ("3102.master.brandmeister.network:62031", "node-word"))
+        self.assertEqual([row[:4] + row[5:] for row in self.nets()[:2]], [
+            ("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, "BM USA"),
+            ("BM UK", "2341.master.brandmeister.network:62031", "uk-word", 0, "BM UK")])
+        self.assertFalse(self.m.node_sync(force=True))
+
+    def test_two_networks_on_one_server_are_both_taken_over(self):
+        self.net("BrandMeister", password=WORD)
+        two = ("BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|tgif-word|tgif.network:62031|\n")
+        self.conf(("TGIF|tgif-word|tgif.network:62031|\n", two), ("[DMR_DMRPLUS]", "[DMR_TGIF_2]\nECR|9050\n[DMR_BM_UK]\nUK calling|235\n[DMR_DMRPLUS]"))
+        self.m.node_sync()
+        self.assertEqual([(row[0], row[3], row[4]) for row in self.nets()], [("BrandMeister", 0, True), ("BM UK", 0, True), ("TGIF", 5, True), ("TGIF 2", 5, True), ("DMR+", 8, False)])
+        self.assertFalse(self.m.node_sync(force=True))
+        self.m.load_conf({"node": True})
+        self.assertEqual([(f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]],
+                         [("3148", "BrandMeister"), ("235", "BM UK"), ("31665", "TGIF"), ("9050", "TGIF 2")])
+        text = read(self.path("asl_dvs.conf"))
+        write(self.path("asl_dvs.conf"), text.replace("tgif.network", "prime.tgif.network"))
+        self.assertTrue(self.m.node_sync(force=True))
+        self.assertEqual([row[:4] for row in self.nets()[2:4]], [("TGIF", "prime.tgif.network:62031", "tgif-word", 5), ("TGIF 2", "prime.tgif.network:62031", "tgif-word", 5)])
         self.assertFalse(self.m.node_sync(force=True))
 
     def test_its_talkgroups_are_copied_on_request(self):
@@ -1657,6 +1762,16 @@ class Heard(Base):
         self.assertEqual([(net["name"], net["tone"]) for net in view["nets"]], [("BrandMeister", "ok"), ("TGIF", "ok")])
         self.assertNotIn(WORD, json.dumps(view))
 
+    def test_two_cards_on_one_server_read_its_list_once(self):
+        fake_feed(self.m)
+        self.net("TGIF 2", password="key-of-tgif")
+        self.m.save_favs({"favs": [{"num": "31665", "net": "TGIF 2", "label": "Mothership"}, {"num": "9050", "net": "TGIF", "label": "ECR"}]})
+        view = self.rows(False, 1)
+        self.assertEqual(set(self.m.FEEDS), {"TGIF"})
+        self.assertEqual([(row["net"], row["name"], row["can"]) for row in view["rows"]], [("TGIF 2", "Mothership", True)])
+        self.assertEqual([net["name"] for net in view["nets"]], ["BrandMeister", "TGIF"])
+        self.assertEqual({fav["num"] for fav in self.m.HUB.settings["networks"]["TGIF"]["favs"]}, {"31665", "9050"})
+
     def test_everything_joins_the_whole_network(self):
         bm = self.stand.FakeSocketIO()
         self.m.DEFAULT_NETWORKS["brandmeister"].update(url=self.serve(bm), tg_names_url="")
@@ -1950,6 +2065,32 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.waitForFunction(() => !document.querySelector("#savebar.dirty"));
       await page.click("#nadd");
       out.prefix = await page.inputValue("#npre");
+      const offered = async () => [await page.$$eval("#npre option", (x) => x.map((o) => o.value).join("")), await page.inputValue("#npre"), (await page.textContent("#prenote")).split("plain number.")[1]];
+      await page.fill("#naddr", "tgif.network");
+      out.same = [await offered()];
+      await page.fill("#naddr", "3102.master.brandmeister.network");
+      out.same.push((await offered()).slice(0, 2));
+      await page.fill("#naddr", "78.129.135.58:55555");
+      out.same.push(await offered());
+      await page.fill("#nname", "TGIF 2");
+      await page.fill("#naddr", "TGIF.network:62031");
+      await page.fill("#nword", "key-of-tgif");
+      out.same.push(await said(() => page.click("#nsave")));
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 3);
+      out.twin = await card("TGIF 2").locator("small").textContent();
+      await page.click("[data-net='TGIF 2']");
+      await page.selectOption("#npre", "7");
+      await said(() => page.click("#nsave"));
+      await page.waitForFunction(() => /prefix 7/.test(document.querySelector("#nets .card:nth-child(2) small").textContent));
+      await page.click("[data-net=TGIF]");
+      out.same.push(await offered());
+      await page.selectOption("#npre", "5");
+      await said(() => page.click("#nsave"));
+      await page.click("[data-net='TGIF 2']");
+      await page.click("#ndrop");
+      await page.click("#askyes");
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 2);
+      await page.click("#nadd");
       await page.fill("#nname", "FreeDMR");
       await page.fill("#naddr", "freedmr.example.com");
       out.nopass = await said(() => page.click("#nsave"));
@@ -2290,6 +2431,9 @@ class Page(Web):
         self.assertEqual(out["reloaded"], ["Mothership 31665", "TG 9050 9050"])
         self.assertEqual(out["hid"], [False, "false", "Show"])
         self.assertEqual(out["rows"], [20, "TGIF favorite 11, name", 10])
+        shared = " %s is on the same server, so they share this prefix and one sign-in."
+        self.assertEqual(out["same"], [["5", "5", shared % "TGIF"], ["0", "0"], ["12346789", "8", ""], "Saved.", ["123456789", "7", shared % "TGIF 2"]])
+        self.assertEqual(out["twin"], "Signing in, prefix 5, 0 favorites, shares TGIF's sign-in")
         self.assertEqual((out["prefix"], out["nopass"]), ("8", "Type the hotspot password for FreeDMR."))
         self.assertEqual(out["pw"], ["secret-word", "text", "off", 0, "Type the password, or press Forget password."])
         self.assertEqual(out["file"], "Added 1 favorite and 0 networks.")
@@ -2317,6 +2461,8 @@ class Master(threading.Thread):
         self.config = b""
         self.peer = None
         self.ids = set()
+        self.peers = set()
+        self.logins = 0
         self.on = True
 
     def run(self):
@@ -2326,7 +2472,9 @@ class Master(threading.Thread):
             except (socket.timeout, OSError):
                 continue
             self.peer = peer
+            self.peers.add(peer)
             if data.startswith(b"RPTL"):
+                self.logins += 1
                 self.ids.add(int.from_bytes(data[4:8], "big"))
                 self.sock.sendto(b"RPTACK" + self.salt, peer)
             elif data.startswith(b"RPTK"):
@@ -2541,7 +2689,7 @@ class RealGateway(Base):
         self.addCleanup(setattr, master, "on", False)
         return master
 
-    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False):
+    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin=""):
         self.two()
         self.master, self.second = self.server(word), self.server("key-of-tgif")
         host = None
@@ -2556,6 +2704,8 @@ class RealGateway(Base):
         s = self.m.settings_now()
         for net, master in zip(s["nets"], (self.master, self.second)):
             net["address"] = "localhost:%d" % master.port
+        if twin:
+            s["nets"].append(dict(s["nets"][1], name=twin))
         if lost:
             s["nets"][1]["address"] = "not-there.invalid:62031"
         if pick:
@@ -2690,6 +2840,17 @@ class RealGateway(Base):
         self.assertEqual(self.arrives(host, dmrd(3112345, 91), self.master), (3112345, 91, False))
         host.sendto(dmrd(1234567, 9), gate)
         self.assertEqual(self.heard(self.second), 9050)
+
+    def test_two_cards_on_one_server_sign_in_once(self):
+        host, gate = self.gateway(WORD, pick=("TGIF 2", "9050"), dialed="TGIF 2", twin="TGIF 2")
+        self.wait_net("ok")
+        time.sleep(1)
+        self.assertEqual((len(self.second.peers), self.second.logins), (1, 1))
+        for dial, number in ((9, 9050), (5000777, 777)):
+            host.sendto(dmrd(1234567, dial), gate)
+            self.assertEqual(self.heard(self.second), number, dial)
+            time.sleep(1.3)
+        self.assertEqual(self.arrives(host, dmrd(3222222, 9050), self.second), (3222222, 9, False))
 
     def test_a_private_pick_answers_on_the_same_channel(self):
         host, gate = self.gateway(WORD, pick=("BrandMeister", "9990#"))

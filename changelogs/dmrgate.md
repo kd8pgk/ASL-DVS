@@ -1,6 +1,29 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_6_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_7_0_20261228.py`. Newest entries first.
+
+## 0.7.0 (2026-12-28)
+
+Several networks on one server, such as TGIF and TGIF 2, work side by side.
+
+- **Networks on the same server have the same prefix.** TGIF 2 gets TGIF's. New servers
+  still take the next free prefix. Changing the prefix of one changes it for all on that
+  server. Saved networks are matched at the first start: the one without a prefix
+  decides, or else the first in the list.
+- **They share one sign-in.** Each card used to sign in by itself with the same hotspot
+  ID, so the server could drop one of them. Now the gateway signs in once per server,
+  with the server name and password of the card in use. The other cards say whose
+  sign-in they share.
+- **All BrandMeister servers count as one network**, whichever address is used.
+- Each card keeps its own name, password and favorites.
+- **More than one BrandMeister network is taken over from Node Controller.** Before, only
+  the first was. The list holds 20 networks on up to 10 different servers (was 10
+  networks). Favorites stay at 60 in all.
+- A direct call from the handheld to the server in use no longer restarts the networks to
+  switch between two cards of that server.
+- Last Heard reads a server's list once, for all its cards.
+- In a network's Settings, the prefix follows the server as you type it.
+- No new build of the hotspot programs is needed.
 
 ## 0.6.0 (2026-12-28)
 
