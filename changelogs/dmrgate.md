@@ -1,6 +1,78 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_13_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_15_0_20261228.py`. Newest entries first.
+
+## 0.15.0 (2026-12-28)
+
+**DMR2YSF: rooms can be linked now.** In 0.12.0 and 0.13.0 no room could be linked on a node: the card said
+"Room 44444 is not loaded" and there was no audio.
+
+- YSFGateway opens its room list for reading and writing. Its service may only read it, so it had no rooms
+  at all ("Unable to load/parse JSON file" in the YSF log). The service now gets its own copy each time it
+  starts. The programs are not built again.
+- The page updates the two YSF services by itself, within about 15 seconds of its own update, unless a room is
+  linked or a call is on. Then pick the room, or press Start.
+- The DMR2YSF line on the DM-1701 card says so when the room list can't be read.
+
+**The DM-1701 card has a Copy button** for everything on it.
+
+**A line that drops is not blamed on your DMR ID.** When other networks drop within 15 seconds of each other, it
+was the internet line, and "Another hotspot or node may be using the same DMR ID" does not show.
+
+**Slow internet: Auto, On or Off,** a switch on the Install card.
+
+- **On** is for a slow line, or one that drops:
+  - It downloads only the files the build needs, in groups of 20. MMDVM-Host is about 0.4 MB instead of
+    1.6 MB, because its list of user IDs is left out. The built programs are the same.
+  - A dropped line is waited out (15 tries in a row without progress, up to a minute apart) and the
+    download goes on where it was.
+  - What has arrived is kept after a stop or a failure. Install, Update or Build again carries on from
+    there; Reset clears it.
+  - The Debian packages are all downloaded before the first one is installed. A package list less than a
+    week old is used as it is, and refreshed when a package on it is gone. The limits of 20 minutes and one
+    hour are 12 hours.
+- **Auto,** the default, tests the line before the first download (62 KB from this project's page on
+  GitHub). Under 30 KB a second it works as On, and so it does once a download breaks off. The card
+  says what it measured. Nothing is tested when nothing has to be downloaded.
+- **Off** is as before: each program whole, in one go.
+- The switch can be pressed while an install runs and counts from the next download on.
+- **This page log says how an install ended,** with the reason when it failed. Before, it only said that one
+  had started, and the reason was gone once the next try wrote over that step's output.
+- The page's own update (System tab) already carried on after a drop and has no switch.
+
+## 0.14.0 (2026-12-28)
+
+**The Radio tab is gone; its cards are on the Edit tab.** The tabs are Gateway, Last Heard, System and
+Edit.
+
+- **Edit is one column:** Hotspot settings, DM-1701, the networks with their favorites, Add a network,
+  Copy from your node, User IDs and servers, Config files and Install.
+- **Hotspot settings and DM-1701** have a **Show** / **Hide** button and say the main thing in their title
+  bar: the frequency, color code, call sign and DMR ID, and whether the radio is there. Hotspot
+  settings opens by itself while the call sign or the DMR ID is missing. It keeps its own Save.
+- **Install** is the last card. While there is something to install or update it is the first one and
+  opens by itself, and a new install opens the page on Edit.
+- The messages that named the Radio tab name the Edit tab. The bar under the networks says **Favorites
+  not saved yet**, so it is not taken for the hotspot's settings.
+- Gateway Mobile gets these three cards on its Edit tab too. The app needs no update.
+
+The Gateway tab:
+
+- **Start, Disconnect and Transmit off are one row** of the Favorites card, equally wide, under the
+  network, the number, Connect and Save. All three wait while the network list is open over them.
+  Gateway Mobile has Disconnect and Transmit off in that row, and Connect behind the number.
+- **The chain from Your handheld to the network** is at the bottom, below Favorites and Through this
+  gateway. The yellow notes stay above the cards.
+- Gateway Mobile on a small phone held sideways: the yellow note no longer covers the On the air now
+  card.
+
+Show and Hide:
+
+- **Copy from your node** and **User IDs and servers** have the button too. Show or Hide is the last
+  button of its card's title bar.
+- **Every card with a Show / Hide button starts hidden,** the network cards included.
+- Download and Update on the User IDs and servers card open it, so the progress is in view. Turning
+  DMR2YSF on opens its card, and so does saving a talkgroup from the Gateway tab under its network.
 
 ## 0.13.0 (2026-12-28)
 

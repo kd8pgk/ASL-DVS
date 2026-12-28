@@ -1316,7 +1316,7 @@
   channels.
 - **The gateway's page draws the phone layout,** not the app: it looks for
   `GatewayApp/` in the user agent (`phone` in the page, 0.11.0). Three tabs along
-  the bottom: Gateway (On the air now with Transmit off, Favorites), Last Heard
+  the bottom: Gateway (On the air now, Favorites with Transmit off), Last Heard
   (the Last heard card) and Edit (the same as on the dashboard). A new card on
   those tabs is checked at phone size (`PHONE_JS` in `ci/test_dmrgate.py`).
 - **Back** asks the page (`window.gatewayBack`): true means that the page used it.

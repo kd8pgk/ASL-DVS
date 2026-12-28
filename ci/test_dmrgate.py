@@ -1341,13 +1341,12 @@ class Status(Base):
 
     def test_steps_from_nothing_to_running(self):
         s = self.m.status_view()
-        self.assertEqual((s["host"]["text"], s["nets"][0]["text"], s["next"]), ("Not installed", "Needs its password", "Press Install on the Radio tab to build the hotspot programs."))
+        self.assertEqual((s["host"]["text"], s["nets"][0]["text"], s["next"]), ("Not installed", "Needs its password", "Press Install on the Edit tab to build the hotspot programs."))
         self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "", "", "", ""])
         self.assertFalse(s["install"]["reset"])
         self.installed()
         s = self.m.status_view()
-        self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password to go on the air. "
-                                    "The network's password goes on the Edit tab.")
+        self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password on the Edit tab to go on the air.")
         self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "ok", "ok", "ok", "wait"])
         self.fill()
         self.assertIn("Plug the DM-1701 into the Pi", self.m.status_view()["next"])
@@ -1544,6 +1543,21 @@ class Status(Base):
         self.assertIn("same DMR ID and hotspot number", text())
         self.assertEqual((text("BrandMeister"), len(self.m.WATCH.drops["TGIF"])), ("Signed in", self.m.DROPS_TOLD))
 
+    def test_a_line_that_drops_is_not_blamed_on_the_dmr_id(self):
+        self.two()
+        self.m.units_state = lambda: {"dmrgateway.service": {"active": "active"}}
+        self.m.WATCH.read = lambda args: None
+        now = time.time()
+        for n in range(self.m.DROPS_TOLD):
+            for late, name in ((0, "TGIF"), (9, "BrandMeister")):
+                self.m.WATCH.feed("dmrgateway.service", now - 800 + 200 * n + late, "W: 2026-12-28 13:46:58.000 %s, Connection to the master has timed out, retrying connection" % name)
+                self.m.WATCH.feed("dmrgateway.service", now - 800 + 200 * n + late + 10, "M: 2026-12-28 13:47:08.000 %s, Logged into the master successfully" % name)
+        for name, at in ((name, now - 100 + late) for late, name in ((0, "TGIF"), (9, "BrandMeister"))):
+            self.m.WATCH.feed("dmrgateway.service", at, "W: 2026-12-28 13:46:58.000 %s, Connection to the master has timed out, retrying connection" % name)
+            self.m.WATCH.feed("dmrgateway.service", at + 10, "M: 2026-12-28 13:47:08.000 %s, Logged into the master successfully" % name)
+        self.assertEqual([len(self.m.WATCH.drops[name]) for name in ("TGIF", "BrandMeister")], [self.m.DROPS_TOLD] * 2)
+        self.assertEqual({net["text"] for net in self.m.net_states(self.m.settings_now(), self.m.units_state(), self.m.WATCH.refresh(180)) if net["used"]}, {"Signed in"})
+
     def test_copy_all_has_the_three_logs_and_the_network_states(self):
         self.two()
         self.installed()
@@ -1586,7 +1600,7 @@ class Status(Base):
             return {n["name"]: n["text"] for n in self.m.status_view()["nets"]}["TGIF"]
         self.assertTrue(text().endswith("It is tried again every 10 seconds. The other networks go on without it."), text())
         self.m.job_save(dict(self.m._job_blank(), commits={"net": self.m.PROGRAMS["net"]["commit"]}))
-        self.assertIn("The other networks cannot stay signed in until it is found. Update on the Radio tab", text())
+        self.assertIn("The other networks cannot stay signed in until it is found. Update on the Install card, on the Edit tab", text())
         self.net("BrandMeister", on=False)
         self.assertTrue(text().endswith("It is tried again every 10 seconds."), text())
 
@@ -1664,6 +1678,27 @@ exit 0
 """
 STUB_DPKG = "#!/bin/sh\nfor p in g++ make git ca-certificates libmosquitto-dev nlohmann-json3-dev mosquitto; do [ -e \"$DG_TMP/no-packages\" ] || echo \"$p ii \"; done\n"
 
+STUB_GIT = """#!/bin/sh
+case " $* " in *" fetch "*)
+  echo "$*" >> "$DG_TMP/fetched"
+  n=$(cat "$DG_TMP/drops" 2>/dev/null || echo 0)
+  ok=$(cat "$DG_TMP/let" 2>/dev/null || echo 0)
+  if [ "$ok" -gt 0 ]; then echo $((ok - 1)) > "$DG_TMP/let"
+  elif [ "$n" -gt 0 ]; then echo $((n - 1)) > "$DG_TMP/drops"; echo "fatal: unable to access 'https://github.com/': Could not resolve host: github.com" >&2; exit 128; fi;;
+esac
+exec %s "$@"
+"""
+STUB_APT = """#!/bin/sh
+echo "$*" >> "$DG_TMP/apt"
+case " $* " in *" --download-only "*)
+  if [ -e "$DG_TMP/old-list" ]; then echo "Err:1 http://deb.debian.org trixie/main g++ 404  Not Found [IP: 1.2.3.4 80]"; exit 100; fi
+  n=$(cat "$DG_TMP/drops" 2>/dev/null || echo 0)
+  if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$DG_TMP/drops"; echo "E: Failed to fetch http://deb.debian.org/g++.deb  Connection timed out"; exit 100; fi;;
+ *" update "*) rm -f "$DG_TMP/old-list";;
+ *) if [ -e "$DG_TMP/apt-drops" ]; then rm "$DG_TMP/apt-drops"; echo "E: Unable to fetch some archives, maybe run apt-get update"; exit 100; fi;;
+esac
+"""
+
 
 class Install(Base):
     def setUp(self):
@@ -1678,6 +1713,7 @@ class Install(Base):
         os.environ["DG_TMP"] = self.tmp
         write(self.path("made"), "", 0o666)
         self.commits = {}
+        self.git = shutil.which("git")
         for key, prog in self.m.PROGRAMS.items():
             src = self.path("origin", prog["name"])
             home = os.path.join(src, prog.get("folder", ""))
@@ -1691,6 +1727,7 @@ class Install(Base):
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
             subprocess.run([*git, "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+            subprocess.run([*git, "config", "uploadpack.allowFilter", "true"], check=True)
             self.commits[key] = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
             prog["url"] = "file://" + src
             if os.geteuid() == 0:
@@ -1703,7 +1740,8 @@ class Install(Base):
         for key in ("net", "ysf", "link"):
             self.commits[key] += self.m.edits_id(self.m.PROGRAMS[key])
         self.both = {key: self.commits[key] for key in self.m.HOTSPOT_KEYS}
-        self.m.RETRY_SEC = 0
+        self.m.RETRY_SEC, self.m.SLOW_WAITS = 0, (0,)
+        self.m._gh_fetch_impl = lambda url, limit, head=None: b""
         self.signals = [(s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT)]
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in self.signals])
 
@@ -1883,6 +1921,189 @@ class Install(Base):
         self.assertEqual(self.m.hotspot_job("install"), 1)
         self.assertEqual(self.steps()["tools"], "fail")
         self.assertIn("packages could not be installed", self.m.job_now()["message"])
+
+    def slow_line(self, choice="on", drops=0, let=0):
+        self.m.change_settings(lambda new: new.update(slow=choice))
+        write(self.path("bin", "git"), STUB_GIT % self.git, 0o755)
+        write(self.path("bin", "apt-get"), STUB_APT, 0o755)
+        self.count("drops", drops)
+        self.count("let", let)
+        write(self.path("fetched"), "", 0o666)
+        self.m.LISTS_DIR = self.path("lists")
+        write(self.path("lists", "deb_main_Packages"), "")
+        write(self.path("apt"), "")
+
+    def count(self, name, number):
+        write(self.path(name), "%d\n" % number, 0o666)
+
+    def origin(self, key, files):
+        src = os.path.join(self.path("origin"), self.m.PROGRAMS[key]["name"])
+        for name, text in files.items():
+            write(os.path.join(src, name), text)
+        git = [self.git, "-c", "safe.directory=*", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "more"], check=True)
+        self.m.PROGRAMS[key]["commit"] = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        if os.geteuid() == 0:
+            who = pwd.getpwnam("nobody")
+            for folder, _dirs, names in os.walk(src):
+                for name in [folder] + [os.path.join(folder, f) for f in names]:
+                    os.chown(name, who.pw_uid, who.pw_gid)
+
+    def fetches(self):
+        return len(read(self.path("fetched")).splitlines())
+
+    def test_a_slow_line_gets_only_the_files_the_build_needs(self):
+        self.slow_line()
+        self.origin("host", {"DMRIds.dat": "1234567 N0CALL\n" * 9, "Conf.h": "h", "Makefile": "all:\n", "Audio/en.ambe": "a", "sub/Makefile.inc": "i"})
+        seen = {}
+
+        def build(job, key):
+            src = os.path.join(self.m.BUILD_DIR, self.m.PROGRAMS[key]["name"])
+            subprocess.run(["install", "-d", "-m", "700", *(["-o", "nobody"] if os.geteuid() == 0 else []), self.m.BUILD_DIR], check=True)
+            self.m.source_get(job, self.m.PROGRAMS[key], src)
+            seen[key] = sorted(os.path.relpath(os.path.join(folder, name), src) for folder, _dirs, names in os.walk(src) if ".git" not in folder for name in names)
+            seen["lacks"] = job.read(["git", "-C", src, "rev-list", "--objects", "--missing=print", self.m.PROGRAMS[key]["commit"]], builder=True)[1].count("?")
+        job = self.m.Job("install")
+        self.addCleanup(job.close)
+        job.start("host")
+        build(job, "host")
+        self.assertEqual((seen["host"], seen["lacks"]), (["Conf.h", "Makefile", "main.cpp", "sub/Makefile.inc"], 2))
+        self.assertIn("MMDVM-Host needs 4 files, 0 are here.", self.out("host"))
+        for key, prog in self.m.PROGRAMS.items():
+            for name, _edits in prog.get("edits", ()):
+                self.assertRegex(name, self.m.SOURCE_RE, key)
+
+    def test_a_slow_line_builds_the_same_programs(self):
+        self.m.default_settings = self.fresh
+        self.slow_line(drops=3)
+        self.assertEqual((self.m.hotspot_job("install"), self.m.job_now()["message"]), (0, "Finished. The hotspot programs are installed."))
+        self.assertEqual(self.m.job_now()["commits"], self.commits)
+        self.assertEqual(self.out("host").count("The download broke off. Carrying on in 0 s."), 3)
+        self.assertEqual(self.m.job_now()["line"], "")
+
+    def test_what_arrived_is_kept_for_the_next_try(self):
+        self.slow_line(drops=99, let=3)
+        self.m.SLOW_GROUP = 1
+        self.origin("host", {"Conf.h": "h", "Log.h": "l", "Log.cpp": "c"})
+        self.assertEqual(self.m.hotspot_job("install"), 1)
+        self.assertEqual(self.m.job_now()["message"], "MMDVM-Host could not be downloaded. What has arrived is kept. Press Install to carry on.")
+        self.assertEqual(self.fetches(), 3 + self.m.SLOW_TRIES)
+        self.count("drops", 0)
+        write(self.path("fetched"), "", 0o666)
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertIn("Carrying on with what is already here.", self.out("host"))
+        self.assertIn("MMDVM-Host needs 4 files, 2 are here.", self.out("host"))
+        self.assertEqual(sum("MMDVM-Host" in line for line in read(self.path("fetched")).splitlines()), 2)
+
+    def test_a_kept_folder_of_an_older_version_or_a_damaged_one(self):
+        for harm in ("older", "lock", "object"):
+            with self.subTest(harm=harm):
+                shutil.rmtree(self.m.PROGRAM_DIR, ignore_errors=True)
+                self.slow_line(drops=99, let=1 if harm == "lock" else 2)
+                self.m.SLOW_GROUP = 1
+                self.origin("host", {"Conf.h": harm, "Log.h": harm + "l", "Log.cpp": harm + "c"})
+                self.assertEqual(self.m.hotspot_job("rebuild"), 1)
+                src = os.path.join(self.m.BUILD_DIR, "MMDVM-Host", ".git")
+                if harm == "older":
+                    self.origin("host", {"Conf.h": "newer"})
+                elif harm == "lock":
+                    shutil.rmtree(src)
+                    os.makedirs(src)
+                else:
+                    for path in glob.glob(os.path.join(src, "objects", "??", "*")) + glob.glob(os.path.join(src, "objects", "pack", "*")):
+                        os.chmod(path, 0o600)
+                        write(path, "")
+                self.count("drops", 0)
+                self.assertEqual((self.m.hotspot_job("rebuild"), self.m.job_now()["message"]), (0, "Finished. The hotspot programs are installed."), self.out("host"))
+                self.assertEqual(self.m.job_now()["commits"]["host"], self.m.PROGRAMS["host"]["commit"])
+
+    def test_auto_tests_the_line_once_and_only_for_a_download(self):
+        asked = []
+
+        def test(bps):
+            def fetch(url, limit, head=None):
+                asked.append((url.rsplit("/", 1)[-1], head))
+                if bps is None:
+                    raise self.m.GhRejected("no answer")
+                self.m._gh_rate["bps"] = bps
+                return b""
+            return fetch
+        for bps, line, pieces in ((12 * 1024, "Auto: on, the line ran at 12.0 KB/s.", True), (900 * 1024, "Auto: off, the line ran at 900.0 KB/s.", False),
+                                  (None, "Auto: on, the test of the line did not get through.", True)):
+            with self.subTest(bps=bps):
+                self.slow_line("auto")
+                self.m._gh_fetch_impl = test(bps)
+                asked.clear()
+                self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+                self.assertEqual((self.m.job_now()["line"], asked), (line, [("README.md", 65536)]))
+                self.assertEqual("--filter=blob:none" in read(self.path("fetched")), pieces)
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertEqual((len(asked), self.m.job_now()["line"]), (1, ""))
+
+    def test_auto_turns_on_when_a_download_breaks_off_and_off_never_does(self):
+        self.slow_line("auto", drops=2)
+        self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+        self.assertEqual(self.m.job_now()["line"], "Auto: on, a download broke off.")
+        self.slow_line("off", drops=3)
+        self.assertEqual(self.m.hotspot_job("rebuild"), 1)
+        self.assertEqual((self.fetches(), self.m.job_now()["line"]), (3, ""))
+        self.assertIn("MMDVM-Host could not be downloaded from GitHub. Check the internet", self.m.job_now()["message"])
+        self.assertNotIn("--filter", read(self.path("fetched")))
+
+    def test_packages_on_a_slow_line(self):
+        write(self.path("no-packages"), "")
+
+        def runs(want, code=0, age=0, **more):
+            self.slow_line(**more)
+            os.utime(self.path("lists"), (time.time() - age, time.time() - age))
+            self.assertEqual(self.m.hotspot_job("rebuild"), code)
+            told = ["update" if " update" in line else "get" if "--download-only" in line else "install" for line in read(self.path("apt")).splitlines()]
+            self.assertEqual(told, want)
+        runs(["get", "install"])
+        self.assertIn("less than a week old", self.out("tools"))
+        self.assertIn("Acquire::Retries=10", read(self.path("apt")))
+        runs(["update", "get", "install"], age=8 * 86400)
+        runs(["get", "get", "get", "install"], drops=2)
+        write(self.path("old-list"), "")
+        runs(["get", "update", "get", "install"])
+        runs(["get"] * self.m.SLOW_TRIES, code=1, drops=99)
+        self.assertEqual(self.m.job_now()["message"], "The packages could not be downloaded. What has arrived is kept. Press Build again to carry on.")
+        runs(["update", "install"], choice="off")
+        write(self.path("apt-drops"), "")
+        runs(["update", "install", "get", "install"], choice="auto")
+        self.assertEqual(self.m.job_now()["line"], "Auto: on, a download broke off.")
+
+    def test_the_page_log_says_how_an_install_ended(self):
+        told = []
+        self.m.log_event = lambda text, *_level: told.append(text)
+        self.m.job_told()
+        self.slow_line("off", drops=3)
+        self.m._pid_is_job = lambda pid: bool(pid)
+        self.m.job_save(dict(self.m._job_blank(), action="update", running=True, pid=4, started=5))
+        self.m.job_told()
+        self.assertEqual(told, [])
+        self.assertEqual(self.m.hotspot_job("rebuild"), 1)
+        self.m.job_told()
+        self.m.job_told()
+        self.assertEqual(told, ["Hotspot programs: MMDVM-Host could not be downloaded from GitHub. Check the internet connection."])
+        self.slow_line("auto", drops=1)
+        self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+        self.m.job_told()
+        self.assertEqual(told[1:], ["Hotspot programs: Finished. The hotspot programs are installed. Auto: on, a download broke off."])
+        self.m.JOB_TOLD.clear()
+        self.m.job_told()
+        self.assertEqual(len(told), 2)
+
+    def test_the_slow_internet_setting(self):
+        self.assertEqual((self.m.load_settings()["slow"], self.m.status_view()["install"]["slow"]), ("auto", "auto"))
+        self.assertEqual(self.m.slow_set("on"), (200, "Slow internet: On."))
+        self.assertEqual((self.m.load_settings()["slow"], self.m.status_view()["install"]["slow"], json.loads(read(self.m.CONF_PATH))["slow"]), ("on", "on", "on"))
+        for bad in ("fast", None, 1, ["on"]):
+            self.assertEqual(self.m.slow_set(bad)[0], 400)
+        self.assertEqual(self.m.clean_settings({"slow": ["on"]})["slow"], "auto")
+        self.m.job_now = lambda: dict(self.m._job_blank(), running=True)
+        self.assertEqual(self.m.slow_set("off"), (200, "Slow internet: Off. It counts from the next download on."))
 
     def test_only_the_built_file_is_put_in_place(self):
         who = os.geteuid()
@@ -2633,7 +2854,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 (async () => {
   let browser;
   try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
-  const out = { errors: [], spill: {}, wide: {}, dialog: {}, toast: null };
+  const out = { errors: [], spill: {}, wide: {}, dialog: {}, folds: [], row: {}, toast: null };
   const spill = () => [...document.querySelectorAll("button")].filter((b) => b.offsetParent && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent)
     .concat([...document.querySelectorAll(".card")].filter((c) => c.offsetParent && c.scrollWidth > c.clientWidth + 1).map((c) => "card " + c.querySelector("h2").textContent))
     .concat([...document.querySelectorAll(".slot")].filter((x) => x.offsetParent && x.scrollWidth > x.clientWidth + 1).map(() => "row"));
@@ -2646,12 +2867,26 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.goto(input.url);
     await page.waitForSelector("#favs .fav");
     out.first = await page.evaluate(() => document.querySelector("nav [aria-selected=true]").id);
-    for (const tab of ["gateway", "heard", "radio", "edit", "system"]) {
+    for (const tab of ["gateway", "heard", "edit", "system"]) {
       await page.click("#tab-" + tab);
-      if (tab === "edit") await page.click("[data-net=TGIF]");
+      if (tab === "edit") {
+        const folds = () => page.$$eval("#p-edit [data-fold]", (x) => x.map((b) => [b.textContent, b.getAttribute("aria-expanded"), document.getElementById(b.dataset.fold).getBoundingClientRect().height > 0]));
+        out.folds.push(await folds());
+        for (const b of await page.$$("#p-edit [data-fold]")) await b.click();
+        await page.waitForSelector("[data-file]");
+        out.folds.push(await folds());
+        out.lines = [await page.textContent("#hotline"), await page.textContent("#dmline")];
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
+        await page.click("#dmcopy");
+        await page.waitForFunction(() => document.querySelector("#dmcopy").textContent === "Copied!");
+        out.lines.push(await page.evaluate(() => window.copied), await page.$$eval("#facts div", (x) => x.length));
+        await page.click("#insteps summary");
+        await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent));
+        await page.click("[data-net=TGIF]");
+      }
       if (tab === "system") await page.waitForSelector(".svc");
       if (tab === "heard") await page.waitForSelector("#heard .tgb");
-      if (tab === "radio") { out.shut = [await page.isVisible("#inbody"), await page.textContent("[data-fold=inbody]")]; await page.click("[data-fold=inbody]"); await page.click("#insteps summary"); await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent)); }
+      if (tab === "gateway") out.row[w] = await page.$$eval("#trow button", (x) => { const wide = x.map((b) => b.getBoundingClientRect().width); return [x.map((b) => b.textContent), Math.max(...wide) - Math.min(...wide) < 1, x.every((b) => b.scrollWidth <= b.clientWidth)]; });
       out.spill[w + tab] = await page.evaluate(spill);
       out.wide[w + tab] = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     }
@@ -2659,7 +2894,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.dialog[w] = await page.evaluate(box, "#ask");
     await page.click("#askno");
     if (w === 320) {
-      await page.click("#tab-radio");
+      await page.click("#tab-edit");
       await page.fill("#freq", "145.900");
       out.sat = await page.textContent("#freqnote");
       await page.fill("#freq", "146.550");
@@ -2678,7 +2913,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.over = await page.evaluate(box, "#toast");
       out.gap = await page.evaluate(() => { const bar = document.getElementById("savebar").getBoundingClientRect(); return [bar.bottom <= innerHeight, bar.top - document.getElementById("toast").getBoundingClientRect().bottom]; });
       await page.click("[aria-label='Clear BrandMeister favorite 5']");
-      await page.click("#tab-radio");
+      await page.click("#tab-edit");
       await page.click("#rundo");
       out.undone = await page.inputValue("#freq");
       await page.click("#power button:nth-child(1)");
@@ -2693,6 +2928,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       const field = (what) => page.getByLabel(what, { exact: true });
       await page.click("#tab-gateway");
       out.air = await page.textContent("#air");
+      out.under = await page.evaluate(() => [...document.querySelectorAll("#picks > .card")].every((n) => n.getBoundingClientRect().bottom < document.getElementById("path").getBoundingClientRect().top) && document.getElementById("pend").compareDocumentPosition(document.getElementById("picks")) === 4);
       out.path = await page.$$eval(".stop", (x) => x.map((n) => n.textContent));
       const list = async () => [await page.inputValue("#tnet"), ...await page.$$eval("#favs > :not(.blank)", (x) => x.map((n) => n.className === "fav" ? n.textContent : "(" + n.textContent + ")"))];
       out.lists = [await list()];
@@ -2721,12 +2957,12 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await said(() => page.click("#tstart"));
       out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toast"), b = at("tstart"); return [b.top > 0 && b.bottom < innerHeight, t.bottom <= b.top && t.top >= 8, innerHeight - b.bottom < 60]; });
       await page.setViewportSize(size);
-      out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); const off = at("toff"), net = at("tnet"); return [off.top >= net.bottom && off.top - net.bottom < 12, Math.abs(off.left - net.left) < 1 && Math.abs(off.width - net.width) < 1, off.bottom <= at("favs").top]; });
+      out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); const row = ["tstart", "toff", "txoff"].map(at), net = at("tnet"), end = at("tsave"); return [row.every((b) => b.top >= net.bottom && b.top - net.bottom < 12 && b.bottom <= at("favs").top), row[0].right < row[1].left && row[1].right < row[2].left, Math.abs(row[0].left - net.left) < 1 && Math.abs(row[2].right - end.right) < 1]; });
       const off = (is) => page.waitForFunction((want) => document.getElementById("toff").disabled === want, is);
       await page.click("#tnet");
       await off(true);
       await page.waitForTimeout(1200);
-      out.listopen = await page.isDisabled("#toff");
+      out.listopen = await page.$$eval("#trow button", (x) => x.every((b) => b.disabled));
       await page.keyboard.press("Escape");
       await off(false);
       await page.focus("#tnet");
@@ -2860,7 +3096,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await drawn();
       await page.click("#tab-gateway");
       out.shown.push(await page.inputValue("#tnet"));
-      await page.click("#tab-radio");
+      await page.click("#tab-edit");
       out.nothing = await said(() => page.click("#in-reset"));
     }
     await page.close();
@@ -2887,7 +3123,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.goto(input.url);
   await page.waitForFunction(() => /There is a fix/.test(document.getElementById("next").textContent));
   out.next = await page.textContent("#next");
-  await page.click("#tab-radio");
+  await page.click("#tab-edit");
   out.name = await page.textContent("#in-go");
   out.top = await page.evaluate(() => document.getElementById("incard").previousElementSibling === null);
   await page.click("#in-go");
@@ -2988,6 +3224,11 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.emptyoff = [await button(4, "Copy").isDisabled(), await button(4, "Copy command").isDisabled()];
   out.copy = await clip(2, "Copy");
   out.cmd = await clip(2, "Copy command");
+  const slow = async () => [await page.textContent("#in-slow [aria-pressed=true]"), await page.textContent("#slownote")];
+  out.slow = await slow();
+  await page.click("#in-slow button:nth-child(2)");
+  await page.waitForFunction(() => document.querySelector("#in-slow [aria-pressed=true]").textContent === "On");
+  out.slow.push(...await slow(), await page.textContent("#toast"), await page.evaluate(() => document.activeElement.textContent));
   await page.click("#in-stop");
   if (await page.$eval("#ask", (d) => d.open)) await page.click("#askyes");
   await page.waitForFunction(() => /Stopped\./.test(document.querySelector("#steps .step-card:nth-child(3) pre").textContent));
@@ -3092,9 +3333,11 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const field = "#nets .card:nth-child(1) .slot:nth-child(1) .n", second = "#nets .card:nth-child(1) .slot:nth-child(2) .n";
   out.before = [await first(one), await first(two)];
   await three.click("#tab-edit");
+  await three.click("[data-fold=eds-TGS-TGIF]");
   await three.fill("#nets .card:nth-child(2) .slot:nth-child(1) .n", "Mine");
   await three.focus("#nets .card:nth-child(2) .slot:nth-child(1) .t");
   await one.click("#tab-edit");
+  await one.click("[data-fold=eds-TGS-BrandMeister]");
   await one.fill(field, "Renamed");
   await one.click("#esave");
   await one.waitForFunction(() => document.querySelector("#favs .fav b").textContent === "Renamed");
@@ -3137,7 +3380,9 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.goto(input.url);
   await page.waitForFunction(() => document.querySelector("#airwho").textContent === "3112345");
   await page.click("#tab-edit");
-  await page.waitForSelector("#idfacts dd");
+  await page.waitForSelector("#idfacts dd", { state: "attached" });
+  const card = async () => [await page.isVisible("#idbody"), await page.getAttribute("[data-fold=idbody]", "aria-expanded"), await page.$$eval("#idcard .cardhead button", (x) => x.map((n) => n.textContent))];
+  out.fold = [await card()];
   const facts = () => page.$$eval("#idfacts div", (x) => x.map((n) => n.children[0].textContent + ": " + n.children[1].textContent));
   const saidIs = (text) => page.waitForFunction((t) => document.querySelector("#idsaid").textContent.includes(t), text);
   out.start = [await facts(), await page.textContent("#idget"), await page.isDisabled("#iddrop")];
@@ -3151,6 +3396,11 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.setViewportSize({ width, height: 800 });
     out.spill[width] = await page.evaluate(() => { const c = document.querySelector("#idcard").getBoundingClientRect(); return [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#idcard *")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.right > c.right + 1 || b.left < c.left - 1); }).length]; });
   }
+  out.fold.push(await card());
+  await page.click("[data-fold=idbody]");
+  out.fold.push(await card());
+  await page.click("[data-fold=idbody]");
+  out.fold.push(await card());
   await page.click("#iddaily button:nth-child(2)");
   await page.waitForSelector("#iddaily button:nth-child(2)[aria-pressed=true]");
   out.daily = await page.textContent("#toast");
@@ -3191,6 +3441,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.goto(input.url);
   await page.click("#tab-edit");
   await page.waitForSelector("#nets .card, #nets h2");
+  out.need = [await page.isVisible("#rform"), await page.textContent("[data-fold=rform]"), await page.textContent("#hotline"), await page.isVisible("#dmbody")];
   out.start = await page.$$eval("#nets h2", (x) => x.map((n) => n.textContent + ": " + n.nextElementSibling.textContent));
   await page.click("#nadd");
   await note("Type the name and the address");
@@ -3242,6 +3493,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.typed = [await form(), await pick("#nsrv", "31051.amcomm.network")];
   await saved();
   out.nets = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).nets.map((n) => [n.name, n.address, n.password, n.prefix, n.on]));
+  await page.click("[data-fold=eds-TGS-DMR2YSF]");
   await page.focus("#rq");
   await page.waitForFunction(() => /^[0-9]+ rooms/.test(document.querySelector("#rnote").textContent));
   console.log(JSON.stringify(out));
@@ -3273,7 +3525,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const note = (text) => page.waitForFunction((x) => document.querySelector("#rnote").textContent.includes(x), text).then(() => page.textContent("#rnote"));
   const logs = () => page.$$eval("#logpick button", (x) => x.map((n) => n.textContent));
   await page.click("#tab-edit");
-  await page.waitForSelector("#idfacts dd");
+  await page.waitForSelector("#idfacts dd", { state: "attached" });
   out.before = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible("#eds-TGS-DMR2YSF"), await page.isVisible("#rfind"), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
   await card.getByRole("button", { name: "Turn on" }).click();
   out.on = await said("DMR2YSF is on.");
@@ -3315,7 +3567,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.refused = await said("not in the room list").catch(() => page.textContent("#toast"));
   await page.selectOption("#tnet", "TGIF");
   out.hold += "/" + await page.getAttribute("#tnum", "placeholder");
-  await page.click("#tab-radio");
+  await page.click("#tab-edit");
   await page.click("[data-fold=inbody]");
   await page.waitForSelector("#steps > *", { state: "attached" });
   out.steps = await page.$$eval("#steps .step-title", (x) => x.map((n) => n.textContent));
@@ -3379,34 +3631,40 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const plain = async () => {
     const page = await open(390, 844, false);
     out.plain = await shown(page);
-    out.plainBack = await page.evaluate(() => [typeof window.gatewayBack, document.querySelector("#air #txoff") === null, document.documentElement.className]);
+    out.plainBack = await page.evaluate(() => [typeof window.gatewayBack, document.documentElement.className]);
   };
   const size = async (width, height, state) => {
     const page = await open(width, height, true, state), got = [];
-    for (const tab of ["gateway", "heard", "edit"]) { await page.click("#tab-" + tab); await page.waitForTimeout(120); got.push(await fits(page)); }
+    for (const tab of ["gateway", "heard", "edit"]) { await page.click("#tab-" + tab); if (tab === "edit") for (const b of await page.$$("#p-edit [data-fold]")) await b.click(); await page.waitForTimeout(120); got.push(await fits(page)); }
     await page.click("#tab-gateway");
     const last = page.locator("#favs .fav").nth(9);
     await last.scrollIntoViewIfNeeded();
     got.push(await last.evaluate((n) => { const b = n.getBoundingClientRect(), nav = document.querySelector("nav").getBoundingClientRect(); return b.top >= 0 && b.bottom <= nav.top + 1; }));
     await page.click("#toff", { trial: true });
     await page.click("#txoff", { trial: true });
+    got.push(await page.evaluate(() => {
+      const at = (q) => document.querySelector(q).getBoundingClientRect(), row = [...document.querySelectorAll("#trow button")].filter((b) => b.getClientRects().length), wide = row.map((b) => b.getBoundingClientRect().width), air = at("#air");
+      const over = ["#pend", "#lost"].map(at).some((n) => n.height && n.top < air.bottom && n.bottom > air.top && n.left < air.right && n.right > air.left);
+      return [row.length, Math.abs(wide[0] - wide[1]) < 1, row.every((b) => b.scrollWidth <= b.clientWidth), over];
+    }));
     out.sizes[width + "x" + height + (state ? " with a warning" : "")] = got;
   };
   const phone = async () => {
     const page = await open(390, 844, true);
     out.gateway = await shown(page);
-    out.off = await page.evaluate(() => document.querySelector("#air #txoff").textContent);
+    out.off = await page.evaluate(() => document.querySelector("#trow #txoff").textContent);
     out.back.push(await back(page));
     await page.click("#tab-heard");
     out.heard = await shown(page);
     out.back.push(await back(page), await page.getAttribute("#tab-gateway", "aria-selected"));
     await page.click("#tab-edit");
-    await page.waitForSelector("#idfacts dd");
+    await page.waitForSelector("#idfacts dd", { state: "attached" });
     out.edit = (await shown(page)).cards;
     await page.setViewportSize({ width: 390, height: 500 });
     await page.waitForSelector("nav", { state: "hidden" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForSelector("nav", { state: "visible" });
+    await page.locator("#nets [data-fold]").first().click();
     await page.locator("#nets .slot .n").nth(1).fill("Not saved");
     await page.click("#ereload");
     await page.waitForSelector("#ask[open]");
@@ -3424,7 +3682,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.words[i] = await page.evaluate(() => [document.querySelector("#next").textContent, document.querySelector("#pend").textContent, document.querySelector("#lost").hidden]);
   };
   out.words = [];
-  await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), ...input.states.map(words)]);
+  await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), size(667, 375, input.states[3]), ...input.states.map(words)]);
   console.log(JSON.stringify(out));
   await browser.close();
 })();
@@ -3526,7 +3784,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.goto(input.url);
     await page.waitForSelector("#favs .fav");
     await page.click("#tab-edit");
-    const last = await page.evaluate(() => [...document.querySelectorAll("#p-edit .card")].pop().id);
+    const last = await page.evaluate(() => [...document.querySelectorAll("#p-edit .card")].slice(-2).map((x) => x.id).join());
     const shut = await page.isVisible("#files");
     await page.click("[data-fold=fbody]");
     await page.waitForSelector("[data-file]");
@@ -3703,7 +3961,7 @@ class Ysf(Base):
             self.assertIn("\n" + line + "\n", part + "\n")
         self.assertNotIn("PassAll", part)
         ysf, link = (read(os.path.join(self.m.CONFIG_DIR, name)) for name in ("YSFGateway.ini", "DMR2YSF.ini"))
-        for line in ("Callsign=N0CALL", "RptPort=62055", "LocalPort=62056", "Port=62057", "Hosts=" + self.m.ROOMS_JSON, "InactivityTimeout=0"):
+        for line in ("Callsign=N0CALL", "RptPort=62055", "LocalPort=62056", "Port=62057", "Hosts=" + self.m.ROOMS_RUN, "InactivityTimeout=0"):
             self.assertIn("\n" + line + "\n", ysf)
         for line in ("GatewayPort=62056", "LocalPort=62055", "RptPort=62054", "LocalPort=62053", "TGUnlink=4000", "Id=1234567", "File=" + self.m.OWN_ID_PATH):
             self.assertIn("\n" + line + "\n", link)
@@ -3730,6 +3988,8 @@ class Ysf(Base):
             self.assertIn("DynamicUser=yes", text)
         self.assertIn("\nPartOf=dmrgate-ysf.service\n", units["dmrgate-dmr2ysf.service"])
         self.assertNotIn("PartOf", units["dmrgate-ysf.service"])
+        self.assertIn("\nLoadCredential=ysf_rooms.json:%s\nRuntimeDirectory=dmrgate-ysf\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/ysf_rooms.json /run/dmrgate-ysf/rooms.json\nExecStart=" % self.m.ROOMS_JSON, units["dmrgate-ysf.service"])
+        self.assertNotIn("ExecStartPre", units["dmrgate-dmr2ysf.service"] + "".join(self.m.hotspot_units().values()))
         self.assertFalse(set(units) & set(self.m.DVS_UNITS))
         self.assertEqual(len({self.m.HOST_UDP, self.m.GATE_UDP, self.m.LINK_UDP, self.m.LINK_BACK, self.m.LINK_YSF, self.m.YSF_UDP, self.m.YSF_OUT}), 7)
         if shutil.which("systemd-analyze"):
@@ -3797,6 +4057,14 @@ class Ysf(Base):
             self.say("dmrgate-ysf.service", said)
             self.assertEqual((self.row()["state"], self.row()["text"]), (state, text))
             self.assertTrue(self.m.signed_in(self.m.settings_now(), "DMR2YSF"))
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 exited on receipt of SIGTERM")
+        self.assertEqual(self.row()["text"], "Ready, no room linked")
+        self.say("dmrgate-ysf.service", "Unable to load/parse JSON file /var/lib/asl_dvs/dmrgate/ysf_rooms.json")
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 is starting")
+        self.assertEqual((self.row()["state"], self.row()["text"]), ("warn", self.m.ROOMS_UNREAD))
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 exited on receipt of SIGTERM")
+        self.say("dmrgate-ysf.service", "YSFGateway-20261028 is starting")
+        self.assertEqual(self.row()["text"], "Ready, no room linked")
         self.m.units_state = lambda: {name: dict(up, active="failed" if name == "dmrgate-ysf.service" else "active") for name in self.m.shown_units()}
         self.assertEqual((self.row()["state"], self.row()["text"]), ("bad", "YSFGateway is not running. Restart it on the System tab."))
         self.assertFalse(self.m.signed_in(self.m.settings_now(), "DMR2YSF"))
@@ -3845,6 +4113,26 @@ class Ysf(Base):
         self.assertTrue(self.m.keep_rooms())
         self.assertEqual(self.calls, [("enable", *self.m.YSF_UNITS), ("restart", *self.m.YSF_UNITS)])
         self.assertEqual([room["designator"] for room in json.loads(read(self.m.ROOMS_JSON))["reflectors"]], ["00074"])
+
+    def test_services_of_an_older_version_are_updated(self):
+        self.ready(("52", "UK echo"))
+        self.m.keep_rooms()
+        unit, told = self.path("units", "dmrgate-ysf.service"), []
+        self.m.log_event = lambda text, *_level: told.append(text)
+        new = read(unit)
+        write(unit, re.sub(r"LoadCredential=ysf_rooms.*?(?=ExecStart=)", "", new, flags=re.S))
+        self.assertNotIn("rooms", read(unit).split("[Service]")[1])
+        self.calls.clear()
+        self.say("dmrgate-ysf.service", "Linked to GB-CQ-UK-ECHO   ")
+        self.assertFalse(self.m.keep_rooms())
+        self.say("dmrgate-ysf.service", "Trying to find non existent YSF reflector with an id of 00052")
+        self.assertTrue(self.m.keep_rooms())
+        self.assertEqual((read(unit), told), (new, ["The YSF services are updated."]))
+        self.assertEqual(self.calls, [("daemon-reload",), ("enable", *self.m.YSF_UNITS), ("restart", *self.m.YSF_UNITS)])
+        self.assertFalse(self.m.keep_rooms())
+        write(unit, "[Unit]\nDescription=not ours\n")
+        self.assertFalse(self.m.keep_rooms())
+        self.assertEqual(read(unit), "[Unit]\nDescription=not ours\n")
 
     def test_turned_off_it_stops(self):
         self.ready(("52", "UK echo"))
@@ -3936,7 +4224,9 @@ class Page(Web):
         out = self.browse(IDS_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["start"], [["User IDs: No list yet", "Servers: No list yet", "Updated: Never"], "Download", True])
-        self.assertEqual(out["order"][-2:], ["User IDs and servers", "Config files"])
+        self.assertEqual(out["order"][:2] + out["order"][-3:], ["Hotspot settings", "DM-1701", "User IDs and servers", "Config files", "Install"])
+        self.assertEqual(out["fold"], [[False, "false", ["Show", "Download", "Remove"]], [True, "true", ["Hide", "Update", "Remove"]],
+                                       [False, "false", ["Show", "Update", "Remove"]], [True, "true", ["Hide", "Update", "Remove"]]])
         self.assertRegex(out["bar"][0], r"^[0-9.]+ MB of 16\.2 MB")
         self.assertEqual((out["bar"][1], out["have"]), (True, ["User IDs: 4; Servers: 7; Networks: BrandMeister 2, AmComm 1, DMR+ 1, FreeDMR 1, TGIF 1, Others 1", "Update", False]))
         self.assertEqual({width: got for width, got in out["spill"].items() if got[0] > 0 or got[1]}, {})
@@ -3960,6 +4250,7 @@ class Page(Web):
         out = self.browse(NET_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual([row.split(",")[0] for row in out["start"]], ["BrandMeister: Needs its password", "TGIF: Needs its password", "DMR2YSF: Not installed yet"])
+        self.assertEqual(out["need"], [True, "Hide", "438.800 MHz, color code 1, needs your call sign and DMR ID", False])
         self.assertIn("pistar.uk: no answer", out["failed"][0])
         main = ["BrandMeister", "TGIF", "FreeDMR", "FreeSTAR", "ADN", "AmComm", "Ham United", "QuadNet", "DMR+"]
         self.assertEqual(out["failed"][1:], [["", None, "", None, "", "8", ""], ["Pick a network", *main, "Type my own\u2026"], True])
@@ -4042,26 +4333,26 @@ class Page(Web):
         self.assertEqual([bool(state["next"]) for state in (bad, missing, empty, picked, off)], [False, True, True, False, False])
         self.assertEqual([state["tune"]["pending"] for state in (picked, off)], [True, True])
         lost = dict(fine, lost={"at": time.time() - 9, "secs": 1.1})
-        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost])
+        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=self.m.DVS_AGAIN)])
         self.assertEqual(out["errors"], [])
-        self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "Radio", "System", "Edit"])
+        self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Through this gateway"])
-        self.assertEqual(out["plain"]["buttons"], ["Disconnect", "Connect", "Save", "Start", "Transmit off"])
-        self.assertEqual(out["plainBack"], ["undefined", True, ""])
-        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites"], "buttons": ["Transmit off", "Disconnect", "Connect"]})
+        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off"])
+        self.assertEqual(out["plainBack"], ["undefined", ""])
+        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites"], "buttons": ["Connect", "Disconnect", "Transmit off"]})
         self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
-        self.assertEqual(out["edit"], ["BrandMeister", "TGIF", "DMR2YSF", "Copy from your node", "User IDs and servers", "Config files"])
+        self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "Copy from your node", "User IDs and servers", "Config files", "Install"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
-            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True], size)
-        desk = " That is on the dashboard, in a web browser."
-        self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS + desk)
-        self.assertEqual(out["words"][1][0], "Add your call sign to go on the air. The call sign and DMR ID are set on the dashboard, in a web browser.")
-        self.assertEqual(out["words"][2][0], "Press Install on the Radio tab to build the hotspot programs." + desk)
+            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]], size)
+        self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS)
+        self.assertEqual(out["words"][1][0], "Add your call sign on the Edit tab to go on the air.")
+        self.assertEqual(out["words"][2][0], "Press Install on the Edit tab to build the hotspot programs.")
+        self.assertEqual(out["words"][6][0], self.m.DVS_AGAIN + " That is on the dashboard, in a web browser.")
         self.assertEqual(out["words"][3][1], "TG 9050 on TGIF is picked. Connect again, or key up once on TG 9, to start it.")
         self.assertRegex(out["words"][4][1], r"Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect")
         self.assertRegex(out["words"][5][0], r"^The DM-1701 lost your handheld's signal at [0-9: APM]+, after 1\.1 seconds\. If it is near the DM-1701, use its lowest power or move it farther away\.$")
-        self.assertEqual((out["words"][5][1:], len(out["sizes"])), (["", True], 7))
+        self.assertEqual((out["words"][5][1:], len(out["sizes"])), (["", True], 8))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_updates_card(self):
@@ -4150,7 +4441,7 @@ class Page(Web):
         self.m._run = lambda cmd, timeout=0: ""
         out = self.browse(FILES_JS)
         self.assertEqual(out["errors"], [("Failed to load resource: the server responded with a status of 401 (Unauthorized)")] * len(out["errors"]))
-        self.assertEqual(out["list"], ["fcard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
+        self.assertEqual(out["list"], ["fcard,incard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
         for size, got in out["sizes"].items():
             self.assertEqual((got["box"], got["wide"], got["page"], got["spill"]), ([0, 0, 0, 0], 0, 0, []), size)
             self.assertGreaterEqual(got["high"], 220, size)
@@ -4179,7 +4470,7 @@ class Page(Web):
         write(self.m.step_log("host"), "".join("c++ -c File%d.cpp\n" % n for n in range(60)))
         write(self.m.PROGRESS_PATH, "\u25b6 Building " + self.m._apt_bar(0.35) + "  file 31 of 85")
         write(os.path.join(self.m.BUILD_DIR, "x"), "")
-        job = dict(self.m._job_blank(), action="install", running=True, pid=4, started=time.time() - 60, steps={"radio": "wait", "tools": "ok", "host": "run"})
+        job = dict(self.m._job_blank(), action="install", running=True, pid=4, line="Auto: on, the line ran at 12.0 KB/s.", started=time.time() - 60, steps={"radio": "wait", "tools": "ok", "host": "run"})
         self.m.job_save(job)
 
         def stop():
@@ -4194,7 +4485,11 @@ class Page(Web):
         self.m.job_stop, self.m.job_spawn = stop, spawn
         out = self.browse(INSTALL_JS)
         self.assertEqual(out["errors"], [])
-        self.assertEqual(out["tab"], "tab-radio")
+        self.assertEqual(out["tab"], "tab-edit")
+        self.assertEqual((out["slow"][0], out["slow"][2], out["slow"][5]), ("Auto", "On", "On"))
+        self.assertTrue(out["slow"][1].endswith("it works as On. This time: on, the line ran at 12.0 KB/s."), out["slow"][1])
+        self.assertTrue(out["slow"][3].startswith("Downloads only the files the build needs"), out["slow"][3])
+        self.assertEqual((out["slow"][4], self.m.load_settings()["slow"]), ("Slow internet: On. It counts from the next download on.", "on"))
         self.assertTrue(out["top"])
         self.assertEqual(out["pills"], ["Waiting", "OK", "Running\u2026", "Not run", "Not run"])
         self.assertRegex(out["bar"], "File59.cpp\n\u25b6 Building \u2588+\u2591+ 35%  file 31 of 85$")
@@ -4365,20 +4660,26 @@ class Page(Web):
         self.assertEqual((out["favrows"], out["favstay"]), ([10, 1, True, True, True, True], 60))
         self.assertEqual(out["clear"], [True, True, True])
         self.assertEqual((out["start"], out["above"], out["listopen"]), (["Keyed up.", "Start", True], [True, True, True], True))
-        self.assertEqual(out["shut"], [False, "Show"])
         self.assertEqual(out["name"], ["Give it a name, then press Save.", "BrandMeister favorite 5, name"])
-        self.assertEqual(out["dirty"], ["Changes not saved yet.", False, "sticky"])
+        self.assertEqual(out["dirty"], ["Favorites not saved yet.", False, "sticky"])
         self.assertEqual(out["moved"], "Move BrandMeister favorite 4 up")
         self.assertEqual((out["nonum"], out["spot"]), ("No number on TGIF needs its talkgroup number.", "TGIF favorite 3, talkgroup number"))
         bm = ["North America 93", "Worldwide 91", "Texas 3148", "Parrot (echo test) 9990#"]
         self.assertEqual(out["kept"], [bm, ["Mothership 31665", " 5009050"]])
+        self.assertTrue(out["under"])
+        self.assertEqual(out["row"], {width: [["Start", "Disconnect", "Transmit off"], True, True] for width in ("320", "390", "768", "1280")})
+        self.assertEqual(out["folds"], [[["Show", "false", False]] * 9, [["Hide", "true", True]] * 9] * 4)
+        self.assertEqual(out["lines"][:2], ["433.550 MHz, color code 3, N0CALL, 1234567-07", "Not plugged in"])
+        copied = out["lines"][2].split("\n")
+        self.assertEqual((copied[:1], len(copied) - 1), (["DMR_1701_Gateway %s, DM-1701" % self.m.VERSION], out["lines"][3]))
+        self.assertIn("Connection: Not plugged in", copied)
         self.assertEqual(out["held"], ["Save your favorites first, or press Reload to drop the changes."] * 2)
         self.assertEqual(out["saves"], [[[name, done, True] for name in ("BrandMeister", "TGIF", "DMR2YSF")] for done in (False, True)])
         self.assertEqual(out["esaid"], "Saved as TG 9050. 5009050 is its number on the handheld.")
         self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "3 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
         self.assertEqual(out["flat"], ["BrandMeister North America", "BrandMeister Worldwide", "BrandMeister Texas", "BrandMeister Parrot (echo test)", "TGIF Mothership", "TGIF TG 9050"])
         self.assertEqual((out["stays"], out["open"]), ("Mothership now", True))
-        self.assertEqual(out["renamed"], [["Mothership now 31665", "TG 9050 9050"], "Changes not saved yet.", True])
+        self.assertEqual(out["renamed"], [["Mothership now 31665", "TG 9050 9050"], "Favorites not saved yet.", True])
         self.assertEqual(out["reloaded"], ["Mothership 31665", "TG 9050 9050"])
         self.assertEqual(out["hid"], [False, "false", "Show"])
         self.assertEqual(out["rows"], [20, "TGIF favorite 11, name", 10])
@@ -4717,8 +5018,8 @@ class Dm1701(threading.Thread):
 
 @unittest.skipUnless(GATEWAY, "set ASL_TEST_DMRGATEWAY to a built DMRGateway to run")
 class RealGateway(Base):
-    def program(self, unit, *cmd):
-        run = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    def program(self, unit, *cmd, **more):
+        run = subprocess.Popen(cmd, **more, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(run.stdout.close)
         self.addCleanup(run.wait)
         self.addCleanup(run.kill)
@@ -5185,6 +5486,7 @@ class RealYsf(Base):
         m.GATE_UDP, m.LINK_UDP, m.LINK_BACK, m.LINK_YSF, m.YSF_UDP, m.YSF_OUT, broker = self.ports(7)
         m.YSF_ADDRESS = "127.0.0.1:%d" % m.LINK_UDP
         m.ROOMS_LEAST = 1
+        m.ROOMS_RUN = self.path("run", "ysf", "rooms.json")
         self.older()
         self.two()
         self.masters = [self.server(word) for word in (WORD, "key-of-tgif")]
@@ -5222,8 +5524,26 @@ class RealYsf(Base):
                 run.terminate()
                 run.wait(10)
             if verb == "restart":
-                self.runs[name] = self.program(name, cmds[name][0], self.m.ini_path(cmds[name][1]))
+                self.runs[name] = self.service(name, *cmds[name])
         return done()
+
+    def service(self, name, built, ini):
+        text, keys = read(self.path("units", name)), self.path("run", name)
+        who = {"user": 65534, "group": 65534, "extra_groups": []} if os.geteuid() == 0 else {}
+        shutil.rmtree(keys, True)
+        for folder in (keys, os.path.dirname(self.m.ROOMS_RUN)):
+            os.makedirs(folder, exist_ok=True)
+        for key, path in re.findall(r"^LoadCredential=([^:]+):(.+)$", text, re.M):
+            shutil.copy(path, os.path.join(keys, key))
+            os.chmod(os.path.join(keys, key), 0o400)
+        if who:
+            os.chmod(self.tmp, 0o711)
+            for path in (keys, os.path.dirname(self.m.ROOMS_RUN), *(os.path.join(keys, key) for key in os.listdir(keys))):
+                os.chown(path, 65534, 65534)
+        shutil.copy(built, os.path.join(keys, "program"))
+        for cmd in re.findall(r"^ExecStartPre=(.+)$", text, re.M):
+            subprocess.run(cmd.replace("${CREDENTIALS_DIRECTORY}", keys).split(), check=True, **who)
+        return self.program(name, os.path.join(keys, "program"), os.path.join(keys, ini), **who)
 
     def handheld(self):
         while self.host:

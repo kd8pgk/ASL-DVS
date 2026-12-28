@@ -141,7 +141,7 @@ PY_COPIES = (
         "_pref_decode", "_pref_load", "_pref_save", "_locks_read", "lib_locked", "lib_lock_set", "_locked_msg",
         "_stage_library_file", "_scan_file_header_uncached", "_scan_header_text", "_file_meta", "file_sha256",
         "read_installed_version", "script_has_self_install", "check_python_syntax", "human_size", "_version_sort_key",
-        "_gh_rate_note", "GhRejected", "_gh_kind_for_name", "_git_blob_id", "_gh_local_blob_id", "channel_get",
+        "_gh_rate_note", "gh_link_slow", "gh_link_note", "GhRejected", "_gh_kind_for_name", "_git_blob_id", "_gh_local_blob_id", "channel_get",
         "_gh_entry_url", "_gh_stable_cands", "_GhRetry", "_GhBadGzip", "_gh_gunzip", "_gh_conn_pool", "_GhReply",
         "_gh_open", "_gh_part_key", "_gh_part_drop", "_gh_part_meta", "_gh_part_load", "_gh_part_append",
         "_gh_part_prune", "_gh_fetch_once", "_gh_fetch_https_core", "_gh_fetch_https", "_gh_file_url",
