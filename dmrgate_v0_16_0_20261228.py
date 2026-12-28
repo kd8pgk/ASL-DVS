@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,8 +43,9 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile, zip_longest
 from pathlib import Path
+from types import SimpleNamespace
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -58,9 +60,6 @@ CONFIG_DIR = os.environ.get("DMRGATE_CONFIG_DIR", "/etc/asl_dvs/dmrgate")
 CONF_PATH = os.path.join(CONFIG_DIR, "dmrgate.json")
 HOST_INI = "MMDVM-Host.ini"
 NET_INI = "DMRGateway.ini"
-YSF_INI = "YSFGateway.ini"
-LINK_INI = "DMR2YSF.ini"
-YSF_INIS = (YSF_INI, LINK_INI)
 RUN_DIR = os.environ.get("DMRGATE_RUN_DIR", "/run/asl_dvs/dmrgate")
 STATE_DIR = os.environ.get("DMRGATE_STATE_DIR", "/var/lib/asl_dvs/dmrgate")
 PROGRAM_DIR = os.environ.get("DMRGATE_PROGRAM_DIR", "/usr/local/lib/asl_dvs/dmrgate/hotspot")
@@ -87,21 +86,29 @@ MAX_JSON_BYTES = 65536
 RADIO_USB = ("1fc9", "0094")
 HOST_UNIT = "mmdvmhost.service"
 NET_UNIT = "dmrgateway.service"
-YSF_UNIT = "dmrgate-ysf.service"
-LINK_UNIT = "dmrgate-dmr2ysf.service"
 HOTSPOT_UNITS = (HOST_UNIT, NET_UNIT)
-YSF_UNITS = (YSF_UNIT, LINK_UNIT)
 UNIT_MARK = "# Written by DMR_1701_Gateway. Changes here are replaced."
 JOB_UNIT = "dmrgate-install"
 NET_PORT = 62031
 HOST_UDP = 62052
 GATE_UDP = 62051
-LINK_UDP, LINK_BACK, LINK_YSF, YSF_UDP, YSF_OUT = 62053, 62054, 62055, 62056, 62057
-YSF_NAME = "DMR2YSF"
-YSF_ADDRESS = "127.0.0.1:%d" % LINK_UDP
-YSF_PREFIX = 7
 TGIF_PREFIX = 5
-ROOM_MAX = 99999
+YSF = SimpleNamespace(
+    name="DMR2YSF", mode="YSF", what="YSF (Fusion)", prefix=7, last=99999, digits=5, sample="52", rule="A YSF room has a number of up to 5 digits.",
+    keys=("ysf", "link"), inis=("YSFGateway.ini", "DMR2YSF.ini"), units=("dmrgate-ysf.service", "dmrgate-dmr2ysf.service"),
+    udp=62053, back=62054, link=62055, gate=62056, out=62057,
+    lists=("rooms",), url=os.environ.get("DMRGATE_ROOMS_URL", "https://www.pistar.uk/downloads/YSF_Hosts.txt"),
+    path=os.path.join(STATE_DIR, "YSF_Hosts.txt"), json=os.path.join(STATE_DIR, "ysf_rooms.json"), run="/run/dmrgate-ysf/rooms.json",
+    least=200, tells="Linked to |Link has|Connect to |Disconnect |.re-.connection", again="every 2 minutes")
+NXDN = SimpleNamespace(
+    name="DMR2NXDN", mode="NXDN", what="NXDN", prefix=9, last=65535, digits=0, sample="10200", rule="An NXDN room has a number from 1 to 65535.",
+    keys=("nxdn", "nxlink"), inis=("NXDNGateway.ini", "DMR2NXDN.ini"), units=("dmrgate-nxdn.service", "dmrgate-dmr2nxdn.service"),
+    udp=62058, back=62059, link=62060, gate=62061, out=62062,
+    lists=("nxrooms", "nxids"), url=os.environ.get("DMRGATE_NXDN_URL", "https://www.pistar.uk/downloads/NXDNHosts.json"),
+    path=os.path.join(STATE_DIR, "NXDNHosts.json"), json=os.path.join(STATE_DIR, "nxdn_rooms.json"), run="/run/dmrgate-nxdn/rooms.json",
+    least=100, tells="Linked to |No answer from |Switched to |Unlinking from ", again="every 5 seconds")
+BRIDGES = (YSF, NXDN)
+BRIDGE_KEYS, BRIDGE_INIS, BRIDGE_UNITS = (tuple(name for bridge in BRIDGES for name in getattr(bridge, part)) for part in ("keys", "inis", "units"))
 ROOMY_MB = 900
 BM_NAME = "BrandMeister"
 BM_SERVERS = ("3102.master.brandmeister.network", "3103.master.brandmeister.network", "3104.master.brandmeister.network")
@@ -211,6 +218,23 @@ LINK_EDITS = (
          "\t\t\t::memcpy(nak + 6U, m_buffer + 7U, 4U);\n\t\t\tm_socket.write(nak, 10U, m_rptAddress, m_rptPort);\n"
          "\t\t} else if (::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n"),)),
 )
+NXDN_EDITS = (
+    ("NXDNGateway.cpp", (
+        ("\tCTimer pollTimer(1000U, 5U);\n", "\tCTimer lostTimer(1000U, 60U);\n\n\tCTimer pollTimer(1000U, 5U);\n"),
+        ("\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n",
+         "\t\t\t\tlostTimer.start();\n\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\tLogMessage(\"Linked to reflector %u\", m_currentTG.m_id);\n"
+         "\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n"),
+        ("\t\tpollTimer.clock(ms);\n",
+         "\t\tlostTimer.clock(ms);\n\t\tif (lostTimer.isRunning() && lostTimer.hasExpired()) {\n\t\t\tif (m_currentTG.isUsed())\n"
+         "\t\t\t\tLogWarning(\"No answer from reflector %u\", m_currentTG.m_id);\n\t\t\tm_linkedTo = 0U;\n\t\t\tlostTimer.stop();\n\t\t}\n\n\t\tpollTimer.clock(ms);\n"),
+        ("\tLogInfo(\"NXDNGateway is stopping\");\n",
+         "\tif (m_currentTG.isUsed() && !m_currentIsStatic) {\n\t\tfor (unsigned int n = 0U; n < 3U; n++)\n\t\t\tm_remoteNetwork->writeUnlink(m_currentTG);\n\t}\n\n"
+         "\tLogInfo(\"NXDNGateway is stopping\");\n"))),
+)
+NXLINK_EDITS = (
+    ("DMR2NXDN.cpp", (("\t\tdmrID = m_defsrcid;\n", "\t\tdmrID = m_nxdnDst;\n"),)),
+    LINK_EDITS[1],
+)
 PROGRAMS = OrderedDict([
     ("host", {"name": "MMDVM-Host", "url": "https://github.com/g4klx/MMDVM-Host.git",
               "commit": "c0fde1d4252dfd75b849b92e86dd7d6a7e265b13",
@@ -232,9 +256,19 @@ PROGRAMS = OrderedDict([
               "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
               "edits": LINK_EDITS,
               "fix": "every room is reached by its number, a disconnect always goes through, and the first call after a change of room starts as it should"}),
+    ("nxdn", {"name": "NXDNGateway", "url": "https://github.com/g4klx/NXDNClients.git",
+              "commit": "89230860a19ebe2228179703314af538695f79b1", "folder": "NXDNGateway",
+              "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
+              "edits": NXDN_EDITS,
+              "fix": "it says when a room is linked and when it stops answering, and a room is told when this Pi leaves it",
+              "lack": "The page can't tell when an NXDN room is linked."}),
+    ("nxlink", {"name": "DMR2NXDN", "url": "https://github.com/juribeparada/MMDVM_CM.git",
+                "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2NXDN",
+                "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
+                "edits": NXLINK_EDITS,
+                "fix": "a caller without a DMR ID shows the room's number, not your own DMR ID"}),
 ])
 HOTSPOT_KEYS = ("host", "net")
-YSF_KEYS = ("ysf", "link")
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")
 STEPS = OrderedDict([
     ("radio", ("Find the radio", "USB ID 1FC9:0094")),
@@ -243,6 +277,8 @@ STEPS = OrderedDict([
     ("net", ("Build DMRGateway", "Joins the DMR networks")),
     ("ysf", ("Build YSFGateway", "Joins the YSF rooms")),
     ("link", ("Build DMR2YSF", "Turns DMR into YSF and back")),
+    ("nxdn", ("Build NXDNGateway", "Joins the NXDN rooms")),
+    ("nxlink", ("Build DMR2NXDN", "Turns DMR into NXDN and back")),
     ("boot", ("Start at boot", "Both services on")),
 ])
 BUILD_FREE_MB = 500
@@ -1765,7 +1801,7 @@ def bm_net():
 def default_settings():
     return {"server": {"https": True, "allow_wan": False},
             "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "cwid": 10, "limit": 180},
-            "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), ysf_net()],
+            "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), bridge_net(YSF), bridge_net(NXDN, False)],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
             "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True, "slow": "auto"}
@@ -1833,16 +1869,20 @@ def check_radio(body, cur):
     return new
 
 
-def ysf_net(on=True):
-    return {"name": YSF_NAME, "password": "not-needed", "address": YSF_ADDRESS, "url": "", "prefix": YSF_PREFIX, "on": on, "node": ""}
+def bridge_net(bridge, on=True):
+    return {"name": bridge.name, "password": "not-needed", "address": "127.0.0.1:%d" % bridge.udp, "url": "", "prefix": bridge.prefix, "on": on, "node": ""}
 
 
-def is_ysf(net):
-    return net.get("address") == YSF_ADDRESS
+def bridge_of(net):
+    return next((bridge for bridge in BRIDGES if net.get("address") == "127.0.0.1:%d" % bridge.udp), None)
 
 
-def ysf_there(settings):
-    return next((net for net in settings["nets"] if is_ysf(net)), None)
+def bridge_named(name):
+    return next((bridge for bridge in BRIDGES if bridge.name == name), None)
+
+
+def bridge_row(settings, bridge):
+    return next((net for net in settings["nets"] if bridge_of(net) is bridge), None)
 
 
 def check_tg(value):
@@ -1860,16 +1900,17 @@ def net_tg(net, tg):
 def tg_note(net, typed, tg):
     if tg != typed:
         return "%s is its number on the handheld." % typed
-    if is_ysf(net):
-        return "" if tg == OFF_TG or room_find(tg) or not rooms_now() else "It is not in the room list."
+    bridge = bridge_of(net)
+    if bridge:
+        return "" if tg == OFF_TG or room_find(bridge, tg) or not rooms_now(bridge) else "It is not in the room list."
     if net["prefix"] and re.match(r"^%d0[0-9]{4}$" % net["prefix"], tg) and int(tg[1:]):
         return "If you meant %s, type %d." % (tg_text(tg[1:].lstrip("0")), int(tg[1:]))
     return ""
 
 
-def check_room(tg):
-    if tg.endswith("#") or int(tg) > ROOM_MAX or tg == OFF_TG:
-        raise SettingsError("A YSF room has a number of up to 5 digits.")
+def check_room(bridge, tg):
+    if tg.endswith("#") or int(tg) > bridge.last or tg == OFF_TG:
+        raise SettingsError(bridge.rule)
     return tg
 
 
@@ -1898,8 +1939,15 @@ def by_server(nets):
     return list(groups.values())
 
 
+def kept_prefixes():
+    return OrderedDict([(TGIF_PREFIX, "TGIF")] + [(bridge.prefix, bridge.name) for bridge in BRIDGES])
+
+
 def prefix_fits(net, prefix):
-    return (prefix == YSF_PREFIX) == is_ysf(net) and (prefix != TGIF_PREFIX or is_tgif(net))
+    owner = bridge_of(net)
+    if owner:
+        return prefix == owner.prefix
+    return prefix not in kept_prefixes() or (prefix == TGIF_PREFIX and is_tgif(net))
 
 
 def free_prefix(nets, net=None):
@@ -1912,26 +1960,30 @@ def move_prefixes(rows, say):
     nets = [row for row in rows if isinstance(row, dict)]
     for group in sorted(by_server(nets), key=lambda group: group[0].get("prefix") != TGIF_PREFIX):
         was = group[0].get("prefix")
-        if was not in (YSF_PREFIX, TGIF_PREFIX) or any(prefix_fits(net, was) for net in group):
+        if was not in kept_prefixes() or any(prefix_fits(net, was) for net in group):
             continue
         new = free_prefix(nets, group[0])
         if new is not None:
-            say(_text(group[0].get("name"), 24), "prefix %d is kept for %s" % (was, YSF_NAME if was == YSF_PREFIX else "TGIF"), "moved to prefix %d" % new)
+            say(_text(group[0].get("name"), 24), "prefix %d is kept for %s" % (was, kept_prefixes()[was]), "moved to prefix %d" % new)
             for net in group:
                 net["prefix"] = new
     return rows
 
 
-def put_net(nets, raw, was=""):
+def bridges_last(nets):
+    return sorted(nets, key=lambda net: BRIDGES.index(bridge_of(net)) if bridge_of(net) else -1)
+
+
+def put_net(nets, raw, was="", saved=False):
     if not isinstance(raw, dict):
         raise SettingsError("Type the network's name and address.")
-    if is_ysf(raw) and not was:
-        return [net for net in nets if not is_ysf(net)] + [ysf_net(raw.get("on") is not False)]
+    if bridge_of(raw) and not was:
+        return bridges_last([net for net in nets if bridge_of(net) is not bridge_of(raw)] + [bridge_net(bridge_of(raw), raw.get("on") is not False)])
     old = find_net(nets, was) if was else None
     if was and old is None:
         raise SettingsError("%s is not in the list any more." % _text(was, 24))
-    if old and is_ysf(old):
-        raise SettingsError("%s is turned on and off on its own card." % YSF_NAME)
+    if old and bridge_of(old):
+        raise SettingsError("%s is turned on and off on its own card." % old["name"])
     word = raw.get("password") or (old["password"] if old else "")
     if word and (not isinstance(word, str) or not 4 <= len(word) <= 64 or any(not " " <= ch <= "~" for ch in word) or word != word.strip()):
         raise SettingsError("The hotspot password is 4 to 64 plain characters, with no space at either end.")
@@ -1943,28 +1995,30 @@ def put_net(nets, raw, was=""):
     except ValueError as exc:
         raise SettingsError("%s." % exc)
     others = [n for n in nets if n is not old]
-    if net["name"].lower() == YSF_NAME.lower():
-        raise SettingsError("The name %s is kept for the YSF rooms. Pick another name." % YSF_NAME)
+    taken = next((bridge for bridge in BRIDGES if bridge.name.lower() == net["name"].lower()), None)
+    if taken:
+        raise SettingsError("The name %s is kept for the %s rooms. Pick another name." % (taken.name, taken.mode))
     if find_net(others, net["name"]):
         raise SettingsError("%s is already in the list." % net["name"])
     mates = [n for n in others if server_of(n) == server_of(net)]
-    if old is None and len(nets) >= NET_MAX:
+    if old is None and len([n for n in nets if not bridge_of(n)]) >= NET_MAX:
         raise SettingsError("The list holds %d networks." % NET_MAX)
-    if not mates and free_prefix(others, net) is None:
-        raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %d is kept for TGIF and %d for YSF." % (TGIF_PREFIX, YSF_PREFIX))
     stays = old is not None and server_of(old) == server_of(net)
+    free = free_prefix(others, net)
+    if not mates and free is None and not stays and not saved:
+        raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %s." % _spell(["%d is kept for %s" % row for row in kept_prefixes().items()]))
     prefix = mates[0]["prefix"] if mates and not stays else _choice(raw.get("prefix", 0), range(10), "the prefix")
-    same = next((n for n in others if n["prefix"] == prefix and n not in mates), None)
-    fits = any(prefix_fits(n, prefix) for n in [net] + mates)
-    if (same or not fits) and old and prefix == old["prefix"]:
-        prefix, same, fits = free_prefix(others, net), None, True
+    same = next((n for n in others if n["prefix"] == prefix and n not in mates and not bridge_of(n)), None)
+    fits = any(prefix_fits(n, prefix) for n in [net] + mates) or saved or (free is None and stays)
+    if (same or not fits) and old and prefix == old["prefix"] and free is not None:
+        prefix, same, fits = free, None, True
     if not fits:
-        raise SettingsError("Prefix %d is kept for %s. Pick another one." % (prefix, YSF_NAME if prefix == YSF_PREFIX else "TGIF"))
+        raise SettingsError("Prefix %d is kept for %s. Pick another one." % (prefix, kept_prefixes()[prefix]))
     if same:
         raise SettingsError("%s already uses %s. Each server needs its own." % (same["name"], "prefix %d" % prefix if prefix else "no prefix"))
     net.update(password=word, prefix=prefix, on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
     nets = [net if n is old else dict(n, prefix=prefix) if n in mates else n for n in nets] + ([] if old else [net])
-    return [n for n in nets if not is_ysf(n)] + [n for n in nets if is_ysf(n)]
+    return bridges_last(nets)
 
 
 def put_fav(favs, nets, raw, typed=False):
@@ -1974,8 +2028,8 @@ def put_fav(favs, nets, raw, typed=False):
     net = find_net(nets, raw.get("net"))
     if typed and net:
         num = net_tg(net, num)
-    if net and is_ysf(net):
-        num = check_room(num)
+    if net and bridge_of(net):
+        num = check_room(bridge_of(net), num)
     try:
         fav = _norm_fav({"mode": "DMR", "num": num, "net": raw.get("net"), "label": raw.get("label") or pick_text(num, net and net["name"])}, nets)
     except ValueError as exc:
@@ -1992,7 +2046,8 @@ def tg_text(num):
 
 
 def pick_text(num, net):
-    return "Room " + num.zfill(5) if net == YSF_NAME and num != OFF_TG else tg_text(num)
+    bridge = bridge_named(net)
+    return "Room " + num.zfill(bridge.digits) if bridge and num != OFF_TG else tg_text(num)
 
 
 def clean_tune(raw):
@@ -2020,13 +2075,18 @@ def ini_value(value):
 
 def clean_edit(raw):
     row = {key: raw.get(key) for key in ("file", "part", "key", "was", "now")} if isinstance(raw, dict) else dict.fromkeys(("file", "part", "key", "was", "now"))
-    if (row["file"] not in (HOST_INI, NET_INI, *YSF_INIS) or not isinstance(row["part"], str) or not INI_PART.fullmatch(row["part"]) or
+    if (row["file"] not in (HOST_INI, NET_INI, *BRIDGE_INIS) or not isinstance(row["part"], str) or not INI_PART.fullmatch(row["part"]) or
             not isinstance(row["key"], str) or not INI_KEY.fullmatch(row["key"]) or not isinstance(row["was"], str) or
             not re.fullmatch(r"([0-9a-f]{16})?", row["was"]) or not (ini_value(row["now"]) or (row["now"] is None and row["was"]))):
         raise SettingsError("it does not hold a changed line")
     if (row["file"], row["key"]) in INI_FIXED:
         raise SettingsError(INI_FIXED[row["file"], row["key"]])
     return row
+
+
+def prefix_rival(settings, bridge):
+    rival = next((net["name"] for net in settings["nets"] if net["prefix"] == bridge.prefix and not bridge_of(net)), "")
+    return rival and "%s uses its prefix, %d, and no other prefix is free. Remove a network first." % (rival, bridge.prefix)
 
 
 def left_out(where, exc, what="left out"):
@@ -2054,7 +2114,7 @@ def clean_settings(raw, say=left_out):
     if isinstance(raw.get("nets"), list):
         plain = [server_of(net) for net in raw["nets"] if isinstance(net, dict) and net.get("prefix") == 0]
         raw = dict(raw, nets=move_prefixes([dict(net, prefix=0) if isinstance(net, dict) and server_of(net) in plain else net for net in raw["nets"]], say))
-    for part, put in (("nets", lambda item: put_net(out["nets"], item)), ("favs", lambda item: put_fav(out["favs"], out["nets"], item)),
+    for part, put in (("nets", lambda item: put_net(out["nets"], item, saved=True)), ("favs", lambda item: put_fav(out["favs"], out["nets"], item)),
                       ("tunes", lambda item: out["tunes"] + [clean_tune(item)]), ("edits", lambda item: (out["edits"] + [clean_edit(item)])[:EDITS_MAX])):
         if not isinstance(raw.get(part), list):
             continue
@@ -2064,8 +2124,12 @@ def clean_settings(raw, say=left_out):
                 out[part] = put(item)
             except SettingsError as exc:
                 say("one of the %s" % part, exc)
-    if not ysf_there(out):
-        out["nets"].append(ysf_net(False))
+    out["nets"] = bridges_last(out["nets"] + [bridge_net(bridge, False) for bridge in BRIDGES if not bridge_row(out, bridge)])
+    for bridge in BRIDGES:
+        rival = prefix_rival(out, bridge)
+        if rival and bridge_row(out, bridge)["on"]:
+            say(bridge.name, rival, "turned off")
+            bridge_row(out, bridge)["on"] = False
     names = [net["name"] for net in out["nets"]]
     out["favs"] = [fav for fav in out["favs"] if fav["net"] in names]
     out["tunes"] = out["tunes"][-TUNES_KEPT:]
@@ -2126,13 +2190,13 @@ def settings_missing(settings):
     if not settings["radio"]["id"]:
         out.append("your DMR ID")
     if not used_nets(settings):
-        need = next((net["name"] for net in settings["nets"] if net["on"] and not is_ysf(net)), "")
+        need = next((net["name"] for net in settings["nets"] if net["on"] and not bridge_of(net)), "")
         out.append("your %s hotspot password" % need if need else "a DMR network that is turned on")
     return out
 
 
 def used_nets(settings):
-    return [net for net in settings["nets"] if net["on"] and net["password"] and (not is_ysf(net) or ysf_ready())]
+    return [net for net in settings["nets"] if net["on"] and net["password"] and (not bridge_of(net) or bridge_ready(bridge_of(net)))]
 
 
 def net_links(settings):
@@ -2267,7 +2331,7 @@ def no_key(pick):
         return 409, "Install the hotspot programs first, on the Edit tab."
     if not pick["tg"]:
         return 409, "Pick a talkgroup first."
-    if pick["tg"] == "9" and pick["net"] != YSF_NAME:
+    if pick["tg"] == "9" and not bridge_named(pick["net"]):
         return 409, "Start can't be used for TG 9 itself. Key up once on the handheld."
     if units_state()[HOST_UNIT]["active"] != "active":
         return 409, "Transmit is off. Press Transmit on first."
@@ -2415,7 +2479,7 @@ def net_rules(net, names, tune, quiet):
         rows.append(("TGRewrite", "2,9,2,%s,1" % tg))
     if net["prefix"]:
         rows.append(("TGRewrite", "2,%d000001,2,1,999999" % net["prefix"]))
-        return rows + ([("TGRewrite", "2,%d000000,2,%s,1" % (net["prefix"], OFF_TG))] if is_ysf(net) else [])
+        return rows + ([("TGRewrite", "2,%d000000,2,%s,1" % (net["prefix"], OFF_TG))] if bridge_of(net) else [])
     return rows + [("PassAllTG", 2), ("PassAllPC", 2)]
 
 
@@ -2425,7 +2489,7 @@ def net_sections(settings):
     in_use = open_net(settings)
     for n, ((net, names), tag) in enumerate(zip(links, link_tags(links)), 1):
         host, _, port = net["address"].rpartition(":")
-        out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + ([("Local", LINK_BACK)] if is_ysf(net) else []) + net_rules(net, names, tune_now(settings), silent(settings) or in_use not in ["", *names]) +
+        out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + ([("Local", bridge_of(net).back)] if bridge_of(net) else []) + net_rules(net, names, tune_now(settings), silent(settings) or in_use not in ["", *names]) +
                     [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)]))
     return out
 
@@ -2458,42 +2522,82 @@ def link_ids(settings):
     return IDS_PATH if found and found[0] == r["call"] else OWN_ID_PATH
 
 
+def program_info(settings):
+    hz = freq_hz(settings)
+    return ("Info", [("RXFrequency", hz), ("TXFrequency", hz), ("Power", 1), ("Latitude", "0.0"), ("Longitude", "0.0"), ("Height", 0),
+                     ("Name", "Hotspot"), ("Description", "DMR_1701_Gateway")])
+
+
+def program_mqtt(name):
+    return ("MQTT", [("Address", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", name)])
+
+
 def ysf_sections(settings):
     r = settings["radio"]
-    hz = freq_hz(settings)
     return [
-        ("General", [("Callsign", r["call"]), ("Suffix", "ND"), ("Id", hotspot_id(settings)), ("RptAddress", "127.0.0.1"), ("RptPort", LINK_YSF),
-                     ("LocalAddress", "127.0.0.1"), ("LocalPort", YSF_UDP), ("WiresXCommandPassthrough", 0), ("Debug", 0), ("Daemon", 0)]),
-        ("Info", [("RXFrequency", hz), ("TXFrequency", hz), ("Power", 1), ("Latitude", "0.0"), ("Longitude", "0.0"), ("Height", 0),
-                  ("Name", "Hotspot"), ("Description", "DMR_1701_Gateway")]),
+        ("General", [("Callsign", r["call"]), ("Suffix", "ND"), ("Id", hotspot_id(settings)), ("RptAddress", "127.0.0.1"), ("RptPort", YSF.link),
+                     ("LocalAddress", "127.0.0.1"), ("LocalPort", YSF.gate), ("WiresXCommandPassthrough", 0), ("Debug", 0), ("Daemon", 0)]),
+        program_info(settings),
         ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
         ("APRS", [("Enable", 0)]),
-        ("MQTT", [("Address", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", "ysf-gateway")]),
+        program_mqtt("ysf-gateway"),
         ("Network", [("InactivityTimeout", 0), ("Revert", 0), ("Debug", 0)]),
-        ("YSF Network", [("Enable", 1), ("Port", YSF_OUT), ("Hosts", ROOMS_RUN), ("ReloadTime", 0)]),
+        ("YSF Network", [("Enable", 1), ("Port", YSF.out), ("Hosts", YSF.run), ("ReloadTime", 0)]),
         ("FCS Network", [("Enable", 0)]),
         ("GPSD", [("Enable", 0)]),
         ("Remote Commands", [("Enable", 0)]),
     ]
 
 
-def link_sections(settings):
+def ysf_link_sections(settings):
     r = settings["radio"]
     return [
-        ("YSF Network", [("Callsign", r["call"]), ("GatewayAddress", "127.0.0.1"), ("GatewayPort", YSF_UDP), ("LocalAddress", "127.0.0.1"),
-                         ("LocalPort", LINK_YSF), ("DT1", "1,34,97,95,43,3,17,0,0,0"), ("DT2", "0,0,0,0,108,32,28,32,3,8"), ("Daemon", 0), ("Debug", 0)]),
-        ("DMR Network", [("Id", r["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", LINK_BACK), ("LocalAddress", "127.0.0.1"),
-                         ("LocalPort", LINK_UDP), ("DefaultDstTG", 9), ("TGUnlink", OFF_TG), ("Debug", 0)]),
+        ("YSF Network", [("Callsign", r["call"]), ("GatewayAddress", "127.0.0.1"), ("GatewayPort", YSF.gate), ("LocalAddress", "127.0.0.1"),
+                         ("LocalPort", YSF.link), ("DT1", "1,34,97,95,43,3,17,0,0,0"), ("DT2", "0,0,0,0,108,32,28,32,3,8"), ("Daemon", 0), ("Debug", 0)]),
+        ("DMR Network", [("Id", r["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", YSF.back), ("LocalAddress", "127.0.0.1"),
+                         ("LocalPort", YSF.udp), ("DefaultDstTG", 9), ("TGUnlink", OFF_TG), ("Debug", 0)]),
         ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
         ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2YSF")]),
     ]
 
 
+def nxdn_sections(settings):
+    return [
+        ("General", [("Callsign", settings["radio"]["call"]), ("Suffix", "ND"), ("RptProtocol", "Icom"), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.link),
+                     ("LocalPort", NXDN.gate), ("Debug", 0), ("Daemon", 0)]),
+        program_info(settings),
+        ("Voice", [("Enabled", 0)]),
+        ("APRS", [("Enable", 0)]),
+        ("Id Lookup", [("Name", nx_ids()), ("Time", 24)]),
+        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        program_mqtt("nxdn-gateway"),
+        ("Network", [("Port", NXDN.out), ("HostsFile1", NXDN.run), ("HostsFile2", "/dev/null"), ("ReloadTime", 0), ("ParrotPort", 0), ("NXDN2DMRPort", 0),
+                     ("RFHangTime", 0), ("NetHangTime", 0), ("Debug", 0)]),
+        ("GPSD", [("Enable", 0)]),
+        ("Remote Commands", [("Enable", 0)]),
+    ]
+
+
+def nxdn_link_sections(settings):
+    return [
+        ("NXDN Network", [("GatewayAddress", "127.0.0.1"), ("GatewayPort", NXDN.gate), ("LocalAddress", "127.0.0.1"), ("LocalPort", NXDN.link),
+                          ("DefaultID", NX_LAST), ("Daemon", 0)]),
+        ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.back), ("LocalAddress", "127.0.0.1"),
+                         ("LocalPort", NXDN.udp), ("Debug", 0)]),
+        ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
+        ("NXDN Id Lookup", [("File", nx_ids()), ("Time", 24)]),
+        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2NXDN")]),
+    ]
+
+
+BRIDGE_PAGES = dict(zip(BRIDGE_INIS, (ysf_sections, ysf_link_sections, nxdn_sections, nxdn_link_sections)))
+
+
 def ini_page(name, settings, port=None):
     if name == HOST_INI:
         return [(head, head, rows) for head, rows in host_sections(settings, port or _last_port())]
-    if name in YSF_INIS:
-        return [(head, head, rows) for head, rows in (ysf_sections if name == YSF_INI else link_sections)(settings)]
+    if name in BRIDGE_PAGES:
+        return [(head, head, rows) for head, rows in BRIDGE_PAGES[name](settings)]
     nets = iter(net_links(settings))
     return [(head, NET_HEAD + server_of(next(nets)[0]) if head.startswith(NET_HEAD) else head, rows) for head, rows in gateway_sections(settings)]
 
@@ -2549,7 +2653,7 @@ def edits_now(settings):
     if not edits or settings_missing(settings):
         return edits
     held = edits_away(settings)
-    for name in (NET_INI, HOST_INI, *YSF_INIS):
+    for name in (NET_INI, HOST_INI, *BRIDGE_INIS):
         held = held + with_edits(name, ini_page(name, settings), edits)[1]
     return [edit for edit in edits if edit in held]
 
@@ -2617,7 +2721,7 @@ def line_diff(name, part, rows, typed):
 CONF_FILE = os.path.basename(CONF_PATH)
 FILE_MAX = 48000
 FILES = OrderedDict([(NET_INI, "The networks, their passwords and talkgroup rules"), (HOST_INI, "The radio: frequency, color code, power and time limit"),
-                     (YSF_INI, "The YSF rooms"), (LINK_INI, "DMR to YSF and back"),
+                     *[row for bridge in BRIDGES for row in zip(bridge.inis, ("The %s rooms" % bridge.mode, "DMR to %s and back" % bridge.mode))],
                      (CONF_FILE, "This page's own settings, favorites and passwords")])
 
 
@@ -2636,8 +2740,9 @@ def file_changed(name, settings):
 
 def files_view():
     settings = settings_now()
+    unused = [name for bridge in BRIDGES if not bridge_wanted(settings, bridge) for name in bridge.inis]
     return {"ok": True, "files": [{"name": name, "about": about, "path": ini_path(name), "exists": os.path.isfile(ini_path(name)),
-                                   "changed": file_changed(name, settings)} for name, about in FILES.items() if name not in YSF_INIS or ysf_wanted(settings)]}
+                                   "changed": file_changed(name, settings)} for name, about in FILES.items() if name not in unused]}
 
 
 def file_view(name):
@@ -2741,23 +2846,23 @@ WantedBy=multi-user.target
 
 def hotspot_units():
     return OrderedDict([
-        (NET_UNIT, unit_text("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "net", NET_INI, after=(LINK_UNIT,))),
+        (NET_UNIT, unit_text("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "net", NET_INI, after=[bridge.units[1] for bridge in BRIDGES])),
         (HOST_UNIT, unit_text("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", "host", HOST_INI, (NET_UNIT,), (NET_UNIT,))),
     ])
 
 
-def ysf_units():
-    rooms = os.path.basename(ROOMS_JSON)
+def bridge_units(bridge):
+    rooms, (gate, link), (gate_ini, link_ini) = os.path.basename(bridge.json), bridge.units, bridge.inis
     run = "LoadCredential=%s:%s\nRuntimeDirectory=%s\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/%s %s\n" % (
-        rooms, ROOMS_JSON, os.path.basename(os.path.dirname(ROOMS_RUN)), rooms, ROOMS_RUN)
+        rooms, bridge.json, os.path.basename(os.path.dirname(bridge.run)), rooms, bridge.run)
     return OrderedDict([
-        (YSF_UNIT, unit_text("YSFGateway: joins the YSF rooms (DMR_1701_Gateway)", "ysf", YSF_INI, run=run)),
-        (LINK_UNIT, unit_text("DMR2YSF: turns DMR into YSF and back (DMR_1701_Gateway)", "link", LINK_INI, (YSF_UNIT,), (YSF_UNIT,), "PartOf=%s\n" % YSF_UNIT)),
+        (gate, unit_text("%s: joins the %s rooms (DMR_1701_Gateway)" % (PROGRAMS[bridge.keys[0]]["name"], bridge.mode), bridge.keys[0], gate_ini, run=run)),
+        (link, unit_text("%s: turns DMR into %s and back (DMR_1701_Gateway)" % (bridge.name, bridge.mode), bridge.keys[1], link_ini, (gate,), (gate,), "PartOf=%s\n" % gate)),
     ])
 
 
-def ysf_units_old():
-    return [(name, text) for name, text in ysf_units().items() if unit_owner(name) == "ours" and file_old(os.path.join(UNIT_DIR, name), text)]
+def bridge_units_old(bridge):
+    return [(name, text) for name, text in bridge_units(bridge).items() if unit_owner(name) == "ours" and file_old(os.path.join(UNIT_DIR, name), text)]
 
 
 def our_units(names):
@@ -2889,17 +2994,17 @@ def write_hotspot_files(settings, port=None):
     write_net_file(settings)
 
 
-def ysf_files(settings):
-    return OrderedDict([(ini_path(name), ini_text(name, settings)) for name in YSF_INIS] +
-                       [(ROOMS_JSON, rooms_json(settings)), (OWN_ID_PATH, "%s\t%s\n" % (settings["radio"]["id"], settings["radio"]["call"]))])
+def bridge_files(settings, bridge):
+    return OrderedDict([(ini_path(name), ini_text(name, settings)) for name in bridge.inis] +
+                       [(bridge.json, rooms_json(settings, bridge)), (OWN_ID_PATH, "%s\t%s\n" % (settings["radio"]["id"], settings["radio"]["call"]))])
 
 
-def ysf_old(settings):
-    if not ysf_used(settings):
+def bridge_old(settings, bridge):
+    if not bridge_used(settings, bridge):
         return False
-    if ysf_units_old():
+    if bridge_units_old(bridge):
         return True
-    for path, text in ysf_files(settings).items():
+    for path, text in bridge_files(settings, bridge).items():
         try:
             with open(path, encoding="utf-8") as fh:
                 if fh.read() != text:
@@ -2909,34 +3014,40 @@ def ysf_old(settings):
     return False
 
 
-def write_ysf_files(settings):
+def write_bridge_files(settings, bridge):
     make_config_dir()
     os.makedirs(STATE_DIR, mode=0o711, exist_ok=True)
-    for path, text in ysf_files(settings).items():
+    for path, text in bridge_files(settings, bridge).items():
         atomic_write(path, text, mode=0o600 if path.endswith(".ini") else 0o644, skip_same=True)
 
 
-def ysf_run(settings, force=False):
-    ours = our_units(YSF_UNITS)
-    if not ysf_used(settings):
-        if ours and os.path.exists(ini_path(LINK_INI)):
+def bridge_run(settings, bridge, force=False):
+    ours = our_units(bridge.units)
+    if not bridge_used(settings, bridge):
+        if ours and os.path.exists(ini_path(bridge.inis[1])):
             _systemctl("disable", "--now", *ours)
-            drop_files([ini_path(name) for name in YSF_INIS])
+            drop_files([ini_path(name) for name in bridge.inis])
         return
-    if not force and not ysf_old(settings):
+    if not force and not bridge_old(settings, bridge):
         return
-    write_ysf_files(settings)
-    units = ysf_units_old()
+    write_bridge_files(settings, bridge)
+    units = bridge_units_old(bridge)
     for name, text in units:
         atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
     if units:
         _systemctl("daemon-reload")
-        log_event("The YSF services are updated.")
+        log_event("The %s services are updated." % bridge.mode)
     for verb in ("enable", "restart"):
-        done = _systemctl(verb, *YSF_UNITS)
+        done = _systemctl(verb, *bridge.units)
         if done.returncode != 0:
-            log_event("The YSF programs could not be started: %s" % _why(done), "err")
+            log_event("The %s programs could not be started: %s" % (bridge.mode, _why(done)), "err")
             return
+
+
+def bridges_run(settings, force=False):
+    old = [bridge for bridge in BRIDGES if force or bridge_old(settings, bridge)]
+    for bridge in BRIDGES:
+        bridge_run(settings, bridge, bridge in old)
 
 
 def drop_hotspot_files():
@@ -2944,7 +3055,7 @@ def drop_hotspot_files():
 
 
 def hotspot_files():
-    return [ini_path(name) for name in (HOST_INI, NET_INI, *YSF_INIS)] + [ROOMS_JSON, OWN_ID_PATH]
+    return [ini_path(name) for name in (HOST_INI, NET_INI, *BRIDGE_INIS)] + [bridge.json for bridge in BRIDGES] + [OWN_ID_PATH]
 
 
 def drop_files(paths):
@@ -2973,12 +3084,12 @@ def edits_id(prog):
     return "-" + hashlib.sha256(repr(prog["edits"]).encode()).hexdigest()[:8] if "edits" in prog else ""
 
 
-def ysf_wanted(settings):
-    return bool(ysf_there(settings) and ysf_there(settings)["on"])
+def bridge_wanted(settings, bridge):
+    return bool(bridge_row(settings, bridge) and bridge_row(settings, bridge)["on"])
 
 
 def keys_wanted(settings):
-    return HOTSPOT_KEYS + (YSF_KEYS if ysf_wanted(settings) else ())
+    return HOTSPOT_KEYS + tuple(key for bridge in BRIDGES if bridge_wanted(settings, bridge) for key in bridge.keys)
 
 
 def old_programs(job):
@@ -2994,16 +3105,16 @@ def hotspot_complete():
     return programs_ready() and all(unit_owner(name) == "ours" for name in HOTSPOT_UNITS)
 
 
-def ysf_ready():
-    return all(os.path.isfile(program_path(key)) for key in YSF_KEYS) and all(unit_owner(name) == "ours" for name in YSF_UNITS)
+def bridge_ready(bridge):
+    return all(os.path.isfile(program_path(key)) for key in bridge.keys) and all(unit_owner(name) == "ours" for name in bridge.units)
 
 
-def ysf_used(settings):
-    return ysf_wanted(settings) and ysf_ready()
+def bridge_used(settings, bridge):
+    return bridge_wanted(settings, bridge) and bridge_ready(bridge)
 
 
-def ysf_missing(settings):
-    return ysf_wanted(settings) and hotspot_complete() and not ysf_ready()
+def bridges_missing(settings):
+    return [bridge.name for bridge in BRIDGES if bridge_wanted(settings, bridge) and not bridge_ready(bridge)] if hotspot_complete() else []
 
 
 def file_old(name, text):
@@ -3022,7 +3133,7 @@ def networks_restart(rooms=True):
             write_host_file(settings, port)
         write_net_file(settings)
         if rooms:
-            ysf_run(settings)
+            bridges_run(settings)
         done = _systemctl("restart", NET_UNIT)
         if both and done.returncode == 0:
             done = _systemctl("try-restart", HOST_UNIT)
@@ -3034,7 +3145,7 @@ def hotspot_start(settings, say=None):
     dvs_off(say or (lambda text: log_event(text, "warn")))
     with HOTSPOT_LOCK:
         write_hotspot_files(settings)
-        ysf_run(settings, True)
+        bridges_run(settings, True)
         for verb in ("enable", "restart"):
             done = _systemctl(verb, NET_UNIT, HOST_UNIT)
             if done.returncode != 0:
@@ -3095,7 +3206,7 @@ def job_leftovers(job):
     pieces = os.path.isdir(BUILD_DIR) or (bool(job["action"]) and not job["ok"])
     if hotspot_complete():
         return pieces
-    return pieces or os.path.isdir(PROGRAM_DIR) or bool(our_units(HOTSPOT_UNITS + YSF_UNITS))
+    return pieces or os.path.isdir(PROGRAM_DIR) or bool(our_units(HOTSPOT_UNITS + BRIDGE_UNITS))
 
 
 def step_log(key):
@@ -3122,9 +3233,10 @@ def job_progress(job):
 
 def job_steps(job, radio, units):
     out = []
-    ysf = ysf_wanted(settings_now())
+    settings = settings_now()
+    wanted = [bridge for bridge in BRIDGES if bridge_wanted(settings, bridge)]
     for key, (name, note) in STEPS.items():
-        if key in YSF_KEYS and not ysf:
+        if key in BRIDGE_KEYS and key not in keys_wanted(settings):
             continue
         state = job["steps"].get(key, "")
         if job["running"] and state == "run":
@@ -3140,7 +3252,7 @@ def job_steps(job, radio, units):
         elif key == "tools" and hotspot_complete() and state not in ("fail", "stop"):
             state = "ok"
         elif key == "boot":
-            on = [units.get(name, {}).get("enabled") for name in HOTSPOT_UNITS + (YSF_UNITS if ysf else ())]
+            on = [units.get(name, {}).get("enabled") for name in (*HOTSPOT_UNITS, *[unit for bridge in wanted for unit in bridge.units])]
             if hotspot_complete() and all(on):
                 state = "ok"
             elif hotspot_complete() and state not in ("fail", "stop"):
@@ -3196,7 +3308,7 @@ def job_start(action):
                 return 409, why
             if action == "install" and hotspot_complete():
                 return 409, "The hotspot programs are already installed."
-            if action == "update" and not (hotspot_complete() and (old_programs(job) or ysf_missing(settings_now()))):
+            if action == "update" and not (hotspot_complete() and (old_programs(job) or bridges_missing(settings_now()))):
                 return 409, "There is nothing to update."
         new = dict(_job_blank(), action=action, running=True, started=time.time(),
                    commits=job["commits"], versions=job["versions"])
@@ -3887,8 +3999,9 @@ def step_boot(job):
         raise JobError(why)
     settings = load_settings()
     units = hotspot_units()
-    if ysf_wanted(settings):
-        units.update(ysf_units())
+    for bridge in BRIDGES:
+        if bridge_wanted(settings, bridge):
+            units.update(bridge_units(bridge))
     for name, text in units.items():
         atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
         job.say("Wrote %s" % os.path.join(UNIT_DIR, name))
@@ -3946,13 +4059,13 @@ def hotspot_job(action):
 
 
 def hotspot_pieces():
-    return (our_units(HOTSPOT_UNITS + YSF_UNITS),
+    return (our_units(HOTSPOT_UNITS + BRIDGE_UNITS),
             [path for path in (PROGRAM_DIR, BUILD_DIR) if os.path.isdir(path)],
             [path for path in hotspot_files() if os.path.exists(path)])
 
 
-def ysf_half():
-    return [] if ysf_ready() else [path for path in map(program_path, YSF_KEYS) if os.path.isfile(path)]
+def bridge_half():
+    return [path for bridge in BRIDGES if not bridge_ready(bridge) for path in map(program_path, bridge.keys) if os.path.isfile(path)]
 
 
 def remove_hotspot(say):
@@ -3979,7 +4092,7 @@ def reset_plan():
     keep = ["Your settings, networks and favorites", "The Debian packages"]
     if hotspot_complete():
         ours, files = [], []
-        folders = [path for path in folders if path == BUILD_DIR] + ysf_half()
+        folders = [path for path in folders if path == BUILD_DIR] + bridge_half()
         keep.insert(0, "The installed programs and their services")
     gone = [os.path.join(UNIT_DIR, name) for name in ours] + folders + files
     if not hotspot_complete() and dvs_kept():
@@ -3992,7 +4105,7 @@ def hotspot_reset(job):
         if os.path.isdir(BUILD_DIR):
             shutil.rmtree(BUILD_DIR)
             job.say("Removed %s" % BUILD_DIR)
-        for path in drop_files(ysf_half()):
+        for path in drop_files(bridge_half()):
             job.say("Removed %s" % path)
         job.say("The installed programs were left alone.")
     else:
@@ -4081,7 +4194,7 @@ SVC_TONES = {"on": "ok", "warn": "warn", "fail": "bad", "off": "off"}
 
 
 def shown_units():
-    return HOTSPOT_UNITS + tuple(our_units(YSF_UNITS)) + (SERVICE_NAME,)
+    return HOTSPOT_UNITS + tuple(our_units(BRIDGE_UNITS)) + (SERVICE_NAME,)
 
 
 def units_state():
@@ -4100,9 +4213,11 @@ def units_state():
     return out
 
 
-YSF_HEARD_RE = re.compile(r"Received YSF Header: Src: ([A-Za-z0-9]\S{2,9})\s")
-YSF_CALL_RE = re.compile(r"(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"")
-YSF_NEAR = 5
+ROOM_HEARD_RE = re.compile(r"Received (?:YSF Header: Src:|NXDN (?:header|late entry) from) ([A-Za-z0-9]\S{2,9})\s")
+ROOM_CALL_RE = re.compile(r"(?:(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"|Switched to reflector (\d+))")
+ROOM_LOST_RE = re.compile(r"(?:Trying to find non existent YSF reflector with an id of|Unable to find reflector) (\d+)")
+ROOM_NEAR = 5
+ROOM_WAIT = 60
 STAMP_RE = re.compile(r"^([DMIWEF]): \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ")
 CALL_START_RE = re.compile(r"DMR Slot \d, received (RF|network) (?:voice header|late entry) from (\S+) to (TG )?(\w+)")
 CALL_END_RE = re.compile(r"DMR Slot \d, (?:received )?(RF|network) (?:end of voice transmission|voice transmission lost|"
@@ -4124,7 +4239,8 @@ NAME_AGAIN = " It is tried again every 10 seconds."
 NAME_OLD = " The other networks cannot stay signed in until it is found. Update on the Install card, on the Edit tab, fixes that."
 NAME_NEW = " The other networks go on without it."
 UPDATE_SAYS = "There is a fix for %s. Press Update on the Install card, on the Edit tab, to build it. The hotspot keeps running until it is ready."
-ROOMS_UNREAD = "No room can be linked: YSFGateway could not read its room list. Copy the YSF log on the System tab."
+ROOMS_UNREAD = "No room can be linked: %s could not read its room list. Copy the %s log on the System tab."
+ROOM_SILENT = "The room does not answer. It is called again %s."
 DROPS_SAYS = "The connection keeps dropping. Another hotspot or node may be using the same DMR ID and hotspot number. Try another hotspot number in the Hotspot settings, on the Edit tab."
 HOST_SAYS = (
     ("Unable to read the firmware version", "The radio does not answer. On the radio, turn on Settings > Connections > Hotspot allowed."),
@@ -4170,9 +4286,9 @@ class Watch:
         self.last = None
         self.error = None
         self.nets = {}
-        self.room = None
-        self.called = ("", "")
-        self.heard = ("", 0)
+        self.rooms = {}
+        self.called = {}
+        self.heard = ("", "", 0)
         self.drops = {}
         self.net_since = 0
         self.calls = deque(maxlen=CALLS_KEPT)
@@ -4196,8 +4312,8 @@ class Watch:
         said = text[found.end():] if found else text
         if unit == NET_UNIT:
             self.feed_net(ts, said)
-        elif unit in YSF_UNITS:
-            self.feed_ysf(ts, said)
+        elif unit in BRIDGE_UNITS:
+            self.feed_bridge(next(bridge for bridge in BRIDGES if unit in bridge.units), ts, said)
         elif unit == HOST_UNIT:
             self.feed_host(ts, level, said)
 
@@ -4216,27 +4332,38 @@ class Watch:
                     self.nets[name] = {"state": state, "text": shown, "since": ts}
                 return
 
-    def feed_ysf(self, ts, said):
-        found = YSF_HEARD_RE.match(said)
+    def feed_bridge(self, bridge, ts, said):
+        found = ROOM_HEARD_RE.match(said)
         if found:
-            self.heard = (found.group(1), ts)
+            self.heard = (bridge.name, found.group(1), ts)
             return
-        found = YSF_CALL_RE.match(said)
-        if found:
-            row = room_find(str(int(found.group(1))))
-            self.called = (found.group(2), row[1] if row else found.group(2))
-            self.room = {"state": "warn", "text": "Calling %s" % self.called[1], "since": ts}
+        gate = PROGRAMS[bridge.keys[0]]["name"]
+        room = self.rooms.get(bridge.name)
+        calling, lost = ROOM_CALL_RE.match(said), ROOM_LOST_RE.match(said)
+        if calling:
+            num = str(int(calling.group(1) or calling.group(3)))
+            told = calling.group(2) or num
+            self.called[bridge.name] = (told, (room_find(bridge, num) or ("", told if calling.group(2) else pick_text(num, bridge.name)))[1])
+            room = {"state": "warn", "text": "Calling %s" % self.called[bridge.name][1], "since": ts, "calling": True}
         elif said.startswith("Linked to "):
-            name = said[10:60].strip()
-            self.room = {"state": "ok", "text": "Linked to %s" % (self.called[1] if name == self.called[0] else name), "since": ts}
-        elif said.startswith("Link has failed"):
-            self.room = {"state": "warn", "text": "The room does not answer. It is called again every 2 minutes.", "since": ts}
-        elif said.startswith("Trying to find non existent YSF reflector"):
-            self.room = {"state": "warn", "text": "Room %s is not loaded. Pick it on the Gateway tab." % said.split()[-1][:6], "since": ts, "stuck": True}
+            name = said[10:70].strip()
+            num = name[10:] if name.startswith("reflector ") else ""
+            told, shown = self.called.get(bridge.name, ("", ""))
+            if (num or name) == told:
+                name = shown
+            elif num:
+                name = (room_find(bridge, num) or ("", pick_text(num, bridge.name)))[1]
+            room = {"state": "ok", "text": "Linked to %s" % name, "since": ts}
+        elif said.startswith(("Link has failed", "No answer from reflector")):
+            room = {"state": "warn", "text": ROOM_SILENT % bridge.again, "since": ts}
+        elif lost:
+            num = str(int(lost.group(1)))
+            room = None if num == OFF_TG else {"state": "warn", "text": "%s is not loaded. Pick it on the Gateway tab." % pick_text(num, bridge.name), "since": ts, "stuck": True}
         elif said.startswith("Unable to load/parse JSON file"):
-            self.room = {"state": "warn", "text": ROOMS_UNREAD, "since": ts, "stuck": True}
-        elif said.startswith(("Disconnect", "YSFGateway-")) and not (said.endswith("is starting") and self.room and self.room["text"] == ROOMS_UNREAD):
-            self.room = None
+            room = {"state": "warn", "text": ROOMS_UNREAD % (gate, bridge.mode), "since": ts, "stuck": True, "unread": True}
+        elif said.startswith(("Disconnect", "Unlinking from ", gate + "-")) and not (said.endswith("is starting") and room and room.get("unread")):
+            room = None
+        self.rooms[bridge.name] = room
 
     def feed_host(self, ts, level, said):
         if level in ("E", "F"):
@@ -4256,8 +4383,8 @@ class Watch:
         if found:
             self.now = {"way": "in" if found.group(1) == "RF" else "out", "from": found.group(2)[:20],
                         "to": ("TG " if found.group(3) else "") + found.group(4), "at": ts}
-            if self.now["way"] == "out" and 0 <= ts - self.heard[1] < YSF_NEAR:
-                self.now["ysf"] = self.heard[0]
+            if self.now["way"] == "out" and 0 <= ts - self.heard[2] < ROOM_NEAR:
+                self.now["heard"] = self.heard[:2]
             return
         found = CALL_END_RE.search(said)
         if not found:
@@ -4277,14 +4404,14 @@ class Watch:
         loss = LOSS_RE.search(rest)
         self.last = {"way": way, "from": was["from"] if was else "", "to": was["to"] if was else "", "secs": secs,
                      "at": was["at"] if was else ts - secs, "loss": float(loss.group(1)) if loss else None, "cut": way == "in" and "voice transmission lost" in said}
-        if was and "ysf" in was:
-            self.last["ysf"] = was["ysf"]
+        if was and "heard" in was:
+            self.last["heard"] = was["heard"]
         self.calls.append(self.last)
         if self.now and self.now["way"] == way:
             self.now = None
 
     def read(self, args):
-        rows = journal_rows(HOTSPOT_UNITS + YSF_UNITS, args)
+        rows = journal_rows(HOTSPOT_UNITS + BRIDGE_UNITS, args)
         for unit, ts, said, cursor in rows or ():
             self.cursor = cursor or self.cursor
             if said:
@@ -4300,7 +4427,7 @@ class Watch:
             self.read(["--since=@%d" % self.empty_at])
             return
         for words, count in (("protocol version:", 1), ("DMRGateway-.* is starting|Logged into the master", 40),
-                             ("YSFGateway-.* is starting|^[MW]: [-0-9]+ [:.0-9]+ (Linked to |Link has|Connect to |Disconnect |.re-.connection)", 4)):
+                             *[("%s-.* is starting|^[MW]: [-0-9]+ [:.0-9]+ (%s)" % (PROGRAMS[bridge.keys[0]]["name"], bridge.tells), 4) for bridge in BRIDGES if our_units(bridge.units)]):
             self.read(["-b", "-n", str(count), "-g", words])
         self.cursor = ""
         if self.read(["-n", "4000"]):
@@ -4322,7 +4449,7 @@ class Watch:
             return {"firmware": self.firmware, "ready": self.ready, "now": dict(self.now) if self.now else None,
                     "last": dict(self.last) if self.last else None, "error": dict(self.error) if self.error else None,
                     "nets": {name: dict(net) for name, net in self.nets.items()}, "drops": {name: list(at) for name, at in self.drops.items()}, "net_since": self.net_since,
-                    "room": dict(self.room) if self.room else None,
+                    "rooms": {name: dict(room) for name, room in self.rooms.items() if room},
                     "calls": [dict(call) for call in self.calls], "today": dict(self.today)}
 
 
@@ -4333,7 +4460,7 @@ def _spell(items):
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
-YSF_BUILD = "Its two programs are not built yet. Press Update on the Install card, on the Edit tab."
+BRIDGE_BUILD = "Its two programs are not built yet. Press Update on the Install card, on the Edit tab."
 
 
 def next_step(settings, job, complete, radio, units, blocked):
@@ -4372,8 +4499,8 @@ def host_state(complete, radio, units, seen):
 def spot(settings, net, tg):
     names = [net] + next((names for _net, names in net_links(settings) if net in names), [])
     name = next((f["label"] for name in names for f in settings["favs"] if (f["net"], f["num"]) == (name, tg)), "")
-    if not name and net == YSF_NAME:
-        name = (room_find(tg) or ("", ""))[1]
+    if not name and bridge_named(net):
+        name = (room_find(bridge_named(net), tg) or ("", ""))[1]
     return {"net": net, "tg": tg, "name": name}
 
 
@@ -4388,7 +4515,7 @@ def place(settings, to, at):
     if num.isdigit():
         prefix, rest = divmod(int(num), 1000000)
         for net, _names in net_links(settings):
-            if prefix and net["prefix"] == prefix and (rest or is_ysf(net)):
+            if prefix and net["prefix"] == prefix and (rest or bridge_of(net)):
                 return spot(settings, net["name"], str(rest or OFF_TG))
     return spot(settings, main, num)
 
@@ -4405,10 +4532,13 @@ def tune_view(settings, calls):
     return out
 
 
-def room_state(units, seen, now):
-    if units.get(YSF_UNIT, {}).get("active") in ("inactive", "failed"):
-        return {"state": "bad", "text": "YSFGateway is not running. Restart it on the System tab.", "since": 0}
-    return seen["room"] or dict(now, text="Ready, no room linked")
+def room_state(bridge, units, seen, now):
+    if units.get(bridge.units[0], {}).get("active") in ("inactive", "failed"):
+        return {"state": "bad", "text": "%s is not running. Restart it on the System tab." % PROGRAMS[bridge.keys[0]]["name"], "since": 0}
+    room = seen["rooms"].get(bridge.name)
+    if room and room.get("calling") and time.time() - room["since"] > ROOM_WAIT:
+        return dict(room, text=ROOM_SILENT % bridge.again)
+    return room or dict(now, text="Ready, no room linked")
 
 
 def lost_call(calls):
@@ -4429,21 +4559,21 @@ def net_states(settings, units, seen, old=False):
     in_use = open_net(settings)
     out = []
     for net in settings["nets"]:
-        now = seen["nets"].get(tags.get(net["name"]))
+        now, bridge = seen["nets"].get(tags.get(net["name"])), bridge_of(net)
         if not net["on"]:
             now = {"state": "off", "text": "Off", "since": 0}
         elif not net["password"]:
             now = {"state": "wait", "text": "Needs its password", "since": 0}
-        elif is_ysf(net) and not ysf_ready():
-            now = {"state": "wait", "text": YSF_BUILD if hotspot_complete() else "Not installed yet", "since": 0}
+        elif bridge and not bridge_ready(bridge):
+            now = {"state": "wait", "text": BRIDGE_BUILD if hotspot_complete() else "Not installed yet", "since": 0}
         elif active in (None, "", "inactive") or (active != "active" and (not now or now["state"] != "bad")):
             now = {"state": "off", "text": "Stopped", "since": 0}
         elif len(own_drops(seen["drops"], tags.get(net["name"]))) >= DROPS_TOLD:
             now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
         elif now and now["text"] == NAME_SAYS:
             now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(links) < 2 else NAME_OLD if old else NAME_NEW))
-        elif is_ysf(net) and now and now["state"] == "ok":
-            now = room_state(units, seen, now)
+        elif bridge and now and now["state"] == "ok":
+            now = room_state(bridge, units, seen, now)
         out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags,
                         quiet=net["name"] in tags and (silent(settings) or in_use not in ["", *mates[net["name"]]]),
                         shares=mates[net["name"]][0] if net["name"] in tags and mates[net["name"]][0] != net["name"] else ""))
@@ -4451,7 +4581,7 @@ def net_states(settings, units, seen, old=False):
 
 
 def lists_mark(settings):
-    return line_mark(json.dumps([settings["nets"], settings["favs"], hosts_mark(), file_stamp(ROOMS_PATH), ysf_ready()], sort_keys=True))
+    return line_mark(json.dumps([settings["nets"], settings["favs"], hosts_mark(), [[file_stamp(bridge.path), bridge_ready(bridge)] for bridge in BRIDGES], file_stamp(NXIDS_PATH)], sort_keys=True))
 
 
 def status_view():
@@ -4466,15 +4596,15 @@ def status_view():
         seen["now"] = None
     note = dvs_note(running)
     old = old_programs(job) if complete else []
-    update = "" if job["running"] else UPDATE_SAYS % _spell(old) if old else "%s: %s" % (YSF_NAME, YSF_BUILD) if ysf_missing(settings) else ""
+    update = "" if job["running"] else UPDATE_SAYS % _spell(old) if old else " ".join("%s: %s" % (name, BRIDGE_BUILD) for name in bridges_missing(settings)[:1])
     tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
             call["place"] = place(settings, call["to"], call["at"])
             if settings["radio"]["call"] and call["from"] == settings["radio"]["id"]:
                 call["from"] = settings["radio"]["call"]
-            heard = call.pop("ysf", "")
-            if heard and call["place"]["net"] == YSF_NAME and call["from"].isdigit() and int(call["from"]) <= ROOM_MAX:
+            name, heard = call.pop("heard", ("", ""))
+            if heard and call["place"]["net"] == name and call["from"].isdigit() and int(call["from"]) <= bridge_named(name).last:
                 call["from"] = heard
             ids_name(call)
     return {
@@ -4495,9 +4625,10 @@ def status_view():
 def settings_view():
     settings = settings_now()
     return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
-            "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), ysf=is_ysf(net), ready=not is_ysf(net) or ysf_ready()) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
+            "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), rooms=rooms_about(settings, bridge_of(net)),
+                          ready=not bridge_of(net) or bridge_ready(bridge_of(net))) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [[name, list(servers)] for name, servers in NET_HINTS], "most": MOST_USE, "prefix": free_prefix(settings["nets"]),
-            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "ysf": YSF_NAME, "rooms": len(rooms_now()), "kept": {"tgif": TGIF_PREFIX, "ysf": YSF_PREFIX},
+            "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "tgif": TGIF_PREFIX, "kept": list(kept_prefixes().items()),
             "installed": hotspot_complete(), "lists": lists_mark(settings)}
 
 
@@ -4524,13 +4655,13 @@ def hotspot_apply(old, said="Saved.", whole=False):
     if (whole or missing) and job_now()["running"]:
         return 200, said + " The running install uses the new settings."
     if missing:
-        done = _systemctl("disable", "--now", HOST_UNIT, NET_UNIT, *our_units(YSF_UNITS))
+        done = _systemctl("disable", "--now", HOST_UNIT, NET_UNIT, *our_units(BRIDGE_UNITS))
         drop_hotspot_files()
         if done.returncode != 0:
             return 500, "Saved, but the hotspot could not be stopped: " + _why(done)
         return 200, "%s The hotspot is off until you add %s." % (said, _spell(missing))
     port = _last_port()
-    if not whole and all(ini_text(name, old, port) == ini_text(name, new, port) for name in (NET_INI, HOST_INI, *(YSF_INIS if ysf_used(new) else ()))):
+    if not whole and all(ini_text(name, old, port) == ini_text(name, new, port) for name in (NET_INI, HOST_INI, *[ini for bridge in BRIDGES if bridge_used(new, bridge) for ini in bridge.inis])):
         return 200, said
     bad = hotspot_start(new) if whole else networks_restart()
     if bad:
@@ -4551,25 +4682,31 @@ def save_settings(body):
     return hotspot_apply(old, whole=True)
 
 
-def ysf_switch(on):
+def bridge_switch(bridge, on):
     if not isinstance(on, bool):
-        raise SettingsError("Turn %s on or off." % YSF_NAME)
-    old = change_settings(lambda new: ysf_there(new).update(on=on))
-    log_event("%s: turned %s" % (YSF_NAME, "on" if on else "off"))
-    said = "%s is %s." % (YSF_NAME, "on" if on else "off")
-    if on and not rooms_now() and ids_start(("rooms",))[0] == 200:
+        raise SettingsError("Turn %s on or off." % bridge.name)
+
+    def edit(new):
+        rival = prefix_rival(new, bridge)
+        if on and rival:
+            raise SettingsError("%s stays off: %s" % (bridge.name, rival))
+        bridge_row(new, bridge)["on"] = on
+    old = change_settings(edit)
+    log_event("%s: turned %s" % (bridge.name, "on" if on else "off"))
+    said = "%s is %s." % (bridge.name, "on" if on else "off")
+    if on and not rooms_now(bridge) and ids_start(bridge.lists)[0] == 200:
         said += " The room list is on its way."
-    if on and ysf_missing(settings_now()):
-        said += " " + YSF_BUILD
+    if on and bridge.name in bridges_missing(settings_now()):
+        said += " " + BRIDGE_BUILD
     return hotspot_apply(old, said)
 
 
 def save_net(body):
     action, was = body.get("action"), _text(body.get("was"), 24)
-    if was == YSF_NAME:
+    if bridge_named(was):
         if action != "save" or not isinstance(body.get("net"), dict):
-            raise SettingsError("%s is turned on and off on its own card." % YSF_NAME)
-        return ysf_switch(body["net"].get("on"))
+            raise SettingsError("%s is turned on and off on its own card." % was)
+        return bridge_switch(bridge_named(was), body["net"].get("on"))
     said = {"save": "Saved.", "remove": "Removed %s and its favorites." % was, "forget": "Forgot the password for %s." % was}
     if action not in said:
         raise SettingsError("Pick Save, Forget password or Remove.")
@@ -4820,13 +4957,14 @@ def tune(body):
         net = find_net(new["nets"], name)
         if net is None:
             raise SettingsError("Pick the network from the list.")
-        if is_ysf(net) and net["on"] and not ysf_ready():
-            raise SettingsError("%s: %s" % (YSF_NAME, YSF_BUILD))
+        bridge = bridge_of(net)
+        if bridge and net["on"] and not bridge_ready(bridge):
+            raise SettingsError("%s: %s" % (bridge.name, BRIDGE_BUILD))
         if net not in used_nets(new):
             raise SettingsError("%s %s on the Edit tab first." % ("Type the password for" if net["on"] else "Turn on", net["name"]))
         tg = net_tg(net, typed)
-        if is_ysf(net) and tg != OFF_TG and not room_find(check_room(tg)):
-            raise SettingsError("%s is not in the room list." % pick_text(tg, YSF_NAME) if rooms_now() else NO_ROOMS)
+        if bridge and tg != OFF_TG and not room_find(bridge, check_room(bridge, tg)):
+            raise SettingsError("%s is not in the room list." % pick_text(tg, bridge.name) if rooms_now(bridge) else NO_ROOMS)
         note = tg_note(net, typed, tg)
         new["tunes"] = (new["tunes"] + [{"net": net["name"], "tg": tg, "at": time.time()}])[-TUNES_KEPT:]
         new["open"] = "" if tg == OFF_TG else net["name"]
@@ -4890,14 +5028,15 @@ def keep_net():
 
 def keep_rooms():
     settings = settings_now()
-    if settings_missing(settings) or job_now()["running"] or not ysf_old(settings):
+    if settings_missing(settings) or job_now()["running"]:
         return False
-    seen = WATCH.refresh(settings["radio"]["limit"])
-    if seen["now"] or (seen["room"] and not seen["room"].get("stuck")):
-        return False
+    old = [bridge for bridge in BRIDGES if bridge_old(settings, bridge)]
+    seen = WATCH.refresh(settings["radio"]["limit"]) if old else {}
+    old = [bridge for bridge in old if not seen["now"] and seen["rooms"].get(bridge.name, {"stuck": True}).get("stuck")]
     with HOTSPOT_LOCK:
-        ysf_run(settings_now())
-    return True
+        for bridge in old:
+            bridge_run(settings_now(), bridge)
+    return bool(old)
 
 
 JOB_TOLD = {}
@@ -4914,7 +5053,7 @@ def job_told():
 def keeper_loop():
     beat, said = 0, {}
     while True:
-        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("YSF rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("YSF and NXDN rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
             if beat % every:
                 continue
             try:
@@ -4928,7 +5067,7 @@ def keeper_loop():
         time.sleep(KEEP_SEC)
 
 
-SERVICE_ACTIONS = dict({unit: ("start", "restart", "stop") for unit in HOTSPOT_UNITS + YSF_UNITS}, **{SERVICE_NAME: ("restart",)})
+SERVICE_ACTIONS = dict({unit: ("start", "restart", "stop") for unit in HOTSPOT_UNITS + BRIDGE_UNITS}, **{SERVICE_NAME: ("restart",)})
 
 
 def service_action(unit, action):
@@ -4940,17 +5079,21 @@ def service_action(unit, action):
         return 200, "This page is restarting."
     if unit_owner(unit) != "ours":
         return 409, "That service is not installed yet."
+    bridge = next((bridge for bridge in BRIDGES if unit in bridge.units), None)
     if action != "stop":
         missing = settings_missing(settings_now())
         if missing:
             return 409, "Add %s first." % _spell(missing)
-        if unit in YSF_UNITS and not ysf_used(settings_now()):
-            return 409, "Turn %s on first, on the Edit tab." % YSF_NAME
+        if bridge and not bridge_used(settings_now(), bridge):
+            return 409, "Turn %s on first, on the Edit tab." % bridge.name
         if unit == HOST_UNIT:
             dvs_off(lambda text: log_event(text, "warn"))
     with HOTSPOT_LOCK:
         if action != "stop":
-            (write_host_file if unit == HOST_UNIT else write_net_file if unit == NET_UNIT else write_ysf_files)(settings_now())
+            if bridge:
+                write_bridge_files(settings_now(), bridge)
+            else:
+                (write_host_file if unit == HOST_UNIT else write_net_file)(settings_now())
         done = _systemctl(action, unit)
     log_event("%s: %s" % (unit, action))
     if done.returncode != 0:
@@ -5201,7 +5344,8 @@ def system_view():
     mem = _hc_meminfo()
     disk = shutil.disk_usage("/")
     units = units_state()
-    about = {HOST_UNIT: "Runs the radio", NET_UNIT: "Joins the DMR networks", YSF_UNIT: "Joins the YSF rooms", LINK_UNIT: "Turns DMR into YSF and back", SERVICE_NAME: "This page"}
+    about = {HOST_UNIT: "Runs the radio", NET_UNIT: "Joins the DMR networks", SERVICE_NAME: "This page"}
+    about.update((unit, STEPS[key][1]) for unit, key in zip(BRIDGE_UNITS, BRIDGE_KEYS))
     rows = []
     for name in units:
         rows.append(dict(units[name], unit=name, name=name.split(".")[0], about=about[name], actions=list(SERVICE_ACTIONS[name])))
@@ -5211,11 +5355,11 @@ def system_view():
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
-                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings) if not is_ysf(net)]},
+                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings) if not bridge_of(net)]},
             "sd": sd_state(), "update": update_view()}
 
 
-LOG_VIEWS = {"radio": (HOST_UNIT,), "networks": (NET_UNIT,), "ysf": YSF_UNITS}
+LOG_VIEWS = {"radio": (HOST_UNIT,), "networks": (NET_UNIT,), **{bridge.keys[0]: bridge.units for bridge in BRIDGES}}
 
 
 def log_all():
@@ -5232,12 +5376,12 @@ def log_all():
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
-    parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), *([("ysf", "YSF log")] if ysf_wanted(settings_now()) else []), ("page", "This page's log"))]
+    parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), *[(bridge.keys[0], bridge.mode + " log") for bridge in BRIDGES if bridge_wanted(settings_now(), bridge)], ("page", "This page's log"))]
     return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
 
 
 def hide_words(text):
-    for word in sorted({net["password"] for net in settings_now()["nets"] if not is_ysf(net)} - {""}, key=len, reverse=True):
+    for word in sorted({net["password"] for net in settings_now()["nets"] if not bridge_of(net)} - {""}, key=len, reverse=True):
         text = text.replace(word, "(hidden)")
     return text
 
@@ -6991,7 +7135,7 @@ def heard_settings(settings, whole):
     tune = tune_now(settings)
     mine = [(fav["net"], fav["num"]) for fav in settings["favs"]] + [(tune["net"], tune["tg"])]
     nets = {}
-    for group in by_server(net for net in settings["nets"] if net["on"] and not is_ysf(net)):
+    for group in by_server(net for net in settings["nets"] if net["on"] and not bridge_of(net)):
         names = [net["name"] for net in group]
         nums = OrderedDict.fromkeys(num for name, num in mine if name in names and num.isdigit() and num != OFF_TG)
         nets[names[0]] = heard_net(group[0], list(nums), whole)
@@ -8677,14 +8821,15 @@ HOST_LAND = re.compile(r"^[A-Z]{2} (?:(?:IT|UK) )?(?=\S)")
 HOST_TAIL = re.compile(r"(?i)DMO|DUP|RPT|DUPLEX|SIMPLEX|MASTER|HOTSPOT|(?:DMO|DUP)?\d+")
 HOST_KINDS = (("BM_", BM_NAME), ("TGIF_", "TGIF"), ("FreeDMR_", "FreeDMR"), ("FreeSTAR_", "FreeSTAR"), ("FD_ADN_", "ADN"), ("FD_AmComm_", "AmComm"),
               ("FD_US_Hamunited_", "Ham United"), ("HB_US_Quadnet_", "QuadNet"), ("DMR+_IPSC2-", "DMR+"), ("FD_", ""), ("HB_", ""))
-ROOMS_URL = os.environ.get("DMRGATE_ROOMS_URL", "https://www.pistar.uk/downloads/YSF_Hosts.txt")
-ROOMS_PATH = os.path.join(STATE_DIR, "YSF_Hosts.txt")
-ROOMS_JSON = os.path.join(STATE_DIR, "ysf_rooms.json")
-ROOMS_RUN = "/run/dmrgate-ysf/rooms.json"
 OWN_ID_PATH = os.path.join(STATE_DIR, "own_id.txt")
-ROOMS_LEAST = 200
 ROOMS_SHOWN = 30
 ROOM_ROW = re.compile(r"([0-9]{5});([ -:<-~]{4,16});([ -:<-~]*);([A-Za-z0-9.-]{1,120});([0-9]{1,5});")
+NXIDS_URL = os.environ.get("DMRGATE_NXIDS_URL", "https://www.pistar.uk/downloads/NXDN.csv")
+NXIDS_PATH = os.path.join(STATE_DIR, "NXDN.csv")
+NXIDS_MAX_BYTES = 8 * 1024 * 1024
+NXIDS_LEAST = 1000
+NX_ROW = re.compile(r"([1-9][0-9]{0,4}),([A-Za-z0-9]{3,10}),")
+NX_LAST = 65519
 NO_ROOMS = "The room list is not on this Pi yet. Press Update on the User IDs and servers card, on the Edit tab."
 IDS_LOCK = threading.Lock()
 IDS = {"busy": False, "said": "", "tone": "", "tried": float("-inf")}
@@ -8833,57 +8978,127 @@ def hosts_get():
     return "%d servers" % len(hosts_now())
 
 
-def rooms_read(text):
+def ysf_rooms(text):
     rows = OrderedDict()
     for line in text.splitlines():
         found = ROOM_ROW.match(line)
         if found and 0 < int(found.group(5)) < 65536 and int(found.group(1)) != int(OFF_TG):
             number, name, about, host, port = found.groups()
-            rows.setdefault(str(int(number)), (number, name.strip(), about.strip(), host.lower(), int(port)))
+            name = name.strip()
+            rows.setdefault(str(int(number)), (number, name, about.strip(), host.lower(), int(port), name[:2].lower() if name[2:3] == "-" else ""))
     return rows
 
 
-@functools.lru_cache(maxsize=1)
-def _rooms_file(_stamp):
-    with open(ROOMS_PATH, encoding="utf-8", errors="replace") as fh:
-        return rooms_read(fh.read(HOSTS_MAX_BYTES))
-
-
-def rooms_now():
-    mark = file_stamp(ROOMS_PATH)
+def nxdn_rooms(text):
+    rows = OrderedDict()
     try:
-        return _rooms_file(mark) if mark else {}
+        found = json.loads(text)["reflectors"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return rows
+    for row in found if isinstance(found, list) else ():
+        if not isinstance(row, dict) or type(row.get("designator")) is not int or type(row.get("port")) is not int:
+            continue
+        number, port, by = row["designator"], row["port"], fold_text(row.get("sponsor"))
+        land = _text(row.get("country"), 2).lower()
+        try:
+            host = str(ipaddress.IPv4Address(row.get("ipv4")))
+        except ValueError:
+            continue
+        if 0 < number <= NXDN.last and 0 < port < 65536 and str(number) != OFF_TG:
+            name = fold_text(row.get("name"))
+            rows.setdefault(str(number), (str(number), name or by or "Room %d" % number, ", ".join(filter(None, (name and by, land.upper()))), host, port, land))
+    return rows
+
+
+def fold_text(value):
+    text = unicodedata.normalize("NFKD", _text(value, 60)).encode("ascii", "ignore").decode()
+    return " ".join(re.sub(r"[^ -~]|[|\[\]#;=\"]", " ", text).split())
+
+
+ROOM_READERS = {YSF.name: ysf_rooms, NXDN.name: nxdn_rooms}
+
+
+@functools.lru_cache(maxsize=len(BRIDGES))
+def _rooms_file(name, _stamp):
+    with open(bridge_named(name).path, encoding="utf-8", errors="replace") as fh:
+        return ROOM_READERS[name](fh.read(HOSTS_MAX_BYTES))
+
+
+def rooms_now(bridge):
+    mark = file_stamp(bridge.path)
+    try:
+        return _rooms_file(bridge.name, mark) if mark else {}
     except OSError:
         return {}
 
 
-def room_find(tg):
-    return rooms_now().get(tg)
+def room_find(bridge, tg):
+    return rooms_now(bridge).get(tg)
 
 
-def rooms_get():
-    data = _gh_fetch_impl(ROOMS_URL, HOSTS_MAX_BYTES)
-    if len(rooms_read(data.decode("utf-8", "replace"))) < ROOMS_LEAST:
-        raise GhRejected("what arrived is not the list of YSF rooms")
+def rooms_get(bridge):
+    data = _gh_fetch_impl(bridge.url, HOSTS_MAX_BYTES)
+    if len(ROOM_READERS[bridge.name](data.decode("utf-8", "replace"))) < bridge.least:
+        raise GhRejected("what arrived is not the list of %s rooms" % bridge.mode)
     os.makedirs(STATE_DIR, exist_ok=True)
-    atomic_write(ROOMS_PATH, data, mode=0o644, new_mode=0o644)
-    return "%s YSF rooms" % format(len(rooms_now()), ",")
+    atomic_write(bridge.path, data, mode=0o644, new_mode=0o644)
+    return "%s %s rooms" % (format(len(rooms_now(bridge)), ","), bridge.mode)
 
 
-def rooms_view(asked):
+def rooms_view(asked, bridge):
     words = _text(asked, 40).lower().split()
-    fits = lambda row, word: row[1].lower().startswith(word + "-") if re.fullmatch("[a-z]{2}", word) else word in " ".join(row[:3]).lower()
-    hits = [row for row in rooms_now().values() if words and all(fits(row, word) for word in words)]
+    fits = lambda row, word: row[5] == word if re.fullmatch("[a-z]{2}", word) else word in " ".join(row[:3]).lower()
+    hits = [row for row in rooms_now(bridge).values() if words and all(fits(row, word) for word in words)]
     hits.sort(key=lambda row: [str(int(row[0]))] != words)
-    return {"ok": True, "total": len(rooms_now()), "found": len(hits), "rooms": [[str(int(row[0])), row[1], row[2]] for row in hits[:ROOMS_SHOWN]]}
+    return {"ok": True, "total": len(rooms_now(bridge)), "found": len(hits), "rooms": [[str(int(row[0])), row[1], row[2]] for row in hits[:ROOMS_SHOWN]]}
 
 
-def rooms_json(settings):
-    mine = [row for row in settings["favs"] + settings["tunes"] if row["net"] == YSF_NAME]
-    rows = [room_find(num) for num in sorted({(row.get("num") or row.get("tg")) for row in mine} - {OFF_TG}, key=int)]
+def rooms_json(settings, bridge):
+    mine = [row for row in settings["favs"] + settings["tunes"] if row["net"] == bridge.name]
+    rows = [room_find(bridge, num) for num in sorted({(row.get("num") or row.get("tg")) for row in mine} - {OFF_TG}, key=int)]
+    if bridge is NXDN:
+        return json.dumps({"reflectors": [{"designator": int(row[0]), "name": row[1], "port": row[4], "ipv4": row[3], "ipv6": None} for row in filter(None, rows)]}, indent=1) + "\n"
     return json.dumps({"reflectors": [{"designator": number, "country": name[:2], "name": name[3:], "use_xx_prefix": False, "user_count": "000",
                                        "description": about or name, "port": port, "ipv4": host, "ipv6": None}
-                                      for number, name, about, host, port in filter(None, rows)]}, indent=1) + "\n"
+                                      for number, name, about, host, port, _land in filter(None, rows)]}, indent=1) + "\n"
+
+
+def rooms_about(settings, bridge):
+    if not bridge:
+        return None
+    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "own": nx_own(settings["radio"]) if bridge is NXDN else None}
+
+
+def nx_ids():
+    return NXIDS_PATH if os.path.exists(NXIDS_PATH) else "/dev/null"
+
+
+@functools.lru_cache(maxsize=1)
+def _nx_find(call, _stamp):
+    with open(NXIDS_PATH, encoding="utf-8", errors="replace") as fh:
+        return next((int(found.group(1)) for found in reversed(list(filter(None, map(NX_ROW.match, fh)))) if found.group(2).upper() == call), 0)
+
+
+def nx_own(radio):
+    mark = file_stamp(NXIDS_PATH)
+    if not mark or not radio["call"] or not radio["id"]:
+        return None
+    last = int(radio["id"][-5:])
+    try:
+        mine = _nx_find(radio["call"], mark)
+    except OSError:
+        return None
+    return {"id": mine or (last if 0 < last <= NX_LAST else NX_LAST), "listed": bool(mine)}
+
+
+def nxids_get():
+    data = _gh_fetch_impl(NXIDS_URL, NXIDS_MAX_BYTES)
+    count = sum(1 for line in data.decode("utf-8", "replace").splitlines() if NX_ROW.match(line))
+    if count < NXIDS_LEAST:
+        raise GhRejected("what arrived is not the list of NXDN IDs")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    atomic_write(NXIDS_PATH, data, mode=0o644, new_mode=0o644)
+    return "%s NXDN IDs" % format(count, ",")
 
 
 def ids_get():
@@ -8895,8 +9110,13 @@ def ids_get():
     return "%s user IDs" % format(int(ids_find(0)[0]), ",")
 
 
-LISTS = OrderedDict([("hosts", ("pistar.uk", HOSTS_PATH, lambda: hosts_get())), ("rooms", ("pistar.uk", ROOMS_PATH, lambda: rooms_get())),
+LISTS = OrderedDict([("hosts", ("pistar.uk", HOSTS_PATH, lambda: hosts_get())), ("rooms", ("pistar.uk", YSF.path, lambda: rooms_get(YSF))),
+                     ("nxrooms", ("pistar.uk", NXDN.path, lambda: rooms_get(NXDN))), ("nxids", ("pistar.uk", NXIDS_PATH, lambda: nxids_get())),
                      ("ids", ("radioid.net", IDS_PATH, lambda: ids_get()))])
+
+
+def lists_used():
+    return [name for name in LISTS if all(bridge_wanted(settings_now(), bridge) for bridge in BRIDGES if name in bridge.lists)]
 
 
 def lists_here():
@@ -8920,7 +9140,7 @@ def ids_run(names):
 
 def ids_start(names=None):
     if names is None:
-        names = [name for name in LISTS if name != "rooms" or ysf_wanted(settings_now()) or name in lists_here()]
+        names = [name for name in LISTS if name in lists_used() + lists_here()]
     with IDS_LOCK:
         if IDS["busy"]:
             return 409, "The lists are on their way already."
@@ -8960,15 +9180,16 @@ def ids_view():
     at, count, bar, nets = ids_at(), ids_find(0), _xfer_snapshot().get("ids"), collections.Counter(row[1] if row[1] in MAIN_NETS else "Others" for row in hosts_now())
     return {"ok": True, "busy": now["busy"], "said": now["said"], "tone": now["tone"], "at": at, "count": int(count[0]) if count else 0,
             "hosts": sum(nets.values()), "nets": sorted(nets.items(), key=lambda row: (row[0] == "Others", -row[1], row[0])),
-            "rooms": len(rooms_now()), "daily": settings_now()["ids_daily"], "bar": bar if now["busy"] and bar and bar["phase"] == "downloading" else None}
+            "rooms": [[bridge.mode, len(rooms_now(bridge))] for bridge in BRIDGES if bridge.lists[0] in lists_used() + lists_here()], "daily": settings_now()["ids_daily"], "bar": bar if now["busy"] and bar and bar["phase"] == "downloading" else None}
 
 
 def ids_do(body):
     action = body.get("action")
     if action == "get":
         return ids_start()
-    if action == "want" and body.get("name") in ("hosts", "rooms"):
-        return 200, "The list is here." if body["name"] in lists_here() else ids_start((body["name"],))[1]
+    if action == "want" and body.get("name") in ("hosts", *[bridge.lists[0] for bridge in BRIDGES]):
+        names = next((bridge.lists for bridge in BRIDGES if body["name"] in bridge.lists), (body["name"],))
+        return 200, "The list is here." if body["name"] in lists_here() else ids_start(names)[1]
     if action == "daily" and isinstance(body.get("on"), bool):
         change_settings(lambda new: new.update(ids_daily=body["on"]))
         return 200, "The lists are renewed once a day, at night." if body["on"] else "The lists stay as they are until you press Update."
@@ -8976,7 +9197,7 @@ def ids_do(body):
         return 400, "Unknown action."
     if IDS["busy"]:
         return 409, "The lists are on their way. Try again when they are here."
-    for path in (IDS_PATH, HOSTS_PATH, *(() if ysf_wanted(settings_now()) else (ROOMS_PATH,))):
+    for path in [LISTS[name][1] for name in LISTS if name in ("hosts", "ids") or name not in lists_used()]:
         with contextlib.suppress(FileNotFoundError):
             os.remove(path)
     with IDS_LOCK:
@@ -9170,7 +9391,7 @@ class Handler(BaseHTTPRequestHandler):
     def get_log(self):
         text = log_view(self._query("which"))
         if text is None:
-            self._say(400, "Pick Radio, Networks, YSF or This page.")
+            self._say(400, "Pick Radio, Networks, YSF, NXDN or This page.")
         else:
             self._json(200, {"ok": True, "text": text})
 
@@ -9269,7 +9490,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, ids_view())
 
     def get_rooms(self):
-        self._json(200, rooms_view(self._query("q")))
+        self._json(200, rooms_view(self._query("q"), bridge_named(self._query("net")) or YSF))
 
     def post_ids(self, body):
         self._save(ids_do, body)
@@ -9462,8 +9683,8 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .slot input::placeholder{color:#7488a3;opacity:1}
 .slot.new input{border-color:var(--amber)}
 .slot .icon:disabled{opacity:.2}.slot.blank .icon{visibility:hidden}
-#rfind{padding:14px 16px 0;border-top:1px solid var(--border)}#rfind+.slots{border-top:0}#rnote{margin:6px 0 0}
-#rlist{max-height:260px;margin-top:8px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border)}#rlist:empty{display:none}
+.rfind{padding:14px 16px 0;border-top:1px solid var(--border)}.rfind+.slots{border-top:0}.rfind .hint{margin:6px 0 0}
+.rlist{max-height:260px;margin-top:8px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border)}.rlist:empty{display:none}
 .under{padding:0 16px 14px}.acts.under .btn{flex:0 1 180px}
 #savebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 16px;border:1px solid var(--border2);border-radius:5px;background:var(--head)}
 #savebar.dirty{position:sticky;bottom:0;z-index:5;border-color:var(--amber-dim)}
@@ -9667,7 +9888,6 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </form></section>
 <section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button><button class="btn small" type="button" id="dmcopy" title="Copies everything on this card">Copy</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></div></section>
 <div class="col" id="nets"></div>
-<div id="rpark" hidden><div id="rfind"><label for="rq">Find a room</label><input id="rq" maxlength="40" placeholder="Name, number or country" autocomplete="off" autocapitalize="none" spellcheck="false"><p class="hint" id="rnote" role="status"></p><div id="rlist"></div></div></div>
 <div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
 <div class="acts"><button class="btn" type="button" id="nadd" style="flex:0 1 220px">Add a network</button></div>
 <section class="card" id="ncard" hidden><h2>Add a network</h2><form class="body" id="nform" autocomplete="off">
@@ -9683,7 +9903,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </form></section>
 <section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 <section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
-<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF rooms come from the same site while DMR2YSF is on. The daily update runs at night, while nobody talks.</p></div></div></section>
+<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF and NXDN rooms, and the NXDN IDs, come from the same site while DMR2YSF or DMR2NXDN is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
 <section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
@@ -9844,7 +10064,8 @@ function hotLine(){
   put($("hotline"),[el("span","",[r.freq+" MHz","color code "+r.cc,r.call,r.id?r.id+"-"+r.suffix:""].filter(Boolean).join(", ")),el("span","warn",need?", needs your "+need:"")]);
 }
 function saveNames(){$("rsave").textContent=saved.installed?"Save and restart hotspot":"Save";}
-const tgText=(t,net)=>saved&&net===saved.ysf&&t!=="4000"?"Room "+t.padStart(5,"0"):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
+const roomsOf=(name)=>(saved&&saved.nets.find((n)=>n.name===name)||{}).rooms||null;
+const tgText=(t,net)=>roomsOf(net)&&t!=="4000"?"Room "+t.padStart(roomsOf(net).digits,"0"):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
 const placeText=(p)=>p&&p.tg?tgText(p.tg,p.net)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
 const plain=(v)=>v.replace(/[^0-9#]/g,"").replace(/#(?=.)/g,"");
 const digits=(i)=>{$(i).addEventListener("input",()=>{$(i).value=plain($(i).value);});};
@@ -9903,21 +10124,21 @@ function slot(name,rows,i,more){
   const f=rows[i],k=name+" favorite "+(i+1),d=el("div","slot"),n=el("input","n"),t=el("input","t");
   const up=icon("up","Move "+k+" up","",()=>{[rows[i-1],rows[i]]=[rows[i],rows[i-1]];redraw(name,i-1,".btn");}),off=icon("drop","Clear "+k," red",()=>{rows.splice(i,1);rows.push(blankRow());redraw(name,i,".red");});
   const mark=()=>{const on=written(f);up.disabled=!i||!on;d.classList.toggle("blank",!on);d.classList.toggle("new",on&&!savedOn(name).some((x)=>x.num===f.num&&x.label===f.label.trim()));more.hidden=!rows.every(written);};
-  for(const [x,key,hint,size,say] of [[n,"label","Name",40,", name"],[t,"num",name===saved.ysf?"Room":"TG",9,name===saved.ysf?", room number":", talkgroup number"]]){
+  for(const [x,key,hint,size,say] of [[n,"label","Name",40,", name"],[t,"num",roomsOf(name)?"Room":"TG",9,roomsOf(name)?", room number":", talkgroup number"]]){
     x.value=f[key];x.placeholder=hint;x.maxLength=size;x.autocomplete="off";x.setAttribute("aria-label",k+say);
     x.addEventListener("input",()=>{if(key==="num")x.value=plain(x.value);f[key]=x.value;mark();editNote();if(status)drawNets(status);});}
   t.inputMode="numeric";d.append(el("span","",String(i+1)),n,t,up,off);mark();return d;
 }
 function netCard(n){
-  const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small",n.ysf?n.on?"Turn off":"Turn on":"Settings"),box=el("div"),g=el("div","slots"),more=el("div","acts under"),b=el("button","btn small","10 more rows"),keepIt=el("button","btn small green","Save");
-  hide.type=set.type=b.type=keepIt.type="button";keepIt.dataset.save=n.name;hide.dataset.fold=id;hide.setAttribute("aria-controls",id);if(!n.ysf)set.dataset.net=n.name;t.id=id+"-name";box.id=id;
+  const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small",n.rooms?n.on?"Turn off":"Turn on":"Settings"),box=el("div"),g=el("div","slots"),more=el("div","acts under"),b=el("button","btn small","10 more rows"),keepIt=el("button","btn small green","Save");
+  hide.type=set.type=b.type=keepIt.type="button";keepIt.dataset.save=n.name;hide.dataset.fold=id;hide.setAttribute("aria-controls",id);if(!n.rooms)set.dataset.net=n.name;t.id=id+"-name";box.id=id;
   for(const x of [hide,set,b,keepIt])x.setAttribute("aria-describedby",t.id);
   keepIt.addEventListener("click",()=>saveFavs(keepIt));
-  set.addEventListener("click",()=>{if(n.ysf){ysfSwitch(set,n);return;}if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$(n.has_password?"nnet":"nword").focus();});
+  set.addEventListener("click",()=>{if(n.rooms){bridgeSwitch(set,n);return;}if(netOpen&&editing===n.name){closeNet();return;}openNet(n);$("nform").scrollIntoView({block:"nearest"});$(n.has_password?"nnet":"nword").focus();});
   b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
-  g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.ysf&&n.on)box.append($("rfind"));box.append(g);
-  if(n.ysf){const num=(savedOn(n.name)[0]||{num:"52"}).num;box.append(el("p","hint under","These are YSF (Fusion) rooms, heard on your DMR handheld. Type the room's number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+", and "+n.prefix+"000000 leaves the room."));}
+  g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.rooms&&n.on)box.append(finder(n).box);box.append(g);
+  if(n.rooms){const num=(savedOn(n.name)[0]||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. Type the room's number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":own.listed?" The rooms see your NXDN ID, "+own.id+".":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")));}
   else if(n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
 }
@@ -9927,21 +10148,33 @@ function placeForm(){
   for(const b of document.querySelectorAll("[data-net]"))b.setAttribute("aria-expanded",String(!!c&&b.dataset.net===editing));
 }
 function drawCards(){
-  $("ncard").append($("nform"));$("rpark").append($("rfind"));
+  $("ncard").append($("nform"));
   for(const n of saved.nets)if(_edCollapsed[sectionOf(n.name)]===undefined)_edCollapsed[sectionOf(n.name)]=true;
   put($("nets"),saved.nets.length?saved.nets.map(netCard):[el("p","hint","No networks yet.")]);
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
 function showLists(){hotLine();keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
 async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
-function ysfSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
-async function findRooms(){
-  const q=$("rq").value.trim(),note=(t)=>{$("rnote").textContent=t;};
-  if(!saved.rooms||!q){put($("rlist"),[]);note(saved.rooms?saved.rooms.toLocaleString("en-US")+" rooms. Type a name, a number, or a country such as US.":"The room list comes when you press in the box.");return;}
-  let d;try{d=await api("/api/rooms?q="+encodeURIComponent(q));}catch(e){note(e.message);return;}
-  if(q!==$("rq").value.trim())return;
+function bridgeSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
+const finders={};
+function finder(n){
+  if(!finders[n.name]){
+    const f=finders[n.name]={name:n.name,box:el("div","rfind"),q:el("input"),note:el("p","hint"),list:el("div","rlist")},l=el("label","","Find a room"),id="rq-"+n.rooms.mode;
+    l.htmlFor=f.q.id=id;f.note.id=id+"-note";f.q.setAttribute("aria-describedby",f.note.id);f.note.setAttribute("role","status");
+    Object.assign(f.q,{maxLength:40,placeholder:"Name, number or country",autocomplete:"off",autocapitalize:"none",spellcheck:false});
+    f.q.addEventListener("focus",()=>want(roomsOf(f.name).list));f.q.addEventListener("input",()=>{clearTimeout(f.timer);f.timer=setTimeout(()=>find(f),300);});
+    f.box.append(l,f.q,f.note,f.list);
+  }
+  return finders[n.name];
+}
+const findRooms=()=>Promise.all(Object.values(finders).map(find));
+async function find(f){
+  const q=f.q.value.trim(),r=roomsOf(f.name),note=(t)=>{f.note.textContent=t;};
+  if(!r.count||!q){put(f.list,[]);note(r.count?r.count.toLocaleString("en-US")+" rooms. Type a name, a number, or a country such as US.":"The room list comes when you press in the box.");return;}
+  let d;try{d=await api("/api/rooms?net="+encodeURIComponent(f.name)+"&q="+encodeURIComponent(q));}catch(e){note(e.message);return;}
+  if(q!==f.q.value.trim())return;
   note(!d.found?"No room matches.":d.found>d.rooms.length?"The first "+d.rooms.length+" of "+d.found+". Type more to narrow it down.":count(d.found,"room")+". Press one to add it.");
-  put($("rlist"),d.rooms.map(([num,name,about])=>{const b=el("button","fav");b.type="button";b.append(el("span","",num.padStart(5,"0")),el("span","dot"),el("b","",name+(about&&!name.endsWith(about)?", "+about:"")));b.addEventListener("click",()=>rowOn(saved.ysf,num,name));return b;}));
+  put(f.list,d.rooms.map(([num,name,about])=>{const b=el("button","fav");b.type="button";b.append(el("span","",num.padStart(r.digits,"0")),el("span","dot"),el("b","",name+(about&&!name.endsWith(about)?", "+about:"")));b.addEventListener("click",()=>rowOn(f.name,num,name.slice(0,40).trim()));return b;}));
 }
 function rowOn(name,num,label){
   const r=drafts[name];let i=r.findIndex((x)=>x.num===num);const had=i>=0;
@@ -9956,16 +10189,16 @@ const mates=()=>{const at=serverOf($("naddr").value);return saved.nets.filter((x
 const forTgif=(with_)=>[$("nname").value].concat(with_.map((x)=>x.name)).some((x)=>/^\s*tgif/i.test(x))||/(^|\.)tgif\.network(:|$)/i.test($("naddr").value.trim());
 function fillPre(open){
   const n=saved.nets.find((x)=>x.name===editing),with_=mates(),stays=n&&serverOf(n.address)===serverOf($("naddr").value),was=Number($("npre").value);
-  const used=saved.nets.filter((x)=>x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),kept=saved.kept,tgif=forTgif(with_),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>!used.includes(p)&&p!==kept.ysf&&(p!==kept.tgif||tgif));
+  const used=saved.nets.filter((x)=>x.name!==editing&&!with_.includes(x)).map((x)=>x.prefix),kept=saved.kept.filter(([p])=>p!==saved.tgif).map(([p])=>p),tgif=forTgif(with_),free=with_.length&&!stays?[with_[0].prefix]:[0,1,2,3,4,5,6,7,8,9].filter((p)=>n&&p===n.prefix&&p!==saved.tgif||!used.includes(p)&&!kept.includes(p)&&(p!==saved.tgif||tgif));
   fill($("npre"),free.map((p)=>[p,p?String(p):"None"]));
-  $("npre").value=[open||!free.includes(was)||(tgif&&!n&&was&&was===saved.prefix)?null:was,n?n.prefix:null,tgif&&saved.prefix?kept.tgif:null,saved.prefix,free[0]].find((p)=>p!==null&&free.includes(p));
+  $("npre").value=[open||!free.includes(was)||(tgif&&!n&&was&&was===saved.prefix)?null:was,n?n.prefix:null,tgif&&saved.prefix?saved.tgif:null,saved.prefix,free[0]].find((p)=>p!==null&&free.includes(p));
   preNote();
 }
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";
   const w=mates().map((x)=>x.name);if(w.length)$("prenote").textContent+=" "+w.join(" and ")+(w.length>1?" are":" is")+" on the same server, so they share this prefix and one sign-in.";
-  else if(!forTgif([]))$("prenote").textContent+=" "+saved.kept.tgif+" is kept for TGIF and "+saved.kept.ysf+" for "+saved.ysf+".";}
+  else if(!forTgif([]))$("prenote").textContent+=" "+saved.kept.map(([p,who],i)=>p+(i?" for ":" is kept for ")+who).join(", ").replace(/, ([^,]*)$/," and $1")+".";}
 function wordNote(){const n=$("nname").value.trim().toLowerCase(),given=givenWord&&$("nword").value===givenWord,from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(given?(inList($("naddr").value)?"This password came with the server list.":"Most networks use this password.")+" If the network gave you your own, type that one.":n.startsWith("brandmeister")||isBm($("naddr").value)?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":forTgif([])?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
-let givenWord="",roomTimer=0;
+let givenWord="";
 const OWN="|";
 let netPick="",srvOwn=false,wanted="";
 const isBm=(a)=>serverOf(a)==="brandmeister.network";
@@ -10011,10 +10244,11 @@ function pickServer(){
   const v=$("nsrv").value,addr=$("naddr");srvOwn=v===OWN;addr.value=srvOwn?"":v;
   giveWord();netForm();if(srvOwn)addr.focus();
 }
-const listHere=(name)=>name==="hosts"?!!saved.hosts.length:!!saved.rooms;
+const listNet=(list)=>saved.nets.find((n)=>n.rooms&&n.rooms.list===list);
+const listHere=(name)=>name==="hosts"?!!saved.hosts.length:!!listNet(name).rooms.count;
 function listSays(name,text,bad){
   if(name==="hosts"){const p=$("srvnote");p.textContent=text;p.className="hint"+(bad?" bad":"");p.hidden=!text;}
-  else if(text)$("rnote").textContent=text;
+  else if(text)finder(listNet(name)).note.textContent=text;
 }
 async function want(name){
   if(listHere(name)){listSays(name,"");return;}
@@ -10025,9 +10259,9 @@ async function want(name){
 async function listCame(d){
   const name=wanted;if(!name||d.busy)return;
   if(d.tone==="bad"){wanted="";listSays(name,d.said+(name==="hosts"?" Type the name and the address, or open this again to try once more.":" Press in the box to try once more."),true);return;}
-  const s=await api("/api/settings");saved.hosts=s.hosts;saved.rooms=s.rooms;
+  const s=await api("/api/settings");saved.hosts=s.hosts;for(const n of saved.nets)n.rooms=(s.nets.find((x)=>x.name===n.name)||n).rooms;
   if(!listHere(name)){want(name);return;}
-  wanted="";listSays(name,"");if(name==="rooms"){findRooms();return;}
+  wanted="";listSays(name,"");if(name!=="hosts"){findRooms();return;}
   const at=document.activeElement;if(editing&&netPick===OWN&&at!==$("nname"))netPick=netOf($("nname").value,$("naddr").value)||OWN;if(netPick===""||at!==$("nnet"))drawName();if(at!==$("naddr")&&at!==$("nsrv"))drawServer();
 }
 function openNet(n){
@@ -10133,8 +10367,8 @@ function drawFile(f){
 let idTimer=0,idDaily=null;
 function drawIds(d){
   clearTimeout(idTimer);
-  facts($("idfacts"),[["User IDs",d.count?d.count.toLocaleString("en-US"):"No list yet",d.count?"ok":"off"],["Servers",d.hosts?String(d.hosts):"No list yet",d.hosts?"ok":"off"]].concat(d.rooms||saved.nets.some((n)=>n.ysf&&n.on)?[["YSF rooms",d.rooms?d.rooms.toLocaleString("en-US"):"No list yet",d.rooms?"ok":"off"]]:[]).concat(d.hosts?[["Networks",d.nets.map(([n,c])=>n+" "+c).join(", "),""]]:[],[["Updated",d.at?day(d.at):"Never",d.at?"":"off"]]));
-  $("idget").disabled=d.busy;$("idget").textContent=d.busy?"Updating\u2026":d.count||d.hosts||d.rooms?"Update":"Download";$("iddrop").disabled=d.busy||!(d.count||d.hosts||d.rooms);
+  facts($("idfacts"),[["User IDs",d.count?d.count.toLocaleString("en-US"):"No list yet",d.count?"ok":"off"],["Servers",d.hosts?String(d.hosts):"No list yet",d.hosts?"ok":"off"]].concat(d.rooms.map(([mode,n])=>[mode+" rooms",n?n.toLocaleString("en-US"):"No list yet",n?"ok":"off"])).concat(d.hosts?[["Networks",d.nets.map(([n,c])=>n+" "+c).join(", "),""]]:[],[["Updated",d.at?day(d.at):"Never",d.at?"":"off"]]));
+  $("idget").disabled=d.busy;const any=d.count||d.hosts||d.rooms.some(([,n])=>n);$("idget").textContent=d.busy?"Updating\u2026":any?"Update":"Download";$("iddrop").disabled=d.busy||!any;
   if(idDaily!==d.daily){idDaily=d.daily;pickRow($("iddaily"),[[true,"Update daily"],[false,"Only when I press"]],d.daily,async(on)=>{await idAct({action:"daily",on:on});});}
   $("idbar").hidden=!d.bar;if(d.bar){$("idbar").firstChild.textContent=barText(d.bar,"radioid.net");$("idbar").querySelector("i").style.width=(d.bar.total?Math.min(100,100*d.bar.done/d.bar.total):0)+"%";}
   $("idsaid").textContent=d.busy&&!d.bar?"Reading the lists.":d.said;$("idsaid").className="hint "+d.tone;$("idsaid").hidden=!$("idsaid").textContent;
@@ -10208,7 +10442,7 @@ function drawPath(s){
   const hops=[
     stop("Your handheld",astray?"warn":c?"ok":s.lost?"warn":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":s.lost?"Signal lost":t.dial?"Last keyed there":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
-    stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(t.net===saved.ysf?"room "+t.tg.padStart(5,"0"):t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
+    stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(roomsOf(t.net)?"room "+t.tg.padStart(roomsOf(t.net).digits,"0"):t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
     stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1||t.silent?up+" of "+used.length+" networks signed in"+(t.silent?", silent until you pick a talkgroup":still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
   const names=[saved.radio.freq,"USB","Internet"];
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
@@ -10247,7 +10481,7 @@ function drawFavs(s){
   const used=s.open||s.tune.net,mark=[used,s.tune.net,s.tune.tg].join("|");
   if(sel.length&&!keying&&mark!==favNet){if((!favNet||tab!=="gateway")&&[...sel.options].some((o)=>o.value===used))sel.value=used;favNet=mark;}
   const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
-  $("tgo").disabled=!ready;drawOff();const rooms=name===saved.ysf,ask_=rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){$("tnum").placeholder=ask_;$("tnum").setAttribute("aria-label",rooms?ask_:"Talkgroup number");}
+  $("tgo").disabled=!ready;drawOff();const rooms=!!roomsOf(name),ask_=rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){$("tnum").placeholder=ask_;$("tnum").setAttribute("aria-label",rooms?ask_:"Talkgroup number");}
   if(key===favKey)return;favKey=key;
   const favs=savedOn(name),box=$("favs"),pick=t.net+" "+t.tg,top=favShown[0]===name?box.scrollTop:0,seek=favShown[0]!==name||favShown[1]!==pick;
   const free=name?Math.max(10,Math.ceil(favs.length/10)*10)-favs.length:0;
@@ -10457,8 +10691,8 @@ async function pickChannel(v){
   if(v===upChan||!await ask(v==="testing"?"Use the Testing channel?":"Use the Stable channel?",v==="testing"?"Update gets the newest version as soon as it is on GitHub. It passed the automatic tests, but it is not proven on many nodes yet.":"Update gets only versions that have been in use for a while.",v==="testing"?"Use Testing":"Use Stable"))return;
   upAct($("upcheck"),"channel",{channel:v});
 }
-const LOGS=[["radio","Radio"],["networks","Networks"],["ysf","YSF"],["page","This page"]];
-function drawLogPick(){pickRow($("logpick"),LOGS.filter(([k])=>k!=="ysf"||saved.nets.some((n)=>n.ysf&&n.on)),logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
+const logs=()=>[["radio","Radio"],["networks","Networks"],...saved.nets.filter((n)=>n.rooms&&n.on).map((n)=>[n.rooms.mode.toLowerCase(),n.rooms.mode]),["page","This page"]];
+function drawLogPick(){if(!logs().some(([k])=>k===logWhich))logWhich="radio";pickRow($("logpick"),logs(),logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
 async function loadLog(jump){try{const which=logWhich,p=$("logtext"),end=jump||p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/log?which="+which);if(which!==logWhich)return;p.textContent=d.text||"No lines yet.";p.classList.toggle("placeholder",!d.text);if(end)p.scrollTop=p.scrollHeight;}catch(e){}}
 async function tick(){
   clearTimeout(timer);
@@ -10522,8 +10756,6 @@ $("nadd").addEventListener("click",()=>{openNet(null);$("nnet").focus();});
 $("nclose").addEventListener("click",()=>{const n=editing;closeNet();(n?$(sectionOf(n)).previousElementSibling.querySelector("[data-net]"):$("nadd")).focus();});
 $("nnet").addEventListener("change",pickNet);$("nsrv").addEventListener("change",pickServer);
 $("nname").addEventListener("input",()=>{if($("naddr").hidden||!$("naddr").value)drawServer();giveWord();fillPre();wordNote();});
-$("rq").addEventListener("focus",()=>want("rooms"));
-$("rq").addEventListener("input",()=>{clearTimeout(roomTimer);roomTimer=setTimeout(findRooms,300);});
 $("naddr").addEventListener("input",()=>{srvOwn=true;giveWord();fillPre();wordNote();});$("nword").addEventListener("input",()=>wordNote());
 $("npre").addEventListener("change",preNote);
 $("nform").addEventListener("submit",(e)=>{e.preventDefault();act($("nsave"),async()=>{
@@ -10549,7 +10781,7 @@ $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/ins
   if(!p.remove.length){toast(p.message);return;}
   if(await ask("Reset the install?","It removes:\n"+listed(p.remove)+"\n\nIt keeps:\n"+listed(p.keep),"Reset","red"))job($("in-reset"),"reset");});
 const said=()=>"DMR_1701_Gateway __VERSION__, ";
-$("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+LOGS.find((x)=>x[0]===logWhich)[1]+" log\n"+$("logtext").textContent,$("logcopy")));
+$("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+logs().find((x)=>x[0]===logWhich)[1]+" log\n"+$("logtext").textContent,$("logcopy")));
 $("dmcopy").addEventListener("click",()=>copyTextToClipboard(said()+"DM-1701\n"+[...$("facts").children].map((x)=>[...x.children].map((y)=>y.textContent).join(": ")).join("\n"),$("dmcopy")));
 $("logall").addEventListener("click",async()=>{const b=$("logall");b.disabled=true;try{copyTextToClipboard((await api("/api/log?which=all")).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
