@@ -4874,10 +4874,21 @@ def keep_rooms():
     return True
 
 
+JOB_TOLD = {}
+
+
+def job_told():
+    job = job_now()
+    state = (job["started"], job["ended"], job["running"])
+    if JOB_TOLD.setdefault("state", state) != state and not job["running"] and job["started"]:
+        log_event("Hotspot programs: %s" % " ".join([job["message"] or "It ended.", job["line"]]).strip(), "info" if job["ok"] else "warn")
+    JOB_TOLD["state"] = state
+
+
 def keeper_loop():
     beat, said = 0, {}
     while True:
-        for what, check, every in (("Network in use", keep_net, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("YSF rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("YSF rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
             if beat % every:
                 continue
             try:

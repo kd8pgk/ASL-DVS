@@ -2059,6 +2059,27 @@ class Install(Base):
         runs(["update", "install", "get", "install"], choice="auto")
         self.assertEqual(self.m.job_now()["line"], "Auto: on, a download broke off.")
 
+    def test_the_page_log_says_how_an_install_ended(self):
+        told = []
+        self.m.log_event = lambda text, *_level: told.append(text)
+        self.m.job_told()
+        self.slow_line("off", drops=3)
+        self.m._pid_is_job = lambda pid: bool(pid)
+        self.m.job_save(dict(self.m._job_blank(), action="update", running=True, pid=4, started=5))
+        self.m.job_told()
+        self.assertEqual(told, [])
+        self.assertEqual(self.m.hotspot_job("rebuild"), 1)
+        self.m.job_told()
+        self.m.job_told()
+        self.assertEqual(told, ["Hotspot programs: MMDVM-Host could not be downloaded from GitHub. Check the internet connection."])
+        self.slow_line("auto", drops=1)
+        self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+        self.m.job_told()
+        self.assertEqual(told[1:], ["Hotspot programs: Finished. The hotspot programs are installed. Auto: on, a download broke off."])
+        self.m.JOB_TOLD.clear()
+        self.m.job_told()
+        self.assertEqual(len(told), 2)
+
     def test_the_slow_internet_setting(self):
         self.assertEqual((self.m.load_settings()["slow"], self.m.status_view()["install"]["slow"]), ("auto", "auto"))
         self.assertEqual(self.m.slow_set("on"), (200, "Slow internet: On."))

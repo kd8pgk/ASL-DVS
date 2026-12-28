@@ -21,6 +21,8 @@ Current file: `dmrgate_v0_15_0_20261228.py`. Newest entries first.
   says what it measured. Nothing is tested when nothing has to be downloaded.
 - **Off** is as before: each program whole, in one go.
 - The switch can be pressed while an install runs and counts from the next download on.
+- **This page log says how an install ended,** with the reason when it failed. Before, it only said that one
+  had started, and the reason was gone once the next try wrote over that step's output.
 - The page's own update (System tab) already carried on after a drop and has no switch.
 
 ## 0.14.0 (2026-12-28)
