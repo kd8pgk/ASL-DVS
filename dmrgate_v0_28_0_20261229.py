@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.27.0"
+VERSION = "0.28.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -72,6 +72,7 @@ DVS_UNITS = ("analog_bridge.service", "Analog_Bridge.service", "mmdvm_bridge.ser
              "md380-emu.service", "stfu.service", "STFU.service", "ysfgateway.service", "ysfparrot.service", "p25gateway.service",
              "nxdngateway.service", "ircddbgatewayd.service", "webproxy.service")
 BUILD_DIR = os.path.join(STATE_DIR, "build")
+SOURCE_DIR = os.path.join(STATE_DIR, "sources")
 NODE_CONF = os.environ.get("DMRGATE_NODE_CONF", "/etc/asl_dvs/asl_dvs.conf")
 NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", "/etc/asl_dvs/tls/node")
 TLS_SOURCES = ("/etc/asl_dvs/nodetalker_tls",)
@@ -148,6 +149,8 @@ M17 = SimpleNamespace(
     least=50, tells="Linked to |Linking |Link lost |Link failed |Relinking |Unlinking from |Unable to |Loaded 0 ", again="every 3 seconds")
 BRIDGES = (YSF, NXDN, P25, DSTAR, M17)
 LEVELS = (0, 3, 6, 9)
+TONES = OrderedDict([("hear_bass", "HearBass"), ("hear_treble", "HearTreble"), ("send_bass", "SendBass"), ("send_treble", "SendTreble")])
+TONE_MAX = 12
 BRIDGE_KEYS, BRIDGE_INIS, BRIDGE_UNITS = (tuple(name for bridge in BRIDGES for name in getattr(bridge, part)) for part in ("keys", "inis", "units"))
 ROOMY_MB = 900
 BM_NAME = "BrandMeister"
@@ -358,7 +361,8 @@ P25_EDITS = (
 )
 LINK_CONF = ("Conf.cpp", LEVEL_EDITS["Conf.cpp"] + (("\t::fprintf(stderr, \"CConf key:val:section == %s:%s:%d\\n\", key, value, section);\n", ""),))
 EOT_EDIT = ("\t\t\tif(tag[0U] == TAG_EOT){\n\t\t\t\tm_DMR.clear();\n\t\t\t\tm_dmrN = 0;\n\t\t\t}\n", "")
-OP25_LIBS = ("LIBS    = -lm -lpthread\nVOICE   = ../../op25/op25/gr-op25_repeater/lib\n"
+OP25_PATH = "../../op25/op25/gr-op25_repeater/lib"
+OP25_LIBS = ("LIBS    = -lm -lpthread\nVOICE   = " + OP25_PATH + "\n"
              "VOICES  = ambe.o mbelib.o p25p2_vf.o rs.o $(patsubst $(VOICE)/imbe_vocoder/%.cc,imbe_%.o,$(wildcard $(VOICE)/imbe_vocoder/*.cc))\n")
 OP25_RULES = ("MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h\n\t\t$(CXX) $(CFLAGS) -w -fno-access-control -I$(VOICE) -c -o $@ $<\n\n"
               "imbe_%.o: $(VOICE)/imbe_vocoder/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n"
@@ -1240,13 +1244,22 @@ def swap_names(text, swap):
     return text
 
 
+STAR_TONES = (
+    ("  unsigned int getVoiceLevel() const;\n", "  unsigned int getVoiceLevel() const;\n  int          getVoiceTone(unsigned int n) const;\n"),
+    ("  unsigned int m_voiceLevel;\n", "  unsigned int m_voiceLevel;\n  int          m_voiceTone[4U];\n"),
+    ("m_voiceLevel(0U),\n", "m_voiceLevel(0U),\nm_voiceTone(),\n"),
+    ("\t\t\tm_voiceLevel = (unsigned int)::atoi(value);\n", "\t\t\tm_voiceLevel = (unsigned int)::atoi(value);\n" + "".join(
+        "\t\telse if (::strcmp(key, \"%s\") == 0)\n\t\t\tm_voiceTone[%dU] = ::atoi(value);\n" % (key, n) for n, key in enumerate(TONES.values()))),
+    ("unsigned int CConf::getVoiceLevel() const\n", "int CConf::getVoiceTone(unsigned int n) const\n{\n\treturn m_voiceTone[n];\n}\n\nunsigned int CConf::getVoiceLevel() const\n"),
+)
+STAR_PITCH = ("-4.311767578125 - (2.1336e-2 * ((float)b0+0.5))", "-4.23398 - 2.20417e-2 * (float)b0")
 DSTARLINK_EDITS = (
     ("DMR2M17.cpp", (
         *CALL_EDITS,
         ("#define DStar_FRAME_PER       35U\n", "#define DStar_FRAME_PER       20U\n"),
         ("int main(int argc, char** argv)\n", DSTAR_NAMES + "int main(int argc, char** argv)\n"),
         ("\tm_dstarRef = m_conf.getDStarDstName();\n\tchar module = m_dstarRef.c_str()[m_dstarRef.find(' ')+1];\n", "\t::srand(::time(NULL));\n\tsetRepeaters(m_conf.getDStarGainAdjDb());\n"),
-        ("\tm_conv.setDStarGainAdjDb(m_conf.getDStarGainAdjDb());\n", "\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
+        ("\tm_conv.setDStarGainAdjDb(m_conf.getDStarGainAdjDb());\n", "\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n\tMBEVocoder::setTone(false, m_conf.getVoiceTone(0U), m_conf.getVoiceTone(1U));\n\tMBEVocoder::setTone(true, m_conf.getVoiceTone(2U), m_conf.getVoiceTone(3U));\n"),
         ("\tuint16_t streamid = 0;\n\tunsigned char dstar_src[10];\n\tunsigned char dstar_dst[10];\n\t\n\tmemcpy(dstar_src, m_callsign.c_str(), 9);\n\tdstar_src[9] = 0x00;\n"
          "\tencode_callsign(dstar_src);\n\t\n",
          ""),
@@ -1268,8 +1281,8 @@ DSTARLINK_EDITS = (
         ("m_dstarNetwork->writePoll();\n", "m_dstarNetwork->writePoll(\"linux_mmdvm\");\n"))),
     ("DMR2M17.h", ()),
     LINK_EDITS[1],
-    ("Conf.h", LEVEL_EDITS["Conf.h"]),
-    ("Conf.cpp", LINK_CONF[1] + (
+    ("Conf.h", tuple((old, swap_names(new, STAR_TONES)) for old, new in LEVEL_EDITS["Conf.h"])),
+    ("Conf.cpp", tuple((old, swap_names(new, STAR_TONES)) for old, new in LINK_CONF[1]) + (
         ("\"[DStar Network]\", 13U)", "\"[D-Star Network]\", 16U)"),
         ("\"GainAdjustdB\"", "\"Repeaters\""),
         ("\"DstName\"", "\"Module\""),
@@ -1289,6 +1302,16 @@ DSTARLINK_EDITS = (
         ("void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset) const\n",
          "#endif\n\nvoid CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset) const\n"))),
     ("Makefile", (*(tuple(swap_names(text, DSTAR_SWAP) for text in pair) for pair in M17_MAKE), (" codec2/codebooks.o codec2/kiss_fft.o \\\n\t\t\tcodec2/lpc.o codec2/nlp.o codec2/pack.o codec2/qbase.o codec2/quantise.o codec2/codec2.o", ""))),
+    (OP25_PATH + "/ambe.c", (
+        STAR_PITCH,
+        ("AmbePlusLtable[b0]", "AmbePlusLtable[b0 > 3 ? b0 - 4 : 0]"),
+        *(("%s ((float) 0.65 " % part, "%s ((dstar ? 0.8F : 0.65F) " % part) for part in ("c1 =", "c2 =")),
+        ("Sum43 = (((float) 0.65 ", "Sum43 = (((dstar ? 0.8F : 0.65F) "))),
+    (OP25_PATH + "/ambe_encoder.cc", (
+        STAR_PITCH,
+        *(("%sif (dstar)\n%s\tL = (int) AmbePlusLtable[b[0]];\n" % (part, tabs), "%sif (dstar)\n%s\tL = (int) AmbePlusLtable[b[0] > 3 ? b[0] - 4 : 0];\n" % (part, tabs)) for part, tabs in (("\tint L;\n\t", "\t"), ("\t\t", "\t\t"))),
+        ("lsa[i1] - 0.65 ", "lsa[i1] - (dstar ? 0.8F : 0.65F) "),
+        ("- 0.65 * kl_frac ", "- (dstar ? 0.8F : 0.65F) * kl_frac "))),
 )
 DSTAR_VOICE = OrderedDict([
     ("DStarNetwork.h", """#ifndef	DStarNetwork_H
@@ -1454,7 +1477,8 @@ void CDStarNetwork::close()
 	LogInfo("Closing D-Star network connection");
 }
 """),
-    ("MBEVocoder.h", VOICE_H[0] + """	void toDStar(uint8_t* out, const uint8_t* ambe);
+    ("MBEVocoder.h", VOICE_H[0] + """	static void setTone(bool sent, int bass, int treble);
+	void toDStar(uint8_t* out, const uint8_t* ambe);
 	void toDMR(uint8_t* ambe, const uint8_t* in);
 """ + VOICE_H[1]),
     ("MBEVocoder.cpp", """#include <cmath>
@@ -1469,6 +1493,8 @@ void CDStarNetwork::close()
 static const float BASE_LEVEL = 8.0F;
 static const float TURN = 6.2831853F;
 static const int PITCHES = sizeof(b0_lookup) / sizeof(b0_lookup[0]);
+static const float LOW = 500.0F * TURN / 8000.0F, HIGH = 2000.0F * TURN / 8000.0F;
+static float tones[2][2];
 """ + VOICE_BITS + """""" + VOICE_WITHIN + """""" + VOICE_STATE + """struct Reader : State {
 	const mbe_parms& turn(const int* b, bool star, bool lost)
 	{
@@ -1501,7 +1527,7 @@ struct Writer : State {
 			at++;
 		num = b0_lookup[at];
 
-		int count = int(star ? AmbePlusLtable[num] : AmbeLtable[num]);
+		int count = int(star ? AmbePlusLtable[num > 3 ? num - 4 : 0] : AmbeLtable[num]);
 		float w0 = pitchOf(num);
 		p->ref_pitch = Word16((at + 159) << 5);
 		p->num_harms = count;
@@ -1510,25 +1536,46 @@ struct Writer : State {
 			float where = ::fminf(::fmaxf(n * w0 / from.w0, 1.0F), from.L);
 			int low = int(where), high = low < from.L ? low + 1 : low;
 			float size = ::expf((1.0F - where + low) * ::logf(from.Ml[low] + 0.01F) + (where - low) * ::logf(from.Ml[high] + 0.01F));
-			p->sa[n - 1] = Word16(::fminf(::fmaxf(size * voiceLevel * ::sqrtf(w0 / from.w0), 1.0F), 32000.0F));
+			p->sa[n - 1] = Word16(::fminf(::fmaxf(size * (star ? voiceLevel : BASE_LEVEL) * toned(n * w0) * ::sqrtf(w0 / from.w0), 1.0F), 32000.0F));
 		}
-		for (int k = 0; k < p->num_bands; k++) {
-			int first = 3 * k + 1, last = k == p->num_bands - 1 ? count : 3 * k + 3;
-			float yes = 0.0F, no = 0.0F;
-			for (int n = first; n <= last; n++)
-				(from.Vl[within(int(n * w0 / from.w0 + 0.5F), 1, from.L)] ? yes : no) += float(p->sa[n - 1]) * p->sa[n - 1];
-			for (int n = first; n <= last; n++)
-				p->v_uv_dsn[n - 1] = yes > no;
+		int pick = 0;
+		float least = 0.0F;
+		for (int n = 0; n < (star ? 16 : 17); n++) {
+			float wrong = 0.0F;
+			for (int l = 1; l <= count; l++) {
+				if (voiced(n, l * w0) != (from.Vl[within(int(l * w0 / from.w0 + 0.5F), 1, from.L)] != 0))
+					wrong += float(p->sa[l - 1]) * p->sa[l - 1];
+			}
+			if (n == 0 || wrong < least) {
+				least = wrong;
+				pick = n;
+			}
 		}
+		for (int l = 1; l <= count; l++)
+			p->v_uv_dsn[l - 1] = voiced(pick, l * w0);
 
 		mbe_parms was = prev;
 		encode_ambe(p, b, &cur, &prev, &errors, star, 3.0F + (star ? 0.5F * prev.gamma : 0.0F));
+		b[1] = pick;
+		prev = was;
 		if (star) {
 			b[8] &= ~1;
-			prev = was;
 			mbe_dequantizeAmbe2400Parms(&cur, &prev, &errors, b);
-			mbe_moveMbeParms(&cur, &prev);
-		}
+		} else
+			mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b);
+		mbe_moveMbeParms(&cur, &prev);
+	}
+
+	float toned(float w) const
+	{
+		float low = ::powf(w / LOW, 4.0F), high = ::powf(w / HIGH, 4.0F);
+		return ::powf(10.0F, (tones[star][0] / (1.0F + low) + tones[star][1] * high / (1.0F + high)) / 20.0F);
+	}
+
+	bool voiced(int n, float w) const
+	{
+		int at = within(int(16.0F * w / TURN), 0, 7);
+		return (star ? AmbePlusVuv[n][at] : AmbeVuv[n][at]) != 0;
 	}
 
 	bool star;
@@ -1544,7 +1591,13 @@ struct MBEVocoder::Parts {
 	p25p2_vf frame;
 };
 
-""" + VOICE_ENDS + """void MBEVocoder::toDStar(uint8_t* out, const uint8_t* ambe)
+""" + VOICE_ENDS + """void MBEVocoder::setTone(bool sent, int bass, int treble)
+{
+	tones[sent][0] = float(bass);
+	tones[sent][1] = float(treble);
+}
+
+void MBEVocoder::toDStar(uint8_t* out, const uint8_t* ambe)
 {
 	int b[9];
 	for (int k = 0; k < 9; k++) {
@@ -1792,7 +1845,7 @@ PROGRAMS = OrderedDict([
                    "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2M17",
                    "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
                    "edits": DSTARLINK_EDITS, "files": DSTAR_VOICE, "parts": (OP25,), "swap": DSTAR_SWAP,
-                   "fix": "it is made from DMR2M17 and speaks D-Star in place of M17, and the voice is carried across without turning it into sound"}),
+                   "fix": "it is made from DMR2M17 and speaks D-Star in place of M17, and the voice is carried across without turning it into sound, with the pitch and tone rules that D-Star voice chips use"}),
     ("m17", {"name": "M17Gateway", "url": "https://github.com/g4klx/M17Gateway.git",
              "commit": "c72b989248b14005215469aa24eccc120b46efaa",
              "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -DHAVE_LOG_H -pthread", "LDFLAGS="),
@@ -1825,6 +1878,9 @@ STEPS = OrderedDict([
     ("boot", ("Start at boot", "Both services on")),
 ])
 BUILD_FREE_MB = 500
+RAM_DIR = "/dev/shm"
+RAM_BUILD_MB = 1500
+RAM_FREE_MB = 300
 BUILD_STALL_SEC = 900
 RETRY_SEC = 10
 SLOW_CHOICES = ("auto", "on", "off")
@@ -3347,7 +3403,7 @@ def default_settings():
             "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), bridge_net(YSF), *[bridge_net(bridge, False) for bridge in BRIDGES[1:]]],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": [], "open": "", "node_skip": [], "edits": [], "repeaters": [], "ids_daily": True, "slow": "auto", "levels": {bridge.name: 0 for bridge in BRIDGES if bridge.level}}
+            "tunes": [], "open": "", "node_skip": [], "edits": [], "repeaters": [], "ids_daily": True, "slow": "auto", "levels": {bridge.name: 0 for bridge in BRIDGES if bridge.level}, "tone": dict.fromkeys(TONES, 0)}
 
 
 def _text(value, limit=200):
@@ -3729,6 +3785,12 @@ def ini_value(value):
     return isinstance(value, str) and len(value) <= 200 and value.isprintable() and value == value.strip()
 
 
+def check_tone(raw):
+    if not isinstance(raw, dict) or not all(type(raw.get(key, 0)) is int and -TONE_MAX <= raw.get(key, 0) <= TONE_MAX for key in TONES):
+        raise SettingsError("Bass and treble go from -%d to +%d dB." % (TONE_MAX, TONE_MAX))
+    return {key: raw.get(key, 0) for key in TONES}
+
+
 def clean_edit(raw):
     row = {key: raw.get(key) for key in ("file", "part", "key", "was", "now")} if isinstance(raw, dict) else dict.fromkeys(("file", "part", "key", "was", "now"))
     if (row["file"] not in (HOST_INI, NET_INI, *BRIDGE_INIS) or not isinstance(row["part"], str) or not INI_PART.fullmatch(row["part"]) or
@@ -3803,6 +3865,10 @@ def clean_parts(raw, out, say):
             out["levels"][name] = _choice(levels[name], LEVELS, "the voice level")
         except SettingsError as exc:
             say("levels.%s" % name, exc, "left at 0")
+    try:
+        out["tone"] = check_tone(raw.get("tone", {}))
+    except SettingsError as exc:
+        say("tone", exc, "left at 0")
     skip = raw.get("node_skip")
     out["node_skip"] = [name for name in (_text(item, 24) for item in skip[:50]) if name] if isinstance(skip, list) else []
     return out
@@ -4225,8 +4291,9 @@ def id_part(head, key, path):
 
 def dmr_part(settings, bridge, *more):
     level = settings["levels"].get(bridge.name)
+    tone = [(TONES[key], value) for key, value in settings["tone"].items() if value and bridge is DSTAR]
     return ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", bridge.back), ("LocalAddress", "127.0.0.1"),
-                            ("LocalPort", bridge.udp), *more, ("Debug", 0)] + ([(bridge.level, level)] if level else []))
+                            ("LocalPort", bridge.udp), *more, ("Debug", 0)] + ([(bridge.level, level)] if level else []) + tone)
 
 
 def ysf_sections(settings):
@@ -5691,6 +5758,8 @@ class Job:
         self.log = None
         self.shown = None
         self.careful = None
+        self.checked = set()
+        self.build = BUILD_DIR
         self.progress("")
         self.save()
 
@@ -5757,7 +5826,7 @@ class Job:
     def setup(self, cmd, builder):
         env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", GIT_TERMINAL_PROMPT="0", LC_ALL="C.UTF-8")
         if builder:
-            env["HOME"] = BUILD_DIR
+            env["HOME"] = self.build
             if os.geteuid() == 0:
                 who = pwd.getpwnam("nobody")
                 cmd = ["setpriv", "--reuid=%d" % who.pw_uid, "--regid=%d" % who.pw_gid, "--clear-groups", *cmd]
@@ -5948,7 +6017,7 @@ def edit_source(job, prog, src):
             raise JobError("%s can't be built: %s." % (prog["name"], exc))
         job.say("%s is built as it is (%s). %s" % (prog["name"], exc, prog["lack"]))
         return
-    job.say("Changed %s: %s." % (_spell([*texts]), prog["fix"]))
+    job.say("Changed %s: %s." % (_spell([name.rsplit("/", 1)[-1] if name.startswith("../") else name for name in texts]), prog["fix"]))
 
 
 def put_program(made, path, owner):
@@ -5963,32 +6032,40 @@ def put_program(made, path, owner):
     os.replace(path + ".new", path)
 
 
-def source_new(job, prog, src):
+def source_kept(prog):
+    return os.path.join(SOURCE_DIR, os.path.basename(prog["url"]))
+
+
+def source_open(job, prog, src):
+    kept = source_kept(prog)
+    if os.path.isdir(kept) and kept not in job.checked:
+        job.run(["find", kept, "(", "-name", "*.lock", "-o", "-name", "tmp_*", ")", "-type", "f", "-delete"], builder=True)
+        packs = sorted(glob.glob(os.path.join(glob.escape(kept), "objects", "pack", "*.idx")))
+        bad = packs and job.run(["git", "--git-dir=" + kept, "verify-pack", *packs], builder=True) != 0
+        if bad:
+            job.say("The kept source code of %s is damaged. It is downloaded again." % prog["name"])
+        if bad or not packs:
+            shutil.rmtree(kept, ignore_errors=True)
     shutil.rmtree(src, ignore_errors=True)
-    for cmd in (["git", "init", "-q", src], ["git", "-C", src, "remote", "add", "origin", prog["url"]]):
+    for cmd in (["git", "init", "-q", "--separate-git-dir", kept, src], ["git", "-C", src, "config", "remote.origin.url", prog["url"]]):
         if job.run(cmd, builder=True) != 0:
-            raise JobError("git could not make the build folder.")
+            raise Refused("git could not make the build folder.")
+    job.checked.add(kept)
 
 
 def source_whole(job, prog, src):
-    source_new(job, prog, src)
     for tries in range(3):
-        if job.run(["git", "-C", src, "-c", "http.lowSpeedLimit=500", "-c", "http.lowSpeedTime=90", "fetch", "--progress", "--depth", "1",
-                    "origin", prog["commit"] or "HEAD"], builder=True, timeout=1800, meter=GitProgress()) == 0:
-            job.run(["git", "-C", src, "checkout", "-q", "FETCH_HEAD"], builder=True)
+        if job.run(["git", "-C", src, "-c", "http.lowSpeedLimit=500", "-c", "http.lowSpeedTime=90", "-c", "fetch.unpackLimit=1", "fetch", "--progress", "--no-filter",
+                    "--depth", "1", "origin", prog["commit"]], builder=True, timeout=1800, meter=GitProgress()) == 0:
             return True
         if not REFUSED_RE.search(job.said()) and job.broke():
-            shutil.rmtree(src, ignore_errors=True)
             return False
         time.sleep(RETRY_SEC * tries)
     raise JobError("%s could not be downloaded from GitHub. Check the internet connection." % prog["name"])
 
 
 def source_pieces(job, prog, src):
-    if os.path.isdir(os.path.join(src, ".git")):
-        job.say("Carrying on with what is already here.")
-    else:
-        source_new(job, prog, src)
+    source_open(job, prog, src)
     git, commit, folder = ["git", "-C", src, *SLOW_GIT], prog["commit"], prog.get("folder", "")
 
     def get(meter, *what):
@@ -6000,7 +6077,7 @@ def source_pieces(job, prog, src):
         code, out, _why_ = job.read([*git, "rev-list", "--objects", "--missing=print", "--no-object-names", commit], builder=True)
         gone = {line[1:] for line in out.splitlines() if line.startswith("?")}
         return None if code or commit in gone else gone
-    if lacking() is None:
+    if lacking() is None and (job.slow() or not source_whole(job, prog, src)):
         get(GitProgress(), "--depth", "1", "origin", commit)
     code, out, why = job.read([*git, "ls-tree", "-r", "-z", commit, "--", folder or "."], builder=True)
     files = {name: line.split()[2] for line, _tab, name in (row.partition("\t") for row in out.split("\0") if row) if re.search(prog.get("only", SOURCE_RE), name)}
@@ -6009,23 +6086,21 @@ def source_pieces(job, prog, src):
         raise Refused(why.strip() or "git could not read the download.")
     need = [blob for blob in dict.fromkeys(files.values()) if blob in lack]
     total = len(set(files.values()))
-    job.say("%s needs %d files, %d are here. The rest comes in groups of %d." % (prog["name"], total, total - len(need), SLOW_GROUP))
+    job.say("%s needs %d files, %s." % (prog["name"], total, "%d are here. The rest comes in groups of %d" % (total - len(need), SLOW_GROUP) if need else "all are here"))
     for at in range(0, len(need), SLOW_GROUP):
         group = need[at:at + SLOW_GROUP]
         get(FilesProgress(total - len(need) + at, len(group), total), "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "origin", *group)
-    for cmd in (["update-ref", "--no-deref", "HEAD", commit], ["read-tree", commit], ["clean", "-qfdx"], ["checkout-index", "-f", "--", *files]):
+    for cmd in (["update-ref", "--no-deref", "HEAD", commit], ["update-ref", "refs/kept/source", commit], ["read-tree", commit], ["checkout-index", "-f", "--", *files]):
         if job.run([*git[:3], *cmd], builder=True) != 0:
             raise Refused("git could not put the files in place.")
 
 
 def source_get(job, prog, src):
-    if not (prog["commit"] and job.slow()) and source_whole(job, prog, src):
-        return
     try:
         source_pieces(job, prog, src)
     except Refused as exc:
         job.say("%s Starting %s again." % (exc, prog["name"]))
-        shutil.rmtree(src, ignore_errors=True)
+        shutil.rmtree(source_kept(prog), ignore_errors=True)
         try:
             source_pieces(job, prog, src)
         except Refused:
@@ -6033,10 +6108,10 @@ def source_get(job, prog, src):
 
 
 def source_ready(job, prog):
-    src = os.path.join(BUILD_DIR, prog["name"])
+    src = os.path.join(job.build, prog["name"])
     source_get(job, prog, src)
     commit = job.read(["git", "-C", src, "rev-parse", "HEAD"], builder=True)[1].strip()
-    if not re.match(r"^[0-9a-f]{40}$", commit) or (prog["commit"] and commit != prog["commit"]):
+    if commit != prog["commit"]:
         raise JobError("The download of %s is not the version that was asked for." % prog["name"])
     return src, commit
 
@@ -6049,9 +6124,9 @@ def step_build(job, key):
     root = os.geteuid() == 0
     who = pwd.getpwnam("nobody") if root else pwd.getpwuid(os.geteuid())
     owner = ["-o", str(who.pw_uid), "-g", str(who.pw_gid)] if root else []
-    if job.run(["install", "-d", "-m", "700", *owner, BUILD_DIR]) != 0:
+    if job.run(["install", "-d", "-m", "700", *owner, job.build, SOURCE_DIR]) != 0:
         raise JobError("The build folder could not be made.")
-    free = os.statvfs(BUILD_DIR)
+    free = os.statvfs(SOURCE_DIR)
     if free.f_bavail * free.f_frsize < BUILD_FREE_MB * 1048576:
         raise JobError("Building needs %d MB free on the SD card." % BUILD_FREE_MB)
     src, commit = source_ready(job, prog)
@@ -6109,6 +6184,20 @@ def step_boot(job):
         raise JobError("The hotspot could not be started: " + bad)
 
 
+def build_place(job):
+    builder = pwd.getpwnam("nobody").pw_uid if os.geteuid() == 0 else os.geteuid()
+    for path in glob.glob(os.path.join(glob.escape(RAM_DIR), "dmrgate-build-*")):
+        if os.lstat(path).st_uid in (os.geteuid(), builder):
+            shutil.rmtree(path, ignore_errors=True)
+    try:
+        room = os.statvfs(RAM_DIR)
+        if _hc_meminfo().get("MemAvailable", 0) >= RAM_BUILD_MB and room.f_bavail * room.f_frsize >= RAM_FREE_MB * 1048576 and not room.f_flag & os.ST_NOEXEC:
+            job.build = tempfile.mkdtemp(prefix="dmrgate-build-", dir=RAM_DIR)
+            job.say("The programs are built in memory, to spare the SD card.")
+    except OSError:
+        pass
+
+
 def hotspot_job(action):
     if os.geteuid() != 0 and UNIT_DIR == _SYSTEMD_UNIT_DIR:
         print("Error: this needs root. Run with sudo.")
@@ -6127,6 +6216,7 @@ def hotspot_job(action):
         radio = find_radio()
         job.mark("radio", "ok" if radio else "wait")
         job.say("Radio: %s" % (radio["port"] if radio else "not found. It can be plugged in later."))
+        build_place(job)
         for key in ("tools", *keys_wanted(load_settings()), "boot"):
             job.begin(key)
             if key in PROGRAMS:
@@ -6148,12 +6238,14 @@ def hotspot_job(action):
         job.finish(False, "It failed: %s: %s" % (type(exc).__name__, exc))
         return 1
     finally:
+        if job.build != BUILD_DIR:
+            shutil.rmtree(job.build, ignore_errors=True)
         job.close()
 
 
 def hotspot_pieces():
     return (our_units(HOTSPOT_UNITS + BRIDGE_UNITS),
-            [path for path in (PROGRAM_DIR, BUILD_DIR) if os.path.isdir(path)],
+            [path for path in (PROGRAM_DIR, BUILD_DIR, SOURCE_DIR) if os.path.isdir(path)],
             [path for path in hotspot_files() if os.path.exists(path)])
 
 
@@ -6185,7 +6277,7 @@ def reset_plan():
     keep = ["Your settings, networks and favorites", "The Debian packages"]
     if hotspot_complete():
         ours, files = [], []
-        folders = [path for path in folders if path == BUILD_DIR] + bridge_half()
+        folders = [path for path in folders if path != PROGRAM_DIR] + bridge_half()
         keep.insert(0, "The installed programs and their services")
     gone = [os.path.join(UNIT_DIR, name) for name in ours] + folders + files
     if not hotspot_complete() and units_kept(DVSWITCH):
@@ -6195,9 +6287,9 @@ def reset_plan():
 
 def hotspot_reset(job):
     if hotspot_complete():
-        if os.path.isdir(BUILD_DIR):
-            shutil.rmtree(BUILD_DIR)
-            job.say("Removed %s" % BUILD_DIR)
+        for path in filter(os.path.isdir, (BUILD_DIR, SOURCE_DIR)):
+            shutil.rmtree(path)
+            job.say("Removed %s" % path)
         for path in drop_files(bridge_half()):
             job.say("Removed %s" % path)
         job.say("The installed programs were left alone.")
@@ -6814,7 +6906,19 @@ def bridge_level(bridge, level):
     level = _choice(level, LEVELS, "the voice level")
     change_settings(lambda new: new["levels"].update({bridge.name: level}))
     log_event("%s: voice level %s" % (bridge.name, "+%d dB" % level if level else "as it comes"))
-    settings, said = settings_now(), "Your voice goes to the %s rooms %s." % (bridge.mode, "%d dB louder" % level if level else "as it comes")
+    return bridge_voice(bridge, "Your voice goes to the %s rooms %s." % (bridge.mode, "%d dB louder" % level if level else "as it comes"))
+
+
+def star_tone(tone):
+    tone = check_tone(tone)
+    change_settings(lambda new: new.update(tone=tone))
+    text = ", ".join("%s %+d dB" % (key.replace("_", " "), value) for key, value in tone.items() if value) or "as it comes"
+    log_event("%s: tone %s" % (DSTAR.name, text))
+    return bridge_voice(DSTAR, "Bass and treble are saved." if any(tone.values()) else "Bass and treble are back at 0.")
+
+
+def bridge_voice(bridge, said):
+    settings = settings_now()
     if not settings_missing(settings) and hotspot_complete() and bridge_used(settings, bridge):
         with HOTSPOT_LOCK:
             write_bridge_files(settings, bridge)
@@ -6906,6 +7010,8 @@ def save_net(body):
             raise SettingsError("%s is turned on and off on its own card." % was)
         if bridge_named(was).level and "level" in body["net"]:
             return bridge_level(bridge_named(was), body["net"]["level"])
+        if bridge_named(was) is DSTAR and "tone" in body["net"]:
+            return star_tone(body["net"]["tone"])
         if bridge_named(was) is DSTAR and "repeater" in body["net"]:
             return save_repeater(body["net"]["repeater"])
         return bridge_switch(bridge_named(was), body["net"].get("on"))
@@ -11373,7 +11479,7 @@ def rooms_json(settings, bridge):
 def rooms_about(settings, bridge):
     if not bridge:
         return None
-    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "names": bool(bridge.words), "own": nx_own(settings["radio"]) if bridge is NXDN else None, "repeaters": settings["repeaters"] if bridge is DSTAR else None, "level": settings["levels"].get(bridge.name)}
+    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "names": bool(bridge.words), "own": nx_own(settings["radio"]) if bridge is NXDN else None, "repeaters": settings["repeaters"] if bridge is DSTAR else None, "tone": settings["tone"] if bridge is DSTAR else None, "level": settings["levels"].get(bridge.name)}
 
 
 def room_name(radio, key):
@@ -12108,7 +12214,7 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .svc .acts{flex-wrap:nowrap}.svc .acts .btn{flex:1 1 auto}
 .svc b{display:block}.svc small{font-size:13px;color:var(--soft)}
 #osvcs .svc{grid-template-columns:minmax(150px,1.4fr) minmax(150px,1.6fr) auto}
-#tsrows{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:center}#tsrows label{margin:0}
+#tsrows,.tone>div{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:center}#tsrows label,.tone label{margin:0}.tone{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 28px}.tone h3{grid-column:1/-1;margin:0;font-weight:700}.toneset .acts{margin-top:10px}
 .sl{display:flex;align-items:center;gap:10px;min-width:0}.sl input[type=range]{flex:1;min-width:0;min-height:44px;padding:0;border:0;background:none;accent-color:var(--amber)}.sl output{flex:0 0 4em;text-align:right;color:var(--soft);font-variant-numeric:tabular-nums}
 .switch{position:relative;width:60px;height:32px;padding:0;margin:6px 0;border:1px solid var(--border2);border-radius:16px;background:var(--surface2);cursor:pointer;transition:background .15s,border-color .15s}
 .switch i{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:var(--soft);transition:left .15s,background .15s}
@@ -12592,6 +12698,7 @@ function netCard(n){
   g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.rooms&&n.on)box.append(finder(n).box);box.append(g);
   if(n.rooms){const num=(saved.favs.find((f)=>f.net===n.name)||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. "+(n.rooms.names?"Type the reflector's name and pick its module, "+named(num,n.name).replace(" "," and Mod-")+". Each module is a room of its own, and you are in one at a time"+(n.rooms.mode==="D-Star"?". REF reflectors only take call signs that are registered for D-Star. A repeater works the same way once it is under Repeaters below":""):"Type the room's number, "+named(num,n.name))+". On the handheld it is "+(n.prefix*1e6+Number(num))+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
   if(n.rooms&&n.on&&n.rooms.level!==null)box.append(levelBox(n));
+  if(n.rooms&&n.on&&n.rooms.tone)box.append(toneBox(n));
   if(n.rooms&&n.on&&n.rooms.repeaters)box.append(repeaterBox(n));
   if(!n.rooms&&n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
@@ -12615,6 +12722,26 @@ function levelBox(n){
   l.id=id;h.id=id+"-note";h.style.marginTop="6px";p.setAttribute("role","group");p.setAttribute("aria-labelledby",l.id);p.setAttribute("aria-describedby",h.id);
   const draw=()=>pickRow(p,[[0,"As it comes"],[3,"+3 dB"],[6,"+6 dB"],[9,"+9 dB"]],n.rooms.level,(v)=>{if(v!==n.rooms.level)act(p,async()=>{const r=await api("/api/net",{action:"save",was:n.name,net:{level:v}}),had=p.contains(document.activeElement);n.rooms.level=v;draw();if(had)p.querySelector("[aria-pressed=true]").focus({preventScroll:true});return r;});});
   draw();d.append(l,p,h);return d;
+}
+const dB=(v)=>(v>0?"+":"")+v+" dB";
+function toneBox(n){
+  const d=el("div","under toneset"),rows=el("div","tone"),acts=el("div","acts"),zero=el("button","btn small","Back to 0"),h=el("p","hint","At 0 the tone is that of a D-Star voice chip. More bass helps when a voice is thin or tinny, less treble when it is harsh. ECHO goes both ways, so it plays all four."),all=[];
+  let wait=0,saving=false,again=false;
+  const show=(want)=>{for(const [key,i,o] of all){if(want)i.value=want[key];o.textContent=dB(Number(i.value));}zero.disabled=all.every(([,i])=>i.value==="0");};
+  const save=async()=>{
+    again=true;if(saving)return;saving=true;let ok=true;
+    while(again&&ok){again=false;ok=await act(rows,async()=>{const now=Object.fromEntries(all.map(([key,i])=>[key,Number(i.value)])),r=await api("/api/net",{action:"save",was:n.name,net:{tone:now}});n.rooms.tone=now;return r;});}
+    saving=false;if(!ok)show(n.rooms.tone);
+  };
+  h.id="tone-note";zero.type="button";
+  for(const [way,title] of [["hear","The voice you hear"],["send","Your voice in the "+n.rooms.mode+" rooms"]]){
+    const g=el("div"),t=el("h3","lab",title);g.setAttribute("role","group");g.setAttribute("aria-labelledby",t.id="tone-"+way);g.append(t);
+    for(const [part,label] of [["bass","Bass"],["treble","Treble"]]){const key=way+"_"+part,[l,w,i,o]=slider("tone-"+way+"-"+part,label,-12,12,1,n.rooms.tone[key],dB(n.rooms.tone[key]));
+      i.setAttribute("aria-describedby",h.id);i.addEventListener("input",()=>show());i.addEventListener("change",()=>{clearTimeout(wait);wait=setTimeout(save,400);});all.push([key,i,o]);g.append(l,w);}
+    rows.append(g);
+  }
+  zero.addEventListener("click",()=>{show(Object.fromEntries(all.map(([key])=>[key,0])));clearTimeout(wait);save();});
+  acts.append(zero);d.append(rows,h,acts);show();return d;
 }
 const reps={};
 function repeaterBox(n){
@@ -13133,9 +13260,12 @@ function drawService(x){
 }
 const sizes={},SIZES_KEY="dmrgate-text-size";
 function sizeOn(name,v){sizes[name]=v;$("p-"+name).style.zoom=v===100?"":String(v/100);if(name==="edit")$("tscard").style.zoom=v===100?"":String(100/v);}
+function slider(id,title,min,max,step,value,text){
+  const l=el("label","",title),w=el("span","sl"),i=el("input"),o=el("output","",text);
+  Object.assign(i,{type:"range",min,max,step,value});l.htmlFor=i.id=id;o.htmlFor=id;w.append(i,o);return[l,w,i,o];
+}
 function sizeRow([name,title]){
-  const l=el("label","",title),w=el("span","sl"),i=el("input"),o=el("output","",sizes[name]+" %");
-  i.type="range";i.min=25;i.max=100;i.step=5;i.value=sizes[name];l.htmlFor=i.id="ts-"+name;o.htmlFor=i.id;w.append(i,o);
+  const [l,w,i,o]=slider("ts-"+name,title,25,100,5,sizes[name],sizes[name]+" %");
   i.addEventListener("input",()=>{
     const card=$("tscard"),was=card.getBoundingClientRect().top;sizeOn(name,Number(i.value));o.textContent=i.value+" %";
     const by=card.getBoundingClientRect().top-was;if(phone)$("p-edit").scrollTop+=by*100/sizes.edit;else scrollBy(0,by);
