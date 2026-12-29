@@ -568,7 +568,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `pibrary_v0_20_1_20261229.py` | common |
 | `termon_v0_2_11_20261224.py` | common (stands alone for now) |
 | `nodemon_v0_12_1_20261227.py` | common |
-| `lastheard_v0_84_1_20261228.py` | common |
+| `lastheard_v0_85_0_20261229.py` | common |
 | `dmrgate_v0_22_2_20261229.py` | common |
 | `piper_dashboard_v0_19_0_20261226.py` | common |
 | `routerflasher_v0_2_11_20261226.py` | PC only (not installed on a node) |

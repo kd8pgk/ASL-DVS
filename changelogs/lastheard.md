@@ -1,6 +1,27 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_84_1_20261228.py`. Newest entries first.
+Current file: `lastheard_v0_85_0_20261229.py`. Newest entries first.
+
+## 0.85.0 (2026-12-29)
+
+- **Active now shows a call at once.** It used to wait 2 seconds before it showed a live call, and to hold its order for 4 seconds
+  after each move. The hold is 1 second now. While you touch or scroll the list, or move the mouse over it, it still keeps still
+  for 4 seconds. A key-up shorter than 2 seconds shows while it is on the air and is then taken off the list.
+- **More past calls.** On connect, BrandMeister and TGIF load the last 100 key-ups (was 10), and each network keeps 50 rows (was
+  10). Both count for the whole network, before your favorites are picked out, so 10 often left nothing. Nodes that still have the
+  old numbers move to the new ones once; numbers you changed stay.
+- **Favorites are read for 15 more minutes after you leave the page.** This is for BrandMeister and TGIF, so fewer calls are missing
+  when you come back. It also covers looking at another network's page. Not with **Low bandwidth** on.
+- **A filter list.** Settings has a new **Filter** card, hidden until you press Show. Each line is a talkgroup number, or part of a
+  talkgroup's name, and the network it is allowed from, for example 9050 on TGIF. Up to 50 lines, which you add and remove; Save
+  keeps them.
+  - While the filter is on, Overview and Active now show only what is on the list and read only its networks. The same number on
+    another network does not get through. The **Active now** tick boxes are not used while it is on.
+  - A **Filter** button on Active now turns it on and off. It is there once the list has a line.
+  - The talkgroups on the list do not have to be favorites. On AllStar and the reflectors only your favorites are read, so a node
+    or a room has to be one.
+  - The Favorites page and each network's own page stay as they are.
+- New route `/api/filter` (needs the log-in) for the button. The settings file has two new entries, `filter` and `feeds_set`.
 
 ## 0.84.1 (2026-12-28)
 

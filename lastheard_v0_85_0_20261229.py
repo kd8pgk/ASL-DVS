@@ -28,8 +28,8 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.84.1"
-DATE_STR = "2026-12-26"
+VERSION = "0.85.0"
+DATE_STR = "2026-12-29"
 APP_NAME = "Last Heard"
 PORT = 8992
 
@@ -1300,7 +1300,7 @@ def default_settings():
     s = {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
          "active": check_active(None, nets), "favs": check_favs(None), "feeds": check_feeds(None),
          "server": dict(DEFAULT_SERVER), "favs_filled": False, "seeded": False, "favs_more": [], "dropped": [],
-         "follow": False}
+         "follow": False, "feeds_set": True, "filter": check_filter(None, nets)}
     tidy_all(s)
     return s
 
@@ -1311,7 +1311,8 @@ FEED_MIN = 5
 KERCHUNK_SEC = 2
 DEFAULT_FAVS = {"column": True}
 BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn", "fcs")
-DEFAULT_FEEDS = {"poll": 3, "history": 10, "keep": 10, "low": False, "pause": True}
+DEFAULT_FEEDS = {"poll": 3, "history": 100, "keep": 50, "low": False, "pause": True}
+OLD_FEEDS = {"history": 10, "keep": 10}
 LOW_EVERY = {"timer": 30, "svx": 15, "asl": 15, "board": 60}
 SVX_MIN_EVERY = 5
 ASL_RECORD_LOW = 180
@@ -1365,13 +1366,103 @@ def check_view(v):
     return (kind, ids)
 
 
-def view_wants(settings, view):
-    if view is None:
+FILTER_MAX = 50
+FILTER_TEXT = 60
+FILTER_ROOMS = 40
+
+
+def filter_key(nid, nd):
+    return "*" + nd["type"] if nd.get("type") in BOARD_TYPES else nid
+
+
+def check_filter(v, nets, strict=False):
+    v = v if isinstance(v, dict) else {}
+    on, raw = v.get("on", False), v.get("lines", [])
+    if strict and not (isinstance(on, bool) and isinstance(raw, list)):
+        raise SettingsError("Filter: bad request")
+    raw = raw if isinstance(raw, list) else []
+    if strict and len(raw) > FILTER_MAX:
+        raise SettingsError("Filter: at most %d lines" % FILTER_MAX)
+    known = {filter_key(nid, nd) for nid, nd in nets.items()}
+    lines, seen = [], set()
+    for one in raw[:FILTER_MAX]:
+        one = one if isinstance(one, dict) else {}
+        text = _clean_text(" ".join(str(one.get("text") or "").split()), FILTER_TEXT)
+        text = text.lstrip("0") if text.isdigit() else text
+        if not text or not text.isdigit() and len(text) < 3:
+            if strict:
+                raise SettingsError("Filter: type a talkgroup number, or at least 3 letters of a name")
+            continue
+        key = (text.casefold(), one.get("net"))
+        if one.get("net") in known and key not in seen:
+            seen.add(key)
+            lines.append({"text": text, "net": one["net"]})
+    return {"on": on is True and bool(lines), "lines": lines}
+
+
+def switch_filter(cur, on):
+    new = dict(cur, filter=check_filter(dict(cur.get("filter") or {}, on=on), cur["networks"], strict=True))
+    if on and not new["filter"]["on"]:
+        raise SettingsError("The filter list is empty. Add a line in Settings.")
+    return new
+
+
+def filter_nets(settings):
+    flt = settings.get("filter") or {}
+    if flt.get("on") is not True:
         return None
+    want = {line["net"] for line in flt["lines"]}
+    return {nid for nid, nd in settings["networks"].items() if filter_key(nid, nd) in want}
+
+
+def filter_hit(settings, nid, row):
+    flt, nd = settings.get("filter") or {}, settings["networks"].get(nid)
+    if flt.get("on") is not True or not nd:
+        return False
+    key, tg, names = filter_key(nid, nd), str(row.get("tg") or "").strip().upper(), None
+    for line in flt["lines"]:
+        text = line["text"]
+        if line["net"] != key:
+            continue
+        if text.isdigit():
+            if tg.lstrip("0") == text:
+                return True
+            continue
+        if names is None:
+            board = nd.get("type") in BOARD_TYPES
+            names = [(tg + " " + str(row.get("mod") or "")).strip(), row.get("ref"), row.get("tgname")]
+            names += [row.get("name"), nd.get("name")] if board else [
+                f.get("label") for f in nd.get("favs") or []
+                if tg == (echo_node(f.get("num")) if f.get("mode") == "EchoLink" else str(f.get("num") or "").upper())]
+            names = [str(name).casefold() for name in names if name]
+        if any(text.casefold() in name for name in names):
+            return True
+    return False
+
+
+def filter_tgs(settings, names, nid, nd):
+    flt = settings.get("filter") or {}
+    if flt.get("on") is not True or nd.get("type") != "bm":
+        return nd
+    tgs = split_list(nd.get("tgs"))
+    for line in flt["lines"]:
+        if line["net"] == nid:
+            text = line["text"]
+            tgs += [text] if text.isdigit() else [
+                num for num, name in names.items() if text.casefold() in str(name).casefold()][:FILTER_ROOMS]
+    return dict(nd, tgs=", ".join(OrderedDict.fromkeys(tgs)))
+
+
+def view_wants(settings, view):
+    only = filter_nets(settings)
+    if view is None:
+        return only
     kind, ids = view
     nets = settings.get("networks") or {}
     if kind == "none":
         return set()
+    if kind == "act" and only is not None:
+        return only
     if kind == "act":
         off = set(check_active(settings.get("active"), nets)["off"])
         return {n for n in nets if n not in off}
@@ -1563,6 +1654,8 @@ def load_settings():
     if "favs" in disk:
         s["favs"] = check_favs(disk.get("favs"))
     s["feeds"] = check_feeds(disk.get("feeds"))
+    if disk.get("feeds_set") is not True:
+        s["feeds"].update({k: DEFAULT_FEEDS[k] for k, old in OLD_FEEDS.items() if s["feeds"][k] == old})
     dropped = disk.get("dropped")
     if isinstance(dropped, list):
         s["dropped"] = [x for x in dropped if isinstance(x, str) and x in DEFAULT_NETWORKS]
@@ -1585,6 +1678,7 @@ def load_settings():
         for k in DEFAULT_SERVER:
             if isinstance(srv.get(k), bool):
                 s["server"][k] = srv[k]
+    s["filter"] = check_filter(disk.get("filter"), s["networks"])
     tidy_all(s)
     return s
 
@@ -1773,7 +1867,8 @@ def check_settings(new, cur):
            "active": active, "favs": favs, "feeds": feeds, "server": dict(cur.get("server") or DEFAULT_SERVER),
            "favs_filled": cur.get("favs_filled") is True, "seeded": cur.get("seeded") is True,
            "favs_more": [m for m in FILL_LATER if m in (cur.get("favs_more") or [])], "dropped": dropped,
-           "follow": follow is True}
+           "follow": follow is True, "feeds_set": True,
+           "filter": check_filter(new["filter"], nets, strict=True) if "filter" in new else check_filter(cur.get("filter"), nets)}
     if not out["favs_filled"] and cur.get("lh_from"):
         out["lh_from"] = dict(cur["lh_from"])
     return out
@@ -1786,6 +1881,7 @@ def reset_settings(cur):
     s["feeds"] = check_feeds(cur.get("feeds"))
     s["follow"] = cur.get("follow") is True
     nc_fill(s)
+    s["filter"] = check_filter(cur.get("filter"), s["networks"])
     return s
 
 
@@ -1838,6 +1934,24 @@ def apply_settings(new):
             HUB.status.setdefault(nid, {"state": "off", "msg": "", "since": 0})
     start_feeds()
     HUB.broadcast({"e": "cfg"})
+
+
+def change_settings(change):
+    try:
+        with SETTINGS_LOCK:
+            with HUB.lock:
+                cur = _deepcopy(HUB.settings)
+            new = change(cur)
+            nc_fill(new)
+            wrote = write_settings(new)
+            HUB.forget(new)
+            apply_settings(new)
+        return 200, {"ok": True, "saved": wrote}
+    except SettingsError as e:
+        return 400, {"ok": False, "error": str(e)}
+    except OSError as e:
+        log_event("Settings: write failed: %s" % e, "err")
+        return 500, {"ok": False, "error": "Could not write the settings file."}
 
 
 def settings_info():
@@ -1992,7 +2106,16 @@ class Callers:
             return [dict(r) for r in self.rows.values() if (r["end"] or r["start"] + LIVE_SWEEP_SEC) >= when]
 
 
-CALLERS = Callers()
+class Readers(Callers):
+    def feed(self, nid, nd, shown):
+        with HUB.lock:
+            settings, names = HUB.settings, HUB.tgnames.get(nid) or {}
+        return super().feed(nid, filter_tgs(settings, names, nid, nd) if shown else nd, shown)
+
+
+CALLERS = Readers()
+LINGER_SEC = 900
+LINGER_TYPES = ("bm", "tgif")
 
 
 class Hub:
@@ -2009,6 +2132,7 @@ class Hub:
         self.clients = []
         self.views = {}
         self.leaving = {}
+        self.lately = {}
         self.settings = default_settings()
 
     def _keep(self, nid):
@@ -2024,10 +2148,15 @@ class Hub:
         return str(row.get("tg", "")).strip().upper() in split_list(own_tgs(nd))
 
     def wants_air(self, nid):
+        only = filter_nets(self.settings)
+        if only is not None:
+            return nid in only
         act = self.settings.get("active") or {}
         return act.get("all") is True and nid not in (act.get("off") or [])
 
     def ingest_air(self, nid, row):
+        if filter_nets(self.settings) is not None and not filter_hit(self.settings, nid, row):
+            return None
         air = self.air.setdefault(nid, OrderedDict())
         old = air.get(row["k"])
         if old is not None:
@@ -2174,7 +2303,36 @@ class Hub:
                     "last": [] if nid in self.boards else [dict(r) for r in self.last.get(nid, {}).values()],
                     "status": dict(self.status.get(nid, {"state": "off", "msg": "", "since": 0})),
                 }
-            return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets, "feed": self.active.list()}
+            feed = [dict(x, m=1) if filter_hit(self.settings, x["n"], x["r"]) else x for x in self.active.list()]
+            return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets, "feed": feed}
+
+    def forget(self, new):
+        with self.lock:
+            if (new.get("filter") or {}) == (self.settings.get("filter") or {}):
+                return
+            whole = (new.get("active") or {}).get("all") is True
+            for fk, (nid, r) in list(self.active.items.items()):
+                if not whole and not self._passes(nid, r) and not filter_hit(new, nid, r):
+                    del self.active.items[fk]
+                    self.active.prev.pop(fk, None)
+
+    def _lingers(self):
+        feeds, only = self.settings.get("feeds") or {}, filter_nets(self.settings)
+        if feeds.get("low") or feeds.get("pause") is False:
+            return set()
+        return {nid for nid, nd in self.settings["networks"].items() if nd.get("enabled") and
+                nd.get("type") in LINGER_TYPES and (nd.get("favs") if only is None else nid in only)}
+
+    def _left(self, view):
+        want, until = view_wants(self.settings, view), time.monotonic() + LINGER_SEC
+        self.lately.update({nid: until for nid in self._lingers() if want is None or nid in want})
+
+    def lapsed(self):
+        with self.lock:
+            gone = [nid for nid, until in self.lately.items() if until <= time.monotonic()]
+            for nid in gone:
+                del self.lately[nid]
+            return bool(gone)
 
     def add_client(self, view=None):
         q = queue.Queue(maxsize=SSE_QUEUE_MAX)
@@ -2190,6 +2348,7 @@ class Hub:
                 self.clients.remove(q)
             sid = getattr(q, "sid", None)
             if sid in self.views:
+                self._left(self.views[sid])
                 self.leaving[sid] = (self.views.pop(sid), time.monotonic() + VIEW_GRACE_SEC)
 
     def set_view(self, sid, view):
@@ -2198,6 +2357,7 @@ class Hub:
                 return None
             if self.views[sid] == view:
                 return False
+            self._left(self.views[sid])
             self.views[sid] = view
             return True
 
@@ -2207,7 +2367,8 @@ class Hub:
             for sid in [k for k, (_, until) in self.leaving.items() if until <= now]:
                 del self.leaving[sid]
             views = list(self.views.values()) + [v for v, _ in self.leaving.values()]
-            return view_demand(self.settings, views)
+            want = view_demand(self.settings, views)
+            return want if want is None else want | {nid for nid in self._lingers() if self.lately.get(nid, 0) > now}
 
     def close_clients(self):
         with self.lock:
@@ -2220,6 +2381,8 @@ class Hub:
                 pass
 
     def broadcast(self, msg):
+        if msg["e"] == "fd" and msg["r"] and filter_hit(self.settings, msg["n"], msg["r"]):
+            msg = dict(msg, m=1)
         data = json.dumps(msg, separators=(",", ":"))
         with self.lock:
             clients = list(self.clients)
@@ -5053,6 +5216,7 @@ def tgnames_loop():
                 with HUB.lock:
                     HUB.tgnames[nid] = names
                 done[nid] = url
+                views_changed()
         time.sleep(3600 if all(done.get(n) == (d.get("tg_names_url") or "") for n, d in nets.items()
                                if d.get("tg_names_url") and d.get("enabled")) else 300)
 
@@ -5136,6 +5300,8 @@ def housekeeping_loop():
         time.sleep(30)
         try:
             HUB.sweep_live()
+            if HUB.lapsed():
+                views_changed()
         except Exception as e:
             log("sweep: %s", e)
 
@@ -5508,6 +5674,9 @@ def net_fav_items(settings):
         for f in nd.get("favs") or []:
             it = fav_full(f)
             it["nets"] = [nid]
+            tg = echo_node(it["num"]) if it["mode"] == "EchoLink" else it["num"]
+            if filter_hit(settings, nid, {"tg": tg, "mod": it.get("module"), "name": it["label"], "tgname": it["label"]}):
+                it["m"] = 1
             out.append(it)
     return out
 
@@ -6616,7 +6785,7 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/tune-status": ("auth", "get_tune_status")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/tune": ("auth", "post_tune"), "/api/settings": ("auth", "post_settings"),
-               "/api/settings/reset": ("auth", "post_settings_reset"), "/api/view": ("view", "post_view")}
+               "/api/filter": ("auth", "post_filter"), "/api/settings/reset": ("auth", "post_settings_reset"), "/api/view": ("view", "post_view")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -6906,24 +7075,14 @@ class Handler(BaseHTTPRequestHandler):
         code, reply = do_tune(nid, str(int(num)), _clean_text(body.get("name"), 40))
         self._json(code, reply)
 
-    def post_settings(self, body, reset=False):
-        try:
-            with SETTINGS_LOCK:
-                with HUB.lock:
-                    cur = _deepcopy(HUB.settings)
-                new = reset_settings(cur) if reset else check_settings(body, cur)
-                nc_fill(new)
-                wrote = write_settings(new)
-                apply_settings(new)
-            self._json(200, {"ok": True, "saved": wrote})
-        except SettingsError as e:
-            self._json(400, {"ok": False, "error": str(e)})
-        except OSError as e:
-            log_event("Settings: write failed: %s" % e, "err")
-            self._json(500, {"ok": False, "error": "Could not write the settings file."})
+    def post_filter(self, body):
+        self._json(*change_settings(lambda cur: switch_filter(cur, body.get("on"))))
+
+    def post_settings(self, body):
+        self._json(*change_settings(lambda cur: check_settings(body, cur)))
 
     def post_settings_reset(self, body):
-        self.post_settings(body, True)
+        self._json(*change_settings(reset_settings))
 
     def _still_allowed(self, token):
         with HUB.lock:
@@ -7058,6 +7217,7 @@ section.on{display:flex}
 #act{flex:1 1 0;min-width:0;container-type:inline-size;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
 #act:empty{display:none}
 .actdown{padding:4px 4px 0;font-size:var(--fs-sm,12px);color:var(--amber,#e0a030)}.actdown[hidden]{display:none}
+#act .lab>*{flex:none}
 #act .lab{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
 .af{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 10px;align-items:baseline;padding:6px 10px;border-bottom:1px solid #18283d;font-size:clamp(12px,min(calc(18px * var(--big,1)),calc(100cqi * var(--big,1) / (var(--need,34) * .6)),calc(100cqi / (var(--min,26) * .6))),40px)}
 .af .r1{display:flex;gap:.6em;min-width:0;align-items:baseline;white-space:nowrap}
@@ -7090,6 +7250,9 @@ section.on{display:flex}
 .fvadd{grid-template-columns:repeat(auto-fit,minmax(110px,1fr));border-top:1px dashed var(--border2);padding-top:6px}
 .fvimp{display:flex;flex-direction:column;gap:4px;max-height:320px;overflow-y:auto;padding:6px;border:1px solid var(--border2);border-radius:6px}
 @media (max-width:640px){.fvr{grid-template-columns:1fr auto}.fvr .fvn{grid-column:1/-1}}
+.fvr.fltr{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 64px}.fvr.fltr .fvn{grid-column:auto}.flt{overflow-wrap:anywhere}
+.fltr input,.fltr select{width:100%;min-width:0;min-height:40px;padding:8px 10px;background:var(--bg);color:inherit;border:1px solid var(--border2);border-radius:4px;font-size:16px}.fltr .btn{padding:.2rem 0}.fvadd.fltr .btn{min-height:40px}
+@media (max-width:640px){.fvadd.fltr input{grid-column:1/-1}.fvadd.fltr select{grid-column:1/3}}
 #cols{flex:1;min-width:0;min-height:0;display:flex;gap:1px;background:var(--line)}
 .col{flex:1;display:flex;flex-direction:column;background:var(--bg);min-width:0;container-type:inline-size}
 #act,.col,.pgl{--fit:clamp(13px,calc(100cqi / (var(--need,25) * .58)),18px)}
@@ -7117,7 +7280,7 @@ section.on{display:flex}
 .fv.live .fw{color:var(--green)}
 @container (max-width:340px){.favcol .fv .fn{grid-row:1}.favcol .fv .fr{grid-column:1/-1}.favcol .fv .fp{display:none}}
 .fv .fn.here{border-color:var(--green);color:var(--green)}
-@media (max-width:760px){#act,#act.w{flex:1 1 0;min-width:0;max-width:none;padding:0 6px 6px}#cols{flex:1 1 0}.col.favcol.w{flex:0 0 100%}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
+@media (max-width:760px){#act,#act.w{flex:1 1 0;min-width:0;max-width:none;padding:0 6px 6px}#cols{flex:1 1 0}.col.favcol.w{flex:0 0 100%}#act .lab{margin:0 -6px;padding:12px 8px 10px}#act .lab:has([data-actf]:not([hidden])){flex-wrap:wrap}#act .lab:has([data-actf]:not([hidden]))>span:first-child{flex:1 0 100%}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
 </style>
 <section id="ov" role="tabpanel"><div id="act" role="status" aria-live="off" aria-label="Active now"></div><div id="cols"></div></section>
 
@@ -7129,7 +7292,7 @@ section.on{display:flex}
 #pg.act .pgl{display:block;padding:6px 0}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
 </style>
 <section id="pg" class="solo" role="tabpanel">
-<div class="colh"><span class="dot live"></span><b id="pgname"></b><span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="pgcount"></span></div>
+<div class="colh"><span class="dot live"></span><b id="pgname"></b><span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actf aria-pressed="false" hidden>Filter</button><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="pgcount"></span></div>
 <div class="msg" id="pgmsg"></div>
 <div class="actdown" hidden></div>
 <div class="wrap"><div class="pgl" id="pgl"></div></div>
@@ -7191,7 +7354,7 @@ function favOrder(){
   const sc=i=>{const h=favHeard(it[i]);return h?(h.r.live?2e12:0)+(h.r.t||0):-1;};
   return ix.sort((a,b)=>sc(b)-sc(a)||a-b);
 }
-function keep(n){return Math.max(5,Math.min(1000,+(net(n).keep)||10));}
+function keep(n){return Math.max(5,Math.min(1000,+(net(n).keep)||50));}
 function link(n,r){
   const nd=net(n);
   if(nd.type==='aslnodes'){const node=String(r.src||r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
@@ -7255,9 +7418,9 @@ function favHtml(it,i,now){
 }
 function paintFavs(){
   if(pageOf(S.tab)==='favs')paintPage();
-  const l=$('favl');if(!l||!favCols())return;const now=Date.now()/1000,all=S.favs.items;
-  const show=favOrder().filter(i=>{const h=favHeard(all[i]);return !!h&&(h.r.live||now-(h.r.t||0)<=FAV_RECENT);}),more=all.length-show.length;
-  l.innerHTML=show.map(i=>favHtml(all[i],i,now)).join('')+'<div class="note favmore">'+(show.length?'':'None of your favorites heard in the last 5 minutes. ')+
+  const l=$('favl');if(!l||!favCols())return;const now=Date.now()/1000,all=S.favs.items,only=filterOn();
+  const show=favOrder().filter(i=>{const h=(!only||all[i].m)&&favHeard(all[i]);return !!h&&(h.r.live||now-(h.r.t||0)<=FAV_RECENT);}),more=all.length-show.length;
+  l.innerHTML=show.map(i=>favHtml(all[i],i,now)).join('')+'<div class="note favmore">'+(show.length?'':'None of your favorites'+(only?' on the filter list':'')+' heard in the last 5 minutes. ')+
       (more?'<a href="#page-favs">'+more+(show.length?' more':(more===1?' favorite':' favorites'))+' on the Favorites page</a>':'')+'</div>';
   const c=$('favc');if(c)c.textContent=show.length+' / '+all.length;
 }
@@ -7465,8 +7628,24 @@ function actFit(F){
   const row=Math.max(8,...F.map(x=>String(x.r.call||'').length+String(tgText(x.n,x.r)||'').length));
   return {need:8+an+1+ac+2+ag+3,min:14+Math.min(row,22),minc:5+ac+2+Math.min(ag,8)+2};
 }
+function filterOf(){return (S.settings&&S.settings.filter)||{};}
+function filterOn(){return filterOf().on===true;}
+function filterNet(k){return k.startsWith('*')?(MODES[k.slice(1)]||k.slice(1))+' reflectors':net(k).name||k;}
+function filterRuns(){return filterOf().lines.some(x=>Object.entries(S.settings.networks).some(([n,nd])=>nd.enabled&&(x.net===n||x.net==='*'+nd.type)));}
+function nothingYet(){return !filterOn()?'Nothing heard yet.':filterRuns()?'Nothing heard on your filter list yet.':'Every network on your filter list is off. Turn one on in Settings.';}
+function syncFilter(){
+  const on=filterOn(),q=(on?'Show everything again':'Show only your filter list')+(S.auth?'':' (log in first)');
+  if(S.filterWas!==on){S.filterWas=on;['actl','pgl'].forEach(i=>{if($(i))$(i).rowOrder='';});}
+  document.querySelectorAll('button[data-actf]').forEach(b=>{
+    setIf(b,'hidden',!on&&!(S.auth&&(filterOf().lines||[]).length)||b.closest('#pg')&&pageOf(S.tab)!=='act');setIf(b,'disabled',!S.auth);
+    if(b.getAttribute('aria-pressed')!==String(on))b.setAttribute('aria-pressed',String(on));setIf(b,'title',q);if(b.getAttribute('aria-label')!=='Filter: '+q)b.setAttribute('aria-label','Filter: '+q);
+  });
+}
+function switchFilter(){
+  fetch('api/filter',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({on:!filterOn()})})
+   .then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(j=>{if(!j.ok)tuneMsg(j.error||'Not changed','bad',6000);}).catch(x=>{if(x!==0)tuneMsg('No answer from Last Heard','bad',6000);});
+}
 function shortR(r){return !r.live&&typeof r.dur==='number'&&r.dur<KERCHUNK;}
-function young(x){return x.r.live&&x.seen&&Date.now()-x.seen<KERCHUNK*1000;}
 function feedEvict(F){const c={};F.forEach(x=>{c[x.n]=(c[x.n]||0)+1;});for(let i=F.length-1;i>=0;i--)if(c[F[i].n]>FEED_MIN){F.splice(i,1);return;}F.pop();}
 const ACTG=[['VoIP',[['asl','AllStar Link'],['echo','EchoLink'],['svx','SvxLink']]],
   ['Digital Voice',[['dmr','DMR'],['stfu','STFU'],['ysf','YSF'],['fcs','FCS'],['p25','P25'],['nxdn','NXDN'],['xlx','XLX'],['dstar','D-Star'],['m17','M17']]]];
@@ -7476,9 +7655,9 @@ function actModes(id,nd){
 }
 function actMode(n,r){const m=actModes(n,net(n));return m.length>1?(isEcho(r&&r.tg)?'echo':'asl'):m[0];}
 function actRows(){
-  const act=(S.settings&&S.settings.active)||{},mo=act.modes||[],off=act.modes?[]:act.off||[];
-  return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)&&!mo.includes(actMode(x.n,x.r))&&
-      !shortR(x.r)&&!young(x)).slice(0,FEED_MAX);
+  const act=(S.settings&&S.settings.active)||{},mo=act.modes||[],off=act.modes?[]:act.off||[],only=filterOn();
+  return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&(only?x.m:!off.includes(x.n)&&!mo.includes(actMode(x.n,x.r)))&&
+      !shortR(x.r)).slice(0,FEED_MAX);
 }
 function fullName(n,r){
   const v=isM17(n)?r.name:isNodes(n)?(r.tgname||r.name):r.tgname;
@@ -7486,6 +7665,7 @@ function fullName(n,r){
   const num=String(r.tg||'').replace(/^0+(?=\d)/,''),it=((S.favs&&S.favs.items)||[]).find(x=>(x.nets||[]).includes(n)&&String(x.num)===num);
   return it?String(it.label||''):'';
 }
+const FILTER_BTN='<button type="button" class="btn small actp" data-actf aria-pressed="false" hidden>Filter</button>';
 const PAUSE_BTN='<button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span>';
 function setIf(el,k,v){if(el[k]!==v)el[k]=v;}
 function syncPause(){
@@ -7517,13 +7697,13 @@ function afHtml(x){
   return afRow(n,r,'data-f="'+esc(x.f)+'"',go,'<span class="anm" title="'+esc(fn)+'">'+go+(fn?'<span class="nn"> \u00b7 </span>':'')+esc(fn)+'</span>');
 }
 function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
-const DWELL=4000;
+const DWELL=1000,TOUCHED=4000;
 function rowOrder(h){return (h.match(/ data-f="[^"]*"/g)||[]).join('');}
 function dwellPaint(el,h){
   const o=rowOrder(h),now=Date.now();
   if(S.pressAt&&now-S.pressAt<10000)return false;
   if(el.rowOrder&&o!==el.rowOrder){
-    const wait=Math.max(el.movedAt||0,S.holdAt||0)+DWELL-now;
+    const wait=Math.max((el.movedAt||0)+DWELL,(S.holdAt||0)+TOUCHED)-now;
     if(wait>0){if(!S.dwellT)S.dwellT=setTimeout(()=>{S.dwellT=0;paintActive();},wait+20);return false;}
   }
   if(o!==el.rowOrder){el.rowOrder=o;el.movedAt=now;}
@@ -7561,18 +7741,19 @@ function paintActiveNow(){
   fitCols();
   paintFavs();
   const a=$('act');if(!a||!S.settings)return;
-  if(!$('actl')){a.innerHTML='<div class="lab"><span>Active now</span>'+PAUSE_BTN+'</div><div class="actdown" hidden></div><div id="actl"></div>';syncPause();}
-  paintDown();
+  if(!$('actl')){a.innerHTML='<div class="lab"><span>Active now</span>'+FILTER_BTN+PAUSE_BTN+'</div><div class="actdown" hidden></div><div id="actl"></div>';syncPause();}
+  paintDown();syncFilter();
   const l=$('actl'),F=actRows();
   S.actHtml=F.map(x=>afHtml(x)).join('');
   if(S.menuBtn&&l.contains(S.menuBtn)){paintPage();return;}
   S.actFit=actFit(F);setFit(a,S.actFit);
-  const h=S.actHtml||'<div class="msg">Nothing heard yet.</div>';
+  const h=S.actHtml||'<div class="msg">'+esc(nothingYet())+'</div>';
   if(S.actLast!==h&&dwellPaint(l,h))S.actLast=h;
   paintPage();
 }
 function paintPage(){
   const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
+  syncFilter();
   if(pk==='act'){
     if(S.menuBtn&&l.contains(S.menuBtn))return;
     const F=actRows();setFit(l,S.actFit||{});
@@ -7580,8 +7761,8 @@ function paintPage(){
     const h=F.map(x=>afHtml(x)).join('');
     if(S.pgLast!==h&&dwellPaint(l,h))S.pgLast=h;
     $('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
-    $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':
-        'Nothing heard yet - no network is running, or all are off in Settings, Active now.';
+    $('pgmsg').textContent=h?(filterOn()?'Only your filter list':'Last heard on every network')+', newest first, up to 200. Tap a network name to open it, a number to tune it.':
+        filterOn()?nothingYet():'Nothing heard yet - no network is running, or all are off in Settings, Active now.';
     return;
   }
   setFit(l,favFit());$('pgname').textContent='Favorites';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
@@ -7712,6 +7893,16 @@ function favEditor(id,nd){
       '<button type="button" class="btn small" data-favadd="'+esc(id)+'">Add</button></div></div>';
   return h;
 }
+function filterCard(d,ids){
+  const f=d.filter||(d.filter={on:false,lines:[]}),nets=d.networks,keys=[...new Set(ids.map(n=>MODES[nets[n].type]?'*'+nets[n].type:n))];
+  const nm=k=>k.startsWith('*')||!nets[k]?filterNet(k):nets[k].name||k;
+  let h='<div class="card"><div class="cardh"><h3>Filter</h3><span class="note">'+(f.lines.length?(f.on?'On, ':'Off, ')+f.lines.length+(f.lines.length===1?' line':' lines'):'No lines yet')+'</span>'+foldBtn('_flt')+
+      '</div><div id="g-_flt"'+(folded('_flt')?' hidden':'')+'><p class="note">While it is on, Overview and Active now show only the calls on this list and read only its networks. The same number on another network does not get through. A line is a talkgroup number, or part of a talkgroup\'s name. A number is safer, because a call can come without its name. On AllStar and the reflectors only your favorites are read, so add those there too.</p>'+
+      '<label class="chk"><input type="checkbox" id="flton"'+(f.on?' checked':'')+(f.lines.length?'':' disabled')+'> Show only this list</label><div class="fved">';
+  f.lines.forEach((x,i)=>{h+='<div class="fvr fltr"><span class="flt">'+esc(x.text)+'</span><span class="note fvn">'+esc(nm(x.net))+'</span><button type="button" class="btn small" data-fltdel="'+i+'" title="Remove '+esc(x.text)+'" aria-label="Remove '+esc(x.text)+' on '+esc(nm(x.net))+'">\u2715</button></div>';});
+  return h+'<div class="fvr fvadd fltr"><input type="text" maxlength="60" id="flt-text" placeholder="Number or name" aria-label="Talkgroup number or part of its name"><select id="flt-net" aria-label="Network">'+
+      keys.map(k=>'<option value="'+esc(k)+'"'+(k===(S.fltNet||'tgif')?' selected':'')+'>'+esc(nm(k))+'</option>').join('')+'</select><button type="button" class="btn small" id="fltadd">Add</button></div></div></div></div>';
+}
 function buildSettings(){
   if(!S.settings)return;
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
@@ -7738,6 +7929,7 @@ function buildSettings(){
       '> All traffic on these networks, not only the favorites each one keeps</label>';
   h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+
       lookRows('active',act)+'</div></div></div>';
+  h+=filterCard(d,ids);
   const fv=d.favs||(d.favs={column:true}),nc=info.nc||{};
   h+='<div class="card"><div class="cardh"><h3>Favorites</h3><span class="note">'+(fv.column===false?'Column hidden on Overview':'')+'</span>'+foldBtn('_favs')+
       '</div><div id="g-_favs"'+(folded('_favs')?' hidden':'')+
@@ -7745,13 +7937,13 @@ function buildSettings(){
   h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column===false?' checked':'')+
       '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+(nc.found===false?'Node Controller\'s favorites were not found on this node.':'Node Controller\'s favorites found.')+'</p></div></div>';
-  const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});
+  const fd=d.feeds||(d.feeds={poll:3,history:100,keep:50});
   h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows'+(fd.low?', low bandwidth':'')+(fd.pause===false?'':', paused off screen')+(d.follow===true?', follows Node Controller':'')+'</span>'+foldBtn('_feeds')+
       '</div><div id="g-_feeds"'+(folded('_feeds')?' hidden':'')+'><p class="note">These apply to every network and reflector. Each network\'s table shows only its own favorites.</p><div class="grid2">';
   FEEDF.forEach(([k,l,nt])=>{h+='<label for="fe-'+k+'">'+esc(l)+'</label><span><input id="fe-'+k+'" type="number" step="1" inputmode="numeric" data-feed="'+k+
       '" value="'+esc(fd[k])+'"><span class="note"> '+esc(nt)+'</span></span>';});
   h+='<span>Off screen</span><span><label class="chk"><input type="checkbox" id="fepause"'+(fd.pause===false?'':' checked')+
-      '> Pause what is not on screen</label><span class="note"> Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.</span></span>';
+      '> Pause what is not on screen</label><span class="note"> Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked, except that BrandMeister and TGIF favorites are read for 15 more minutes (not with Low bandwidth on). Coming back later, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.</span></span>';
   h+='<span>Follow</span><span><label class="chk"><input type="checkbox" id="fefollow"'+(d.follow===true?' checked':'')+
       '> Follow Node Controller</label><span class="note"> When Node Controller changes tabs, Last Heard opens that network\'s page: a reflector mode\'s page (XLX opens D-STAR), STFU, AllStar Favorites for AllStar and EchoLink, and the Favorites page for Phone. On DMR it waits until a network is picked. A tune from Overview, Active now or Favorites opens that network\'s page too. It never leaves this Settings tab. Off, Last Heard stays where you put it.</span></span>';
   h+='<span>Low bandwidth</span><span><label class="chk"><input type="checkbox" id="felow"'+(fd.low?' checked':'')+
@@ -7844,9 +8036,12 @@ function onSetInput(e){
     setMsg('Not saved yet');
     return;
   }
+  if(el.id==='flton'){d.filter.on=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='flt-net'){S.fltNet=el.value;return;}
+  if(el.id==='flt-text')return;
   if(el.id==='fefollow'){d.follow=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
-  if(el.id==='felow'||el.id==='fepause'){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.id==='felow'?'low':'pause']=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
-  if(el.dataset.feed){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.dataset.feed]=el.value===''?'':Number(el.value);S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='felow'||el.id==='fepause'){const fd=d.feeds||(d.feeds={poll:3,history:100,keep:50});fd[el.id==='felow'?'low':'pause']=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.dataset.feed){const fd=d.feeds||(d.feeds={poll:3,history:100,keep:50});fd[el.dataset.feed]=el.value===''?'':Number(el.value);S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
   if(el.dataset.favlabel||el.dataset.favlinks){
     const a=(el.dataset.favlabel||el.dataset.favlinks).split(':'),fv=((d.networks[a[0]]||{}).favs||[])[+a[1]];if(!fv)return;
@@ -7923,6 +8118,19 @@ function onSetClick(e){
     if(fs.length>=((S.info||{}).fav_max||200)){setMsg('The list is full',true);return;}
     fs.push(f);S.dirty=true;keepScroll(buildSettings);setMsg('Added - Save to keep it');return;
   }
+  if(b.id==='fltadd'){
+    const t=$('flt-text').value.trim().replace(/\s+/g,' '),k=$('flt-net').value,l=d.filter.lines,num=/^\d+$/.test(t);
+    if(num?!+t:t.length<3){$('flt-text').focus();setMsg('Type a talkgroup number, or at least 3 letters of a name',true);return;}
+    const x={text:num?String(+t):t,net:k};
+    if(l.some(y=>y.net===k&&y.text.toLowerCase()===x.text.toLowerCase())){setMsg('Already in the list',true);return;}
+    if(l.length>=50){setMsg('The list is full',true);return;}
+    if(!l.length)d.filter.on=true;
+    l.push(x);S.fltNet=k;S.dirty=true;keepScroll(buildSettings);$('flt-text').focus();setMsg('Added - Save to keep it');return;
+  }
+  if(b.dataset.fltdel){
+    d.filter.lines.splice(+b.dataset.fltdel,1);if(!d.filter.lines.length)d.filter.on=false;
+    S.dirty=true;keepScroll(buildSettings);setMsg('Removed - Save to keep this');return;
+  }
   if(b.dataset.del){
     if(d.networks[b.dataset.del]&&d.networks[b.dataset.del].nc_group){d.removed=(d.removed||[]).concat([b.dataset.del]);}
     delete d.networks[b.dataset.del];
@@ -7939,11 +8147,11 @@ function onSetClick(e){
   if(b.id==='ncshow'){
     d.nc_skip=[];
     S.dirty=true;
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,follow:d.follow===true,nc_skip:[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,filter:d.filter,feeds:d.feeds,follow:d.follow===true,nc_skip:[]});
     return;
   }
   if(b.id==='save'){
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,follow:d.follow===true,removed:d.removed||[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,filter:d.filter,feeds:d.feeds,follow:d.follow===true,removed:d.removed||[]});
   }
 }
 function post(url,body){
@@ -8014,11 +8222,10 @@ function apply(m){
   if(m.e==='st'){st.status=m.s;paintStatus(n);if(!S.paused)paintActive();return;}
   if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
   if(m.e==='fd'){
-    const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f),old=k>=0?F[k]:null;
+    const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f);
     if(k>=0)F.splice(k,1);
     if(!m.r){paintActive();return;}
-    const t=m.r.t||0,nw={n,f:m.f,r:m.r};
-    if(old&&old.r.k===m.r.k){if(old.seen)nw.seen=old.seen;}else if(m.r.live){nw.seen=Date.now();setTimeout(paintActive,KERCHUNK*1000+100);}
+    const t=m.r.t||0,nw={n,f:m.f,r:m.r,m:m.m};
     let j=F.findIndex(x=>(x.r.t||0)<=t);
     if(j<0)j=F.length;
     F.splice(j,0,nw);
@@ -8155,6 +8362,7 @@ function nearTune(e){
 document.addEventListener('pointerdown',e=>{tapBtn=e.isPrimary&&!e.button?nearTune(e):null;},true);
 document.addEventListener('click',e=>{
   if(e.target.closest('button[data-actp]')){e.preventDefault();togglePause();return;}
+  if(e.target.closest('button[data-actf]')){e.preventDefault();switchFilter();return;}
   const near=tapBtn;tapBtn=null;
   const on=near&&near.isConnected&&nearTune(e)===near?near:e.target;
   const f=on.closest('button[data-fav]');
