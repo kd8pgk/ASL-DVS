@@ -798,29 +798,100 @@ class NodeController(Base):
         self.m.node_sync()
         self.assertEqual([row[0::2] for row in self.nets()][1:], [("My TGIF", "new-word", True), ("DMR+", "passw0rd", False)])
 
-    def test_two_brandmeister_networks_do_not_take_turns(self):
+    def test_two_brandmeister_networks_are_one(self):
         self.conf(("TGIF|tgif-word", "BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word"))
         self.m.node_sync()
         self.assertEqual([row[:4] + row[5:] for row in self.nets() if row[0].startswith("B")], [
-            ("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, "BM USA"),
-            ("BM UK", "2341.master.brandmeister.network:62031", "uk-word", 0, "BM UK")])
+            ("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, "BM USA")])
         self.assertFalse(self.m.node_sync(force=True))
 
-    def test_two_networks_on_one_server_are_both_taken_over(self):
+    TWO = (("TGIF|tgif-word|tgif.network:62031|\n", "BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|word-2|tgif.network:62031|\n"),
+           ("[DMR_DMRPLUS]", "[DMR_TGIF_2]\nECR|9050\nMothership again|31665\n[DMR_BM_UK]\nUK calling|235\n[DMR_DMRPLUS]"))
+
+    def test_a_second_network_on_a_server_is_not_added(self):
         self.net("BrandMeister", password=WORD)
-        two = ("BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|tgif-word|tgif.network:62031|\n")
-        self.conf(("TGIF|tgif-word|tgif.network:62031|\n", two), ("[DMR_DMRPLUS]", "[DMR_TGIF_2]\nECR|9050\n[DMR_BM_UK]\nUK calling|235\n[DMR_DMRPLUS]"))
+        self.conf(*self.TWO)
         self.m.node_sync()
-        self.assertEqual([(row[0], row[3], row[4]) for row in self.nets()], [("BrandMeister", 0, True), ("TGIF", 5, True), ("BM UK", 0, True), ("TGIF 2", 5, True), ("DMR+", 8, False)])
+        self.assertEqual([(row[0], row[2], row[3], row[4]) for row in self.nets()], [("BrandMeister", WORD, 0, True), ("TGIF", "tgif-word", 5, True), ("DMR+", "passw0rd", 8, False)])
         self.assertFalse(self.m.node_sync(force=True))
-        self.m.load_conf({"node": True})
-        self.assertEqual([(f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]],
-                         [("3148", "BrandMeister"), ("31665", "TGIF"), ("235", "BM UK"), ("9050", "TGIF 2")])
-        text = read(self.path("asl_dvs.conf"))
-        write(self.path("asl_dvs.conf"), text.replace("tgif.network", "prime.tgif.network"))
+        self.assertEqual(self.m.load_conf({"node": True}), (200, "Added 4 favorites and 0 networks. BM UK is the same network as BrandMeister, so its talkgroups are under BrandMeister. "
+                                                                 "TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here. 1 was listed twice. Left out 1 for other modes."))
+        self.assertEqual([(f["label"], f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]],
+                         [("Texas", "3148", "BrandMeister"), ("UK calling", "235", "BrandMeister"), ("Mothership", "31665", "TGIF"), ("ECR", "9050", "TGIF")])
+        self.assertEqual(len(self.nets()), 3)
+        write(self.path("asl_dvs.conf"), read(self.path("asl_dvs.conf")).replace("tgif.network", "prime.tgif.network"))
         self.assertTrue(self.m.node_sync(force=True))
-        self.assertEqual([row[:4] for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "prime.tgif.network:62031", "tgif-word", 5), ("TGIF 2", "prime.tgif.network:62031", "tgif-word", 5)])
+        self.assertEqual([row[:4] for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "prime.tgif.network:62031", "tgif-word", 5)])
         self.assertFalse(self.m.node_sync(force=True))
+
+    def test_the_first_is_on_when_only_the_second_has_talkgroups(self):
+        self.net("TGIF", "remove")
+        self.conf(*self.TWO, ("[DMR_TGIF]\nMothership|31665\n", ""))
+        self.m.load_conf({"node": True})
+        self.assertEqual([row for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "tgif.network:62031", "tgif-word", 5, True, "TGIF")])
+        self.assertEqual([f["num"] for f in self.m.load_settings()["favs"] if f["net"] == "TGIF"], ["9050", "31665"])
+
+    def test_a_removed_or_forgotten_network_does_not_return_as_its_twin(self):
+        self.conf(*self.TWO)
+        self.m.node_sync()
+        self.net("TGIF", "remove")
+        self.net("BrandMeister", "forget")
+        self.assertFalse(self.m.node_sync(force=True))
+        self.assertEqual([row[0::2] for row in self.nets()], [("BrandMeister", "", True), ("DMR+", "passw0rd", False)])
+
+    def test_a_network_renamed_there_keeps_following(self):
+        self.conf(*self.TWO)
+        self.m.node_sync()
+        self.conf(*self.TWO, ("TGIF|tgif-word", "TGIF Main|newer-word"), ("[DMR_TGIF]", "[DMR_TGIF_MAIN]"))
+        self.assertTrue(self.m.node_sync())
+        self.assertEqual([row for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "tgif.network:62031", "newer-word", 5, True, "TGIF Main")])
+        self.assertFalse(self.m.node_sync(force=True))
+
+    def older_cards(self, **more):
+        nets = [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "prefix": 0},
+                {"name": "TGIF", "address": "tgif.network:62031", "password": "", "prefix": 5, "on": False},
+                {"name": "System X", "address": "sysx.example.com:62031", "password": "passw0rd", "prefix": 8},
+                {"name": "TGIF 2", "address": "tgif.network:62031", "password": "word-2", "prefix": 5, "node": "TGIF 2"},
+                {"name": "System Y", "address": "sysx.example.com:62031", "password": "passw0rd", "prefix": 8}, self.bridges(True)[0]]
+        favs = [("Mothership", "31665", "TGIF"), ("One", "101", "TGIF"), ("Mine", "31665", "TGIF 2"), ("ECR", "9050", "TGIF 2"), ("Y", "7", "System Y")]
+        write(self.m.CONF_PATH, json.dumps(dict({"radio": GOOD_RADIO, "nets": nets, "favs": [dict(zip(("label", "num", "net"), row)) for row in favs],
+                                                 "tunes": [{"net": "TGIF 2", "tg": "9050", "at": 5}], "open": "TGIF 2"}, **more)))
+        self.m._SETTINGS["now"] = None
+
+    def test_an_import_joins_the_cards_that_are_here(self):
+        self.older_cards()
+        text = "[DMR_SERVERS]\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|word-2|tgif.network:62031|\n[DMR_TGIF_2]\nLast|3\n[DMR_TGIF]\nNext|2\nOne|101\n"
+        said = self.m.load_conf({"text": text})[1]
+        self.assertEqual(said, "Added 2 favorites and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here.")
+        s = self.m.load_settings()
+        self.assertEqual([(n["name"], n["password"], n["prefix"], n["on"], n["node"]) for n in s["nets"] if not self.m.bridge_of(n)],
+                         [("BrandMeister", WORD, 0, True, ""), ("TGIF", "word-2", 5, True, "TGIF 2"), ("System X", "passw0rd", 8, True, ""), ("System Y", "passw0rd", 8, True, "")])
+        self.assertEqual([(f["label"], f["num"], f["net"]) for f in s["favs"]],
+                         [("Mothership", "31665", "TGIF"), ("One", "101", "TGIF"), ("ECR", "9050", "TGIF"), ("Next", "2", "TGIF"), ("Last", "3", "TGIF"), ("Y", "7", "System Y")])
+        self.assertEqual((s["open"], s["tunes"]), ("TGIF", [{"net": "TGIF", "tg": "9050", "at": 5}]))
+        self.assertEqual((self.m.look(s).tune["tg"], self.m.open_net(s)), ("9050", "TGIF"))
+        self.assertEqual(self.m.load_conf({"text": text})[1], "Added 0 favorites and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 3 were already here.")
+        self.conf(*self.TWO)
+        self.m.node_sync()
+        self.assertEqual([row[0] for row in self.nets()], ["BrandMeister", "TGIF", "System X", "System Y", "DMR+"])
+
+    def test_following_alone_removes_no_card(self):
+        self.older_cards()
+        self.conf(*self.TWO)
+        self.assertTrue(self.m.node_sync())
+        self.assertEqual([(row[0], row[2], row[5]) for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "tgif-word", "TGIF"), ("TGIF 2", "word-2", "TGIF 2")])
+
+    def test_a_file_without_talkgroups_joins_nothing(self):
+        self.older_cards()
+        with self.assertRaisesRegex(self.m.SettingsError, "no DMR favorites"):
+            self.m.load_conf({"text": "[DMR_SERVERS]\nTGIF|tgif-word|tgif.network:62031|\n"})
+        self.assertEqual(len([n for n in self.m.settings_now()["nets"] if n["name"].startswith("TGIF")]), 2)
+
+    def test_a_full_list_says_what_did_not_fit(self):
+        self.older_cards(favs=[{"label": "x", "num": str(n), "net": ("TGIF", "TGIF 2")[n > 60]} for n in range(1, 120)])
+        text = "[DMR_SERVERS]\nTGIF|tgif-word|tgif.network:62031|\n[DMR_TGIF]\nA|200\nB|201\nC|202\nD|5\n"
+        self.assertEqual(self.m.load_conf({"text": text})[1], "Added 1 favorite and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here. "
+                                                              "Left out 2: the list holds 120 favorites.")
 
     def test_its_talkgroups_are_copied_on_request(self):
         self.conf()
@@ -5169,6 +5240,51 @@ class P25(Rooms):
         self.assertEqual(level(3)[0], 500)
 
 
+JOIN_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], wide: {} };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  let hold = false, old = null;
+  await page.route("**/api/status", async (r) => { if (!hold || !old) old = await (await r.fetch()).json(); await r.fulfill({ json: old }); });
+  await page.goto(input.url);
+  await page.waitForSelector("#favs .fav");
+  const cards = () => page.$$eval("#nets [id^=eds-TGS-]:not([id$=-name])", (x) => x.filter((n) => /TGIF/.test(n.id)).map((n) => [n.id.slice(8), n.querySelectorAll(".slot").length, n.querySelectorAll(".slot:not(.blank)").length]));
+  const pick = () => page.evaluate(() => [document.querySelector("#tnet").value, [...document.querySelector("#tnet").options].map((o) => o.value).filter((v) => /TGIF/.test(v)), document.querySelectorAll("#favs .fav:not(.blank)").length]);
+  out.before = [await cards(), await pick()];
+  await page.click("#tab-edit");
+  await page.click("[data-fold=eds-TGS-TGIF]");
+  await page.click("[data-fold='eds-TGS-TGIF 2']");
+  await page.click("[data-net='TGIF 2']");
+  out.open = await page.isVisible("#nform");
+  await page.click("[data-fold=cpbody]");
+  hold = true;
+  await page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from(input.text) });
+  await page.waitForFunction(() => !document.getElementById("eds-TGS-TGIF 2"));
+  out.after = [await cards(), await page.isVisible("#nform"), await page.isDisabled("#esave")];
+  out.said = await page.$$eval(".toast, #toast", (x) => x.map((n) => n.textContent).join(" "));
+  out.rows = await page.$$eval("#eds-TGS-TGIF .slot", (x) => x.map((n) => n.querySelector("span").textContent + " " + n.querySelector("input.n").value + " " + n.querySelector("input.t").value));
+  if (input.shots) await page.screenshot({ path: input.shots + "/join-edit.png", fullPage: true });
+  for (const width of [1280, 390, 320]) { await page.setViewportSize({ width, height: 800 }); out.wide[width] = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)); }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.click("#tab-gateway");
+  hold = false;
+  await page.waitForSelector("#favs .fav[aria-pressed=true]");
+  out.shown = await pick();
+  out.tuned = await page.$eval("#favs .fav[aria-pressed=true]", (n) => n.textContent);
+  if (input.shots) await page.screenshot({ path: input.shots + "/join-gateway.png" });
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 FAVS_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -6085,6 +6201,30 @@ class Page(Web):
         if out.get("skip"):
             self.skipTest(out["skip"])
         return out
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_an_import_makes_one_card_of_two(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.net("TGIF 2", was="", address="tgif.network:62031", password="key-of-tgif")
+        self.m.Watch.read = lambda watch, args: None
+        self.m.HOSTS_LEAST = 3
+        self.m._gh_fetch_impl = lambda url, _limit, head=None: HOST_LIST
+        self.m.save_favs({"favs": [{"num": str(100 * n + i), "net": net, "label": "%s %d" % (net, i)} for n, net in ((1, "TGIF"), (2, "TGIF 2")) for i in range(1, 10)]})
+        self.m.tune({"net": "TGIF 2", "tg": "203"})
+        text = "[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\nTGIF 2|x|tgif.network:62031|\n[DMR_TGIF]\nNew 1|110\n[DMR_TGIF_2]\nNew 2|210\nTGIF 1|101\n"
+        out = self.browse(JOIN_JS, text=text, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["before"], [[["TGIF", 10, 9], ["TGIF 2", 10, 9]], ["TGIF 2", ["TGIF", "TGIF 2"], 9]])
+        self.assertTrue(out["open"])
+        self.assertEqual(out["after"], [[["TGIF", 20, 20]], False, True])
+        self.assertEqual(out["shown"], ["TGIF", ["TGIF"], 20])
+        self.assertIn("Added 2 favorites and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here.", out["said"])
+        self.assertEqual(out["rows"], ["%d %s" % (i + 1, row) for i, row in enumerate(
+            ["TGIF %d %d" % (i, 100 + i) for i in range(1, 10)] + ["TGIF 2 %d %d" % (i, 200 + i) for i in range(1, 10)] + ["New 1 110", "New 2 210"])])
+        self.assertEqual(out["wide"], {"1280": 0, "390": 0, "320": 0})
+        self.assertIn("TGIF 2 3", out["tuned"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_a_handheld_that_is_not_on_tg_9_is_told(self):

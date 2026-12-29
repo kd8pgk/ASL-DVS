@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.22.2"
+VERSION = "0.23.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -5825,34 +5825,39 @@ def node_conf():
 def node_nets(text):
     found = parse_fav_conf(text, fav_limit=5000, net_limit=50)
     used = {fav["net"] for fav in found["favs"] if fav["mode"] == "DMR"}
+    used = {server_of(net) for net in found["nets"] if net["name"] in used}
     out = []
     for net in found["nets"]:
         host = net["address"].rsplit(":", 1)[0].lower()
         if host in ("example.com", "host") or host.endswith(".example.com"):
             continue
-        out.append(dict(net, on=net["name"] in used))
+        out.append(dict(net, on=server_of(net) in used))
     return out
 
 
-def stands_in(net, source):
-    return server_of(net) == server_of(source) and (is_bm(net) or not net["password"])
+def on_server(nets, server):
+    return [net for net in nets if server_of(net) == server]
+
+
+def node_card(nets, name):
+    return next((net for net in nets if net["node"].lower() == name.lower()), None)
 
 
 def merge_node(new, text):
-    skip = [name.lower() for name in new["node_skip"]]
-    added, changed, left, taken = [], [], [], []
+    skip = {name.lower() for name in new["node_skip"]}
+    added, changed, left = [], [], []
     sources = node_nets(text)
     at = {source["name"].lower(): source["address"].lower() for source in sources}
     for source in sources:
         name = source["name"]
         if name.lower() in skip:
             continue
-        mine = next((net for net in new["nets"] if net["node"].lower() == name.lower()), None)
+        mine = node_card(new["nets"], name) or next((net for net in on_server(new["nets"], server_of(source)) if net["node"] and net["node"].lower() not in at), None)
         if mine is None:
-            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if stands_in(net, source) and not net["node"] and net["name"] not in taken), None)
-            if mine:
-                taken.append(mine["name"])
-            if mine and (mine["node"] or mine["password"]):
+            mates = {mate["name"].lower() for mate in on_server(sources, server_of(source))}
+            named = find_net(new["nets"], name)
+            mine = named or next((net for net in new["nets"] if net["node"].lower() in mates or server_of(net) == server_of(source)), None)
+            if (mine and (mine["node"] or mine["password"])) or (mates & skip and not named):
                 continue
         try:
             if mine is None:
@@ -5903,36 +5908,65 @@ def node_sync(force=False):
     return True
 
 
-def import_net(nets, source, taken):
-    mine = next((net for net in nets if net["node"].lower() == source["name"].lower()), None) or find_net(nets, source["name"]) or \
-        next((net for net in nets if stands_in(net, source) and net["name"] not in taken and net["node"] not in taken), None)
+def join_nets(new, servers):
+    joined = OrderedDict()
+    for server in servers:
+        group = [net for net in on_server(new["nets"], server) if not bridge_of(net)]
+        if len(group) < 2:
+            continue
+        first, extra = group[0], [net["name"] for net in group[1:]]
+        giver = next((net for net in group if net["password"]), first)
+        first.update({key: giver[key] for key in ("password", "address", "node")}, on=first["on"] or any(net["on"] and net["password"] for net in group))
+        rows, favs = by_network(new["favs"], new["nets"]), OrderedDict()
+        for row in rows + new["tunes"]:
+            if row["net"] in extra:
+                row["net"] = first["name"]
+        for row in rows:
+            favs.setdefault((row["net"], row["num"]), row)
+        new["favs"] = list(favs.values())
+        new["open"] = first["name"] if new["open"] in extra else new["open"]
+        new["nets"] = [net for net in new["nets"] if net["name"] not in extra]
+        joined[first["name"]] = extra
+    return joined
+
+
+def import_net(nets, source, first):
+    cards = [find(nets, one["name"]) for one in (source, first) for find in (node_card, find_net)] + on_server(nets, server_of(first))
+    mine = next((net for net in cards if net), None)
     if mine is None:
-        before, nets = nets, put_net(nets, dict(source, prefix=free_prefix(nets, source)))
+        before, nets = nets, put_net(nets, dict(first, prefix=free_prefix(nets, first)))
         return nets, fresh_net(before, nets)["name"], True
-    if source["password"] and not mine["password"]:
-        nets = put_net(nets, dict(mine, password=source["password"], address=source["address"]), mine["name"])
+    if first["password"] and not mine["password"]:
+        nets = put_net(nets, dict(mine, password=first["password"], address=first["address"]), mine["name"])
     return nets, mine["name"], False
 
 
-def import_conf(new, text):
-    found = parse_fav_conf(text, fav_limit=500, net_limit=50)
-    count = {"new": 0, "same": 0, "other": 0, "bad": len(found["bad"]), "nets": 0}
-    sources = {net["name"]: net for net in found["nets"]}
-    names, own = {}, [net["name"] for net in found["nets"]]
-    for fav in found["favs"]:
-        if fav["mode"] not in ("DMR", "STFU"):
-            count["other"] += 1
-            continue
-        name = fav.get("net") or next((net["name"] for net in found["nets"] if is_bm(net)), BM_NAME)
+def import_conf(new, found, joined):
+    count = {"new": 0, "same": 0, "twice": 0, "full": 0, "bad": len(found["bad"]), "nets": 0}
+    sources = OrderedDict((net["name"], net) for net in found["nets"])
+    firsts = {net["name"]: group[0] for group in by_server(found["nets"]) for net in group}
+    bm = next((net["name"] for net in found["nets"] if is_bm(net)), BM_NAME)
+    rows = [(fav.get("net") or bm, fav) for fav in found["favs"] if fav["mode"] in ("DMR", "STFU")]
+    count["other"] = len(found["favs"]) - len(rows)
+    order = [bm] + list(sources) if bm not in sources else list(sources)
+    names, had = {}, [(fav["net"], fav["num"]) for fav in new["favs"]]
+    for name, fav in sorted(rows, key=lambda row: order.index(row[0])):
         try:
             if name not in names:
-                new["nets"], names[name], added = import_net(new["nets"], sources.get(name) or bm_net(), own + list(names.values()))
+                source = sources.get(name) or bm_net()
+                first = firsts.get(name, source)
+                new["nets"], names[name], added = import_net(new["nets"], source, first)
                 count["nets"] += added
-            if any((f["net"], f["num"]) == (names[name], fav["num"]) for f in new["favs"]):
-                count["same"] += 1
-                continue
-            new["favs"] = put_fav(new["favs"], new["nets"], dict(fav, net=names[name]))
-            count["new"] += 1
+                if first is not source and name != names[name] and name not in joined.setdefault(names[name], []):
+                    joined[names[name]].append(name)
+            key = (names[name], fav["num"])
+            if key in had or any((f["net"], f["num"]) == key for f in new["favs"]):
+                count["same" if key in had else "twice"] += 1
+            elif len(new["favs"]) >= FAV_MAX:
+                count["full"] += 1
+            else:
+                new["favs"] = put_fav(new["favs"], new["nets"], dict(fav, net=names[name]))
+                count["new"] += 1
         except SettingsError as exc:
             log_event("Favorites file: %s %s was left out: %s" % (name, fav["num"], exc), "warn")
             count["bad"] += 1
@@ -5949,23 +5983,32 @@ def load_conf(body):
     text = node_conf() if node else body.get("text")
     if not isinstance(text, str) or not text.strip():
         raise SettingsError("Node Controller's settings are not on this Pi." if node else "That file is empty.")
-    count = {}
+    count, joined = {}, OrderedDict()
 
     def edit(new):
+        found = parse_fav_conf(text, fav_limit=500, net_limit=50)
+        servers = [server_of(net) for net in found["nets"] + ([bm_net()] if any(fav["mode"] == "STFU" for fav in found["favs"]) else [])]
+        joined.update(join_nets(new, list(OrderedDict.fromkeys(servers))))
         before = len(new["nets"])
         if node:
             new["node_skip"] = []
             merge_node(new, text)
         before = len(new["nets"]) - before
-        count.update(import_conf(new, text))
+        count.update(import_conf(new, found, joined))
         count["nets"] += before
-        if not count["new"] and not count["same"]:
+        if not count["new"] + count["same"] + count["full"]:
             raise SettingsError("Node Controller has no DMR talkgroups saved." if node else
                                 "That file has no DMR favorites. Load nodetalker_favorites.conf or asl_dvs.conf from your node.")
     old = change_settings(edit)
     said = "Added %s and %s." % (_count(count["new"], "favorite", "favorites"), _count(count["nets"], "network", "networks"))
+    for name, extra in joined.items():
+        said += " %s %s the same network as %s, so %s talkgroups are under %s." % (_spell(extra), *(("is", name, "its") if len(extra) == 1 else ("are", name, "their")), name)
     if count["same"]:
         said += " %d %s already here." % (count["same"], "was" if count["same"] == 1 else "were")
+    if count["twice"]:
+        said += " %d %s listed twice." % (count["twice"], "was" if count["twice"] == 1 else "were")
+    if count["full"]:
+        said += " Left out %d: the list holds %d favorites." % (count["full"], FAV_MAX)
     if count["other"]:
         said += " Left out %d for other modes." % count["other"]
     if count["bad"]:
@@ -11016,7 +11059,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <p class="hint" id="wordnote"></p>
 <div class="acts"><button class="btn green" type="submit" id="nsave" style="flex-grow:2">Save network</button><button class="btn" type="button" id="nclose">Close</button><button class="btn" type="button" id="nforget">Forget password</button><button class="btn red" type="button" id="ndrop">Remove</button></div>
 </form></section>
-<section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
+<section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><p class="hint">Two networks on the same server, such as TGIF and TGIF 2, become one: the first keeps its name and password, and gets the talkgroups of both.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 <section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
 <div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF, NXDN, P25 and M17 rooms, and the NXDN IDs, come from the same site while DMR2YSF, DMR2NXDN, DMR2P25 or DMR2M17 is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
@@ -11333,7 +11376,7 @@ function drawCards(){
   put($("nets"),saved.nets.length?saved.nets.map(netCard):[el("p","hint","No networks yet.")]);
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
-function showLists(){hotLine();keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));for(const o of $("tnet").options)o.dataset.mode=modeOf(o.value);drawCards();favKey="";if(status)drawFavs(status);}
+function showLists(){hotLine();const was=$("tnet").value;keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));if($("tnet").value!==was)favNet="";for(const o of $("tnet").options)o.dataset.mode=modeOf(o.value);drawCards();favKey="";if(status)drawFavs(status);}
 async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
 function bridgeSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
 function levelBox(n){
@@ -11664,7 +11707,7 @@ function watchList(){
 function drawFavs(s){
   const sel=$("tnet");
   const used=s.open||s.tune.net,mark=[used,s.tune.net,s.tune.tg].join("|");
-  if(sel.length&&!keying&&mark!==favNet){if((!favNet||tab!=="gateway")&&[...sel.options].some((o)=>o.value===used))sel.value=used;favNet=mark;}
+  if(sel.length&&!keying&&mark!==favNet){const has=[...sel.options].some((o)=>o.value===used);if((!favNet||tab!=="gateway")&&has)sel.value=used;if(has||!used)favNet=mark;}
   const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
   $("tgo").disabled=!ready;drawOff();const rooms=!!roomsOf(name),words=byName(name),ask_=words?"M17-USA":rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){const i=$("tnum");i.placeholder=ask_;i.inputMode=words?"text":"numeric";i.value=typedNum(i.value,name);i.setAttribute("aria-label",words?"Reflector name":rooms?ask_:"Talkgroup number");$("tform").classList.toggle("mods",words);$("tmod").hidden=!words;$("tmod").value="";tmodLook();}
   if(key===favKey)return;favKey=key;

@@ -1,6 +1,23 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_22_2_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_23_0_20261229.py`. Newest entries first.
+
+## 0.23.0 (2026-12-29)
+
+**Two networks on the same server become one when you import from your node.**
+
+- **Copy from your node** (Copy talkgroups and Load the file): when your node has a network twice, such as TGIF and TGIF 2, the
+  gateway keeps the first and puts the talkgroups of both under it, the first list first. A talkgroup that is on both is kept once,
+  with its name from the first. All BrandMeister servers count as one network, as before.
+- **Two cards that are here already** are joined by the import too, if their server is in it: the second card's favorites move to
+  the first, and the second card goes away. The first keeps its name and password; without a password it takes the second's. A
+  talkgroup tuned on the second is tuned on the first.
+- The card grows by 10 rows at a time, so two full lists show 20. The list still holds 120 favorites over all networks.
+- The message says which networks were joined, how many talkgroups were listed twice, and how many did not fit.
+- **Following Node Controller** on the same Pi no longer adds a second card for a server that has one, and never removes a card by
+  itself. A network you removed or whose password you forgot here does not come back under its second name. A network that gets a
+  new name in Node Controller is still followed.
+- When the network shown on the Gateway tab goes away, its menu moves to the tuned network, not to the first in the list.
 
 ## 0.22.2 (2026-12-29)
 
