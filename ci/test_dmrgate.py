@@ -2616,7 +2616,7 @@ class Copies(Base):
         card = page[page.index('<section class="card" id="crcard">'):]
         card = card[:card.index("</section>")]
         self.assertLess(page.index('id="incard"'), page.index('id="crcard"'))
-        self.assertNotIn("<section", page[page.index('id="crcard"'):page.index("</main>")])
+        self.assertEqual(re.findall(r"<section[^>]*>", page[page.index('id="crcard"'):page.index("</main>")]), ['<section class="card" data-pwr>'])
         said = dict(re.findall(r"<dt>(.*?)</dt><dd>(.*?)</dd>", card))
         self.assertEqual(len(said), card.count("<dt>"))
         for prog in self.m.PROGRAMS.values():
@@ -3156,7 +3156,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.spill[w + tab] = await page.evaluate(spill);
       out.wide[w + tab] = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     }
-    await page.click("#p-off");
+    await page.click("#p-system [data-pwr] .red");
     out.dialog[w] = await page.evaluate(box, "#ask");
     await page.click("#askno");
     if (w === 320) {
@@ -3535,6 +3535,154 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+SIZE_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], wide: [] };
+  const opened = async (options) => {
+    const page = await (await browser.newContext(options)).newPage();
+    page.setDefaultTimeout(9000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    await page.goto(input.url);
+    await page.waitForSelector("#tab-edit");
+    return page;
+  };
+  const tabs = ["gateway", "heard", "system", "edit"];
+  const page = await opened({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: input.shots ? 2 : 1 });
+  const shown = (name) => page.click("#tab-" + name).then(() => page.waitForSelector("#p-" + name + ":not([hidden])"));
+  const title = async (name) => { await shown(name); return page.$eval("#p-" + name + " .card h2", (n) => Math.round(n.getBoundingClientRect().height * 10) / 10); };
+  const titles = async () => { const got = []; for (const name of tabs) got.push(await title(name)); return got; };
+  const slide = (name, v) => page.$eval("#ts-" + name, (n, x) => { n.value = x; n.dispatchEvent(new Event("input", { bubbles: true })); }, v);
+  const rows = () => page.$$eval("#tsrows input", (x) => x.map((n) => [document.querySelector("label[for=" + n.id + "]").textContent, n.value, n.nextElementSibling.textContent]));
+  const card = () => page.$eval("#tscard", (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height), Math.round(r.width)]; });
+  out.full = await titles();
+  out.folded = !(await page.isVisible("#tsrows"));
+  await page.click("[data-fold=tsbody]");
+  out.open = await page.isVisible("#ts-edit");
+  out.first = await rows();
+  out.limits = await page.$eval("#ts-gateway", (n) => [n.min, n.max, n.step]);
+  await page.locator("#tscard").scrollIntoViewIfNeeded();
+  const before = await card();
+  if (input.shots) await page.locator("#tscard").screenshot({ path: input.shots + "/size-card.png" });
+  await slide("edit", 50);
+  const after = await card();
+  out.card = [Math.abs(after[1] - before[1]) < 3, Math.abs(after[2] - before[2]) < 34, after[0] >= 0 && after[0] + after[1] <= 900];
+  await slide("gateway", 25);
+  await slide("heard", 75);
+  await slide("system", 60);
+  await page.focus("#ts-system");
+  await page.keyboard.press("ArrowLeft");
+  out.set = await rows();
+  out.small = await titles();
+  await page.reload();
+  await page.waitForSelector("#tab-edit");
+  out.again = [await rows(), await titles()];
+  await shown("edit");
+  await page.click("[data-fold=tsbody]");
+  await page.waitForSelector("#ts-edit", { state: "visible" });
+  for (const v of [25, 50, 75, 100]) {
+    for (const name of tabs) await slide(name, v);
+    for (const [width, height] of [[320, 480], [768, 900], [1280, 900]]) {
+      await page.setViewportSize({ width, height });
+      for (const name of tabs) {
+        await shown(name);
+        const over = await page.evaluate((id) => document.documentElement.scrollWidth - innerWidth > 0 || [...document.querySelectorAll("#" + id + " .card")].some((n) => n.offsetParent && n.scrollWidth > n.clientWidth + 1), "p-" + name);
+        if (over) out.wide.push([v, width, name]);
+        if (input.shots && width === 1280 && v === 50) await page.screenshot({ path: input.shots + "/size-" + name + ".png" });
+      }
+    }
+  }
+  await page.evaluate(() => localStorage.setItem("dmrgate-text-size", '{"gateway": 5, "heard": "big", "system": 400}'));
+  await page.reload();
+  await page.waitForSelector("#tab-edit");
+  out.odd = (await rows()).map((x) => x[1]);
+  await page.evaluate(() => localStorage.setItem("dmrgate-text-size", "{"));
+  await page.reload();
+  await page.waitForSelector("#tab-edit");
+  out.damaged = (await rows()).map((x) => x[1]);
+  const phone = await opened({ viewport: { width: 390, height: 844 }, userAgent: "Mozilla/5.0 Chrome/140.0 Mobile GatewayApp/0.1.0" });
+  await phone.click("#tab-edit");
+  await phone.click("[data-fold=tsbody]");
+  await phone.locator("#tscard").scrollIntoViewIfNeeded();
+  const at = () => phone.$eval("#tscard", (n) => Math.round(n.getBoundingClientRect().top));
+  const was = await at();
+  await phone.$eval("#ts-edit", (n) => { n.value = 50; n.dispatchEvent(new Event("input", { bubbles: true })); });
+  out.phone = [await phone.$$eval("#tsrows label", (x) => x.map((n) => n.textContent)), Math.abs(await at() - was) < 6, await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth)];
+  if (input.shots) await phone.screenshot({ path: input.shots + "/size-phone.png" });
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e.stack || e); process.exit(1); });
+"""
+
+POWER_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], sent: [], last: {}, asked: [], wide: [], phone: {} };
+  const opened = async (options) => {
+    const page = await (await browser.newContext(options)).newPage();
+    page.setDefaultTimeout(9000);
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+    await page.route("**/api/power", (route) => { out.sent.push(JSON.parse(route.request().postData()).action); return route.fulfill({ json: { ok: true, message: "Sent" } }); });
+    await page.goto(input.url);
+    await page.waitForSelector("#tab-edit");
+    return page;
+  };
+  const page = await opened({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: input.shots ? 2 : 1 });
+  const cards = (p, name) => p.$$eval("#p-" + name + " .card", (x) => x.filter((n) => n.offsetParent).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((n) => n.querySelector("h2").textContent));
+  for (const name of ["gateway", "system", "edit"]) {
+    await page.click("#tab-" + name);
+    out.last[name] = (await cards(page, name)).filter((x) => x === "Power").length + " " + await page.$eval("#p-" + name, (n) => { const all = [...n.querySelectorAll(".card,#path")].filter((x) => x.offsetParent), low = Math.max(...all.map((x) => x.getBoundingClientRect().bottom)); return Math.abs(n.querySelector("[data-pwr]").getBoundingClientRect().bottom - low) < 2; });
+    for (const [button, title] of [["Restart Pi", "Restart the Pi?"], ["Shut down", "Shut the Pi down?"]]) {
+      const b = page.locator("#p-" + name + " [data-pwr] button", { hasText: button });
+      await b.click();
+      await page.waitForSelector("#ask[open]");
+      out.asked.push(await page.$eval("#askt", (n) => n.textContent) === title);
+      await page.click("#askno");
+      await page.waitForSelector("#ask[open]", { state: "hidden" });
+      const before = out.sent.length;
+      await b.click();
+      await Promise.all([page.waitForResponse("**/api/power"), page.click("#askyes")]);
+      await page.waitForFunction((x) => !document.querySelector("#ask").open && !x.disabled, await b.elementHandle());
+      out.asked.push(out.sent.length === before + 1);
+    }
+    for (const [width, height] of [[320, 480], [768, 900], [1280, 900]]) {
+      await page.setViewportSize({ width, height });
+      if (await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) > 0) out.wide.push([name, width]);
+      if (input.shots) { await page.locator("#p-" + name + " [data-pwr]").scrollIntoViewIfNeeded(); await page.screenshot({ path: input.shots + "/power-" + name + "-" + width + ".png" }); }
+    }
+  }
+  const phone = await opened({ viewport: { width: 390, height: 844 }, userAgent: "Mozilla/5.0 Chrome/140.0 Mobile GatewayApp/0.1.0" });
+  out.phone.gateway = (await cards(phone, "gateway")).pop();
+  out.phone.over = [];
+  for (const [width, height] of [[390, 844], [360, 640], [320, 480], [844, 390], [667, 375], [1024, 700]]) {
+    await phone.setViewportSize({ width, height });
+    const pwr = phone.locator("#p-gateway [data-pwr]");
+    await pwr.locator("button").last().scrollIntoViewIfNeeded();
+    if (await phone.evaluate(() => { const at = (q) => document.querySelector(q).getBoundingClientRect(), a = at("#p-gateway [data-pwr]"), nav = at("nav"); return a.bottom > nav.top + 1 || ["#air", "#picks", "#pend"].map(at).some((n) => n.height && a.top < n.bottom - 1 && a.bottom > n.top + 1 && a.left < n.right - 1 && a.right > n.left + 1); })) out.phone.over.push([width, height]);
+    if (input.shots) await phone.screenshot({ path: input.shots + "/pwrphone-" + width + ".png" });
+  }
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.locator("#p-gateway [data-pwr] button").first().click();
+  await phone.waitForSelector("#ask[open]");
+  out.phone.asked = await phone.$eval("#askt", (n) => n.textContent);
+  await phone.click("#askno");
+  await phone.click("#tab-edit");
+  out.phone.edit = (await cards(phone, "edit")).pop();
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e.stack || e); process.exit(1); });
+"""
+
 OTHERS_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -3615,7 +3763,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.line = [await line()];
     out.cards = await page.evaluate(() => {
       const panel = document.getElementById("p-heard"), at = (n) => n.getBoundingClientRect(), [list, calls] = [...panel.children].map(at), pad = parseFloat(getComputedStyle(panel).paddingLeft) + 1;
-      return [[...panel.querySelectorAll("h2")].map((n) => n.textContent), Math.abs(list.width + 2 * pad - at(panel).width) < 1, Math.abs(list.width - calls.width) < 1, calls.top > list.bottom, document.querySelectorAll("#p-gateway h2").length];
+      return [[...panel.querySelectorAll("h2")].map((n) => n.textContent), Math.abs(list.width + 2 * pad - at(panel).width) < 1, Math.abs(list.width - calls.width) < 1, calls.top > list.bottom, [...document.querySelectorAll("#p-gateway h2")].map((n) => n.textContent)];
     });
     await page.click("#hhold");
     out.held = await button();
@@ -4154,7 +4302,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.goto(input.url);
     await page.waitForSelector("#favs .fav");
     await page.click("#tab-edit");
-    const last = await page.evaluate(() => [...document.querySelectorAll("#p-edit .card")].slice(-3).map((x) => x.id).join());
+    const last = await page.evaluate(() => [...document.querySelectorAll("#p-edit .card")].slice(-5).map((x) => x.id || x.textContent.slice(0, 5)).join());
     const shut = await page.isVisible("#files");
     await page.click("[data-fold=fbody]");
     await page.waitForSelector("[data-file]");
@@ -5333,7 +5481,7 @@ class Page(Web):
         out = self.browse(IDS_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["start"], [["User IDs: No list yet", "Servers: No list yet", "Updated: Never"], "Download", True])
-        self.assertEqual(out["order"][:2] + out["order"][-4:], ["Hotspot settings", "DM-1701", "User IDs and servers", "Config files", "Install", "Credits"])
+        self.assertEqual(out["order"][:2] + out["order"][-4:], ["Hotspot settings", "DM-1701", "Text size", "Install", "Credits", "Power"])
         self.assertEqual(out["fold"], [[False, "false", ["Show", "Download", "Remove"]], [True, "true", ["Hide", "Update", "Remove"]],
                                        [False, "false", ["Show", "Update", "Remove"]], [True, "true", ["Hide", "Update", "Remove"]]])
         self.assertRegex(out["bar"][0], r"^[0-9.]+ MB of 16\.2 MB")
@@ -5518,12 +5666,12 @@ class Page(Web):
         out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=system)])
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
-        self.assertEqual(out["plain"]["cards"], ["air", "Favorites"])
-        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off"])
+        self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Power"])
+        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off", "Restart Pi", "Shut down"])
         self.assertEqual(out["plainBack"], ["undefined", ""])
-        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites"], "buttons": ["Connect", "Disconnect", "Transmit off"]})
+        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "Restart Pi", "Shut down"]})
         self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
-        self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "Install", "Credits"])
+        self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "Text size", "Install", "Credits", "Power"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
             self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]], size)
@@ -5607,12 +5755,41 @@ class Page(Web):
         out = self.browse(HOLD_JS)
         live = ["Pause", "false", "Pause: stop new entries moving the list", ""]
         self.assertEqual((out["errors"], out["wide"]), ([], [[0, 0]] * 4))
-        self.assertEqual(out["cards"], [["Last heard", "Through this gateway"], True, True, True, 1])
+        self.assertEqual(out["cards"], [["Last heard", "Through this gateway"], True, True, True, ["Favorites", "Power"]])
         self.assertEqual(out["line"], ["", "TGIF: No answer", "TGIF: No answer\nMine: No list", "No network is on. Turn one on, on the Edit tab."])
         self.assertEqual(out["long"], [True, True, 900, True])
         self.assertEqual((out["live"], out["held"]), (live, ["Resume", "true", "Resume", "paused"]))
         self.assertEqual(out["counted"], [["Resume", "true", "Resume (1 new)", "1 new"], ["KA1QRM"]])
         self.assertEqual((out["resumed"], out["other"]), ([live, ["W4QSO", "KA1QRM"]], live))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_power_cards(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.two()
+        self.installed()
+        out = self.browse(POWER_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual((out["errors"], out["wide"]), ([], []))
+        self.assertEqual(out["last"], {"gateway": "1 true", "system": "1 true", "edit": "1 true"})
+        self.assertEqual((out["asked"], out["sent"]), ([True] * 12, ["reboot", "shutdown"] * 3))
+        self.assertEqual(out["phone"], {"gateway": "Power", "edit": "Power", "over": [], "asked": "Restart the Pi?"})
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_text_size_of_each_tab(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.two()
+        self.installed()
+        self.m.save_favs({"favs": [{"num": str(9000 + n), "net": "TGIF", "label": "Room %d" % n} for n in range(30)]})
+        out = self.browse(SIZE_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        names = ["Gateway", "Last Heard", "System", "Edit"]
+        rows = lambda *sizes: [[name, str(size), "%d %%" % size] for name, size in zip(names, sizes)]
+        self.assertEqual((out["errors"], out["wide"], out["folded"], out["open"], out["limits"]), ([], [], True, True, ["25", "100", "5"]))
+        self.assertEqual((out["first"], out["set"], out["again"][0]), (rows(100, 100, 100, 100), rows(25, 75, 55, 50), rows(25, 75, 55, 50)))
+        self.assertEqual(out["card"], [True, True, True])
+        for got in (out["small"], out["again"][1]):
+            for full, small, size in zip(out["full"], got, (.25, .75, .55, .5)):
+                self.assertAlmostEqual(small / full, size, delta=.05)
+        self.assertEqual((out["odd"], out["damaged"]), (["100"] * 4, ["100"] * 4))
+        self.assertEqual(out["phone"], [["Gateway", "Last Heard", "Edit"], True, 0])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_other_services_in_a_browser(self):
@@ -5648,7 +5825,7 @@ class Page(Web):
         self.m._run = lambda cmd, timeout=0: ""
         out = self.browse(FILES_JS)
         self.assertEqual(out["errors"], [("Failed to load resource: the server responded with a status of 401 (Unauthorized)")] * len(out["errors"]))
-        self.assertEqual(out["list"], ["fcard,incard,crcard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
+        self.assertEqual(out["list"], ["fcard,tscard,incard,crcard,Power", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
         for size, got in out["sizes"].items():
             self.assertEqual((got["box"], got["wide"], got["page"], got["spill"]), ([0, 0, 0, 0], 0, 0, []), size)
             self.assertGreaterEqual(got["high"], 220, size)
@@ -5885,7 +6062,7 @@ class Page(Web):
         self.assertEqual(out["kept"], [bm, ["Mothership 31665", " 5009050"]])
         self.assertTrue(out["under"])
         self.assertEqual(out["row"], {width: [["Start", "Disconnect", "Transmit off"], True, True] for width in ("320", "390", "768", "1280")})
-        self.assertEqual(out["folds"], [[["Show", "false", False]] * 13, [["Hide", "true", True]] * 13] * 4)
+        self.assertEqual(out["folds"], [[["Show", "false", False]] * 14, [["Hide", "true", True]] * 14] * 4)
         self.assertEqual(out["lines"][:2], ["433.550 MHz, color code 3, N0CALL, 1234567-07", "Not plugged in"])
         copied = out["lines"][2].split("\n")
         self.assertEqual((copied[:1], len(copied) - 1), (["DMR_1701_Gateway %s, DM-1701" % self.m.VERSION], out["lines"][3]))

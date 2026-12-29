@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.21.0"
+VERSION = "0.22.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -10842,6 +10842,8 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .svc .acts{flex-wrap:nowrap}.svc .acts .btn{flex:1 1 auto}
 .svc b{display:block}.svc small{font-size:13px;color:var(--soft)}
 #osvcs .svc{grid-template-columns:minmax(150px,1.4fr) minmax(150px,1.6fr) auto}
+#tsrows{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:center}#tsrows label{margin:0}
+.sl{display:flex;align-items:center;gap:10px;min-width:0}.sl input[type=range]{flex:1;min-width:0;min-height:44px;padding:0;border:0;background:none;accent-color:var(--amber)}.sl output{flex:0 0 4em;text-align:right;color:var(--soft);font-variant-numeric:tabular-nums}
 .switch{position:relative;width:60px;height:32px;padding:0;margin:6px 0;border:1px solid var(--border2);border-radius:16px;background:var(--surface2);cursor:pointer;transition:background .15s,border-color .15s}
 .switch i{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:var(--soft);transition:left .15s,background .15s}
 .switch[aria-checked=true]{border-color:#00704a;background:rgba(0,224,144,.18)}.switch[aria-checked=true] i{left:31px;background:var(--green)}
@@ -10899,6 +10901,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone #airname{min-height:1.45em}
 .phone #picks{flex:1 0 auto;display:flex}
 .phone #picks>.card{flex:1 1 0}
+.phone #p-gateway [data-pwr]{order:2}.phone #p-gateway [data-pwr] .body{padding:10px}.phone #p-gateway [data-pwr] .hint{display:none}
 .phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
 .phone #tform.mods{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
 .phone #favs{flex:1 1 0;height:auto;min-height:150px}
@@ -10909,8 +10912,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone #toast{bottom:80px}.phone.typing #toast{bottom:8px}
 .phone body:has(#p-edit:not([hidden]) #savebar.dirty) #toast{bottom:calc(var(--bar,70px) + 80px)}
 @media (orientation:landscape) and (min-width:600px){
-  .phone #p-gateway{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:max-content 1fr;align-items:start}
-  .phone #picks{grid-area:1/2/3/3;align-self:stretch}.phone #pend{grid-area:2/1}
+  .phone #p-gateway{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:max-content 1fr max-content;align-items:start}
+  .phone #picks{grid-area:1/2/4/3;align-self:stretch}.phone #pend{grid-area:2/1}.phone #p-gateway [data-pwr]{grid-area:3/1}
 }
 @media (orientation:landscape) and (min-width:600px) and (max-height:520px){
   .phone #picks h2{display:none}
@@ -10937,6 +10940,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="favs"></div></section>
 </div>
 <section id="path" aria-label="Signal path"></section>
+<section class="card" data-pwr></section>
 </div>
 <div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
 <section class="card col" id="hcard" style="gap:0"><div class="cardhead"><h2>Last heard</h2><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
@@ -10961,7 +10965,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" id="upcard"><div class="cardhead"><h2>Updates</h2><div class="step-actions"><button class="btn small" type="button" id="upcheck">Check GitHub</button><button class="btn small green" type="button" id="upget">Update</button></div></div><dl id="upfacts"></dl>
 <div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div>
 <div class="cardhead" id="uplibhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
-<section class="card"><h2>Power</h2><div class="body"><div class="acts"><button class="btn amber" type="button" id="p-reboot">Restart Pi</button><button class="btn red" type="button" id="p-off">Shut down</button></div><p class="hint">Each one asks first. The radio leaves hotspot mode about 20 seconds after the Pi stops.</p></div></section>
+<section class="card" data-pwr></section>
 </div></div></div>
 <div class="panel" id="p-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
 <section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="hothead">Hotspot settings</h2><small id="hotline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="rform" aria-controls="rform" aria-describedby="hothead" aria-expanded="false">Show</button></div></div></div><form class="body" id="rform" style="display:none" autocomplete="off">
@@ -11000,6 +11004,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
 <div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF, NXDN, P25 and M17 rooms, and the NXDN IDs, come from the same site while DMR2YSF, DMR2NXDN, DMR2P25 or DMR2M17 is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
+<section class="card" id="tscard"><div class="cardhead"><h2 id="tshead">Text size</h2><button class="btn small" type="button" data-fold="tsbody" aria-controls="tsbody" aria-describedby="tshead" aria-expanded="false">Show</button></div><div class="body" id="tsbody" style="display:none"><div id="tsrows"></div><p class="hint">Each tab has its own size. It is kept in this web browser, so a phone and a computer can differ. This card stays at full size, so you can always change it back.</p></div></section>
 <section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
 <div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
@@ -11047,6 +11052,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <dt>Last heard</dt><dd>From the public pages of BrandMeister, TGIF, FreeDMR, FreeSTAR, QuadNet, AmComm, ADN and Ham United. Each network owns its data.</dd>
 </dl>
 </div></section>
+<section class="card" data-pwr></section>
 </div>
 </main>
 <div id="toast" role="status" hidden></div>
@@ -11267,7 +11273,7 @@ function take(next,at,drop){
 function editNote(){
   const on=unsaved(),p=$("enote"),all=saved.favs.length,t=on?"Favorites not saved yet.":count(saved.nets.length,"network")+", "+count(all,"favorite")+(all?": "+saved.nets.map((n)=>[savedOn(n.name).length,n.name]).filter(([c])=>c).map(([c,n])=>c+" on "+n).join(", "):"")+".";
   $("savebar").classList.toggle("dirty",on);for(const b of [$("esave"),...document.querySelectorAll("[data-save]")])b.disabled=!on;p.className=on?"warn":"";if(p.textContent!==t)p.textContent=t;
-  document.body.style.setProperty("--bar",$("savebar").offsetHeight+"px");
+  document.body.style.setProperty("--bar",$("savebar").getBoundingClientRect().height+"px");
 }
 function redraw(name,i,want){
   drawCards();const c=$(sectionOf(name)),r=[...c.querySelectorAll(".slot")].slice(0,i+1).filter((x)=>!x.matches(".blank")).pop(),b=r?r.querySelector(want+":not(:disabled)")||r.querySelector(".red"):c.previousElementSibling.querySelector(".acts .btn:last-child");
@@ -11654,7 +11660,7 @@ function drawFavs(s){
   if(!favs.length){box.firstChild.style.padding="12px 16px";box.firstChild.style.borderBottom="1px solid var(--border)";}
   box.scrollTop=top;favShown=[name,pick];
   const hit=seek&&box.querySelector("[aria-pressed=true]");
-  if(hit){const a=box.getBoundingClientRect(),b=hit.getBoundingClientRect();if(b.top<a.top)box.scrollTop-=a.top-b.top;else if(b.bottom>a.bottom)box.scrollTop+=b.bottom-a.bottom;}
+  if(hit){const a=box.getBoundingClientRect(),b=hit.getBoundingClientRect(),z=a.height/box.offsetHeight||1;if(b.top<a.top)box.scrollTop-=(a.top-b.top)/z;else if(b.bottom>a.bottom)box.scrollTop+=(b.bottom-a.bottom)/z;}
   if(favAt>=0&&document.activeElement===document.body&&$("favs").children[favAt])$("favs").children[favAt].focus({preventScroll:true});
   favAt=-1;
 }
@@ -11810,6 +11816,24 @@ function drawService(x){
   for(const a of list){const b=el("button","btn small"+(a==="stop"?" red":""),a);b.type="button";b.setAttribute("aria-label",a+" "+x.name);b.addEventListener("click",()=>service(b,x,a));acts.append(b);}
   row.append(name,el("div",x.tone,x.text),acts);return row;
 }
+const sizes={},SIZES_KEY="dmrgate-text-size";
+function sizeOn(name,v){sizes[name]=v;$("p-"+name).style.zoom=v===100?"":String(v/100);if(name==="edit")$("tscard").style.zoom=v===100?"":String(100/v);}
+function sizeRow([name,title]){
+  const l=el("label","",title),w=el("span","sl"),i=el("input"),o=el("output","",sizes[name]+" %");
+  i.type="range";i.min=25;i.max=100;i.step=5;i.value=sizes[name];l.htmlFor=i.id="ts-"+name;o.htmlFor=i.id;w.append(i,o);
+  i.addEventListener("input",()=>{
+    const card=$("tscard"),was=card.getBoundingClientRect().top;sizeOn(name,Number(i.value));o.textContent=i.value+" %";
+    const by=card.getBoundingClientRect().top-was;if(phone)$("p-edit").scrollTop+=by*100/sizes.edit;else scrollBy(0,by);
+    try{localStorage.setItem(SIZES_KEY,JSON.stringify(sizes));}catch(e){}
+  });
+  return[l,w];
+}
+function drawSizes(){
+  let kept={};try{kept=JSON.parse(localStorage.getItem(SIZES_KEY))||{};}catch(e){}
+  const tabs=[["gateway","Gateway"],["heard","Last Heard"],["system","System"],["edit","Edit"]].filter(([name])=>!phone||name!=="system");
+  for(const [name] of tabs){const v=Number(kept[name]);sizeOn(name,v>=25&&v<=100?v:100);}
+  put($("tsrows"),tabs.flatMap(sizeRow));
+}
 const switchOf=(name)=>[...$("osvcs").querySelectorAll("button")].find((n)=>n.getAttribute("aria-label")===name);
 function drawOther(x){
   const row=el("div","svc"),name=el("div"),b=el("button","switch");
@@ -11903,7 +11927,7 @@ $("tnum").addEventListener("input",()=>{$("tnum").value=typedNum($("tnum").value
 tmodLook=modules($("tnum"),$("tmod"),()=>{});
 const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
-for(const id of ["dmbody","cpbody","idbody","fbody","uplib","crbody"])fold(id,true);
+for(const id of ["dmbody","cpbody","idbody","fbody","tsbody","uplib","crbody"])fold(id,true);
 $("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
 $("uf-find-inp").addEventListener("input",()=>findStart("uf"));$("uf-find-inp").addEventListener("keydown",(e)=>findKey(e,"uf"));
 const ufStep=(way)=>{findStep("uf",way);if(matchMedia("(hover:hover)").matches)$("uf-textarea").focus({preventScroll:true});};
@@ -11971,11 +11995,21 @@ $("upcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Install out
 $("upfile").addEventListener("click",()=>$("upfin").click());
 $("upfin").addEventListener("change",()=>{const f=$("upfin").files[0];if(!f)return;act($("upfile"),async()=>{try{if(f.size>5242880)throw new Error("That file is larger than 5 MB, so it is not a version of this page.");return await api(libUrl("upload",f.name),f);}finally{$("upfin").value="";}});});
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
-$("p-reboot").addEventListener("click",async()=>{if(await ask("Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"))act($("p-reboot"),()=>api("/api/power",{action:"reboot",confirm:true}));});
-$("p-off").addEventListener("click",async()=>{if(await ask("Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down","red"))act($("p-off"),()=>api("/api/power",{action:"shutdown",confirm:true}));});
+function powerCard(card){
+  const body=el("div","body"),acts=el("div","acts");
+  for(const [name,cls,what,title,text,yes] of [["Restart Pi","amber","reboot","Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"],["Shut down","red","shutdown","Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down"]]){
+    const b=el("button","btn "+cls,name);b.type="button";
+    b.addEventListener("click",async()=>{if(await ask(title,text+(unsaved()?" The favorites on the Edit tab are not saved yet.":""),yes,cls))act(b,()=>api("/api/power",{action:what,confirm:true}));});
+    acts.append(b);
+  }
+  body.append(acts,el("p","hint","Each one asks first. The radio leaves hotspot mode about 20 seconds after the Pi stops."));
+  put(card,[el("h2","","Power"),body]);
+}
+document.querySelectorAll("[data-pwr]").forEach(powerCard);
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});}catch(e){}showLogin();});
 $("loginform").addEventListener("submit",async(e)=>{e.preventDefault();const b=$("login-btn");b.disabled=true;$("lerr").textContent="";try{await api("/api/login",{password:$("pw").value});$("pw").value="";await showApp();}catch(x){$("lerr").textContent=x.message;}b.disabled=false;});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)tick();});
+drawSizes();
 (async()=>{try{const d=await api("/api/whoami");if(d.auth){await showApp();const at=location.hash.slice(1);if(at){history.replaceState(null,"","/");if(TABS.includes(at))show(at);}}else showLogin();}catch(e){showLogin();$("lerr").textContent=e.message;}})();
 })();
 </script>
