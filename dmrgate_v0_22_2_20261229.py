@@ -10871,7 +10871,7 @@ dialog::backdrop{background:rgba(3,6,12,.72)}
 dialog h2{margin:0 0 8px;font-size:18px;color:var(--amber)}
 dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 @media (max-width:620px){
-  header{gap:8px;padding-left:12px;padding-right:12px}
+  header{flex-wrap:wrap;gap:4px 12px;padding-left:12px;padding-right:12px}
   header h1{font-size:17px;letter-spacing:.02em}
   header .up{font-size:12px}
   main{padding:10px 8px 72px}
@@ -10901,7 +10901,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .ti{display:none}
 .phone,.phone body{height:100%}
 .phone body{min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.phone header{flex:none}
+.phone header{flex:none;flex-wrap:wrap;gap:4px 16px}.phone header .up{display:block;margin-left:auto}.phone #logout{display:none}
 .phone main{flex:1 1 0;width:100%;max-width:none;display:flex;flex-direction:column;padding:10px 8px 0;overflow:hidden}
 .phone #next{flex:none;margin-bottom:10px;white-space:pre-line;max-height:40%;overflow:auto}
 .phone nav{order:1;flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:8px -8px 0;padding:4px 6px 8px;border-top:1px solid var(--border2)}

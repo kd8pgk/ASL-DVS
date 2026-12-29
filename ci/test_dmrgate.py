@@ -4147,8 +4147,18 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     return [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight, wide, Math.round(innerHeight - nav.bottom), at.bottom <= nav.top + 1];
   });
   const back = (page) => page.evaluate(() => window.gatewayBack());
+  const title = (page, large, name) => page.evaluate((big) => {
+    document.querySelector("#up").textContent = "Up 23 h 59 min";
+    for (const [q, px] of big ? [["header h1", 22], ["#who", 17], [".up", 16]] : []) document.querySelector(q).style.fontSize = px + "px";
+    const parts = [...document.querySelectorAll("header h1, #who, #up, #up + div, #logout")].filter((n) => n.getClientRects().length).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return n.id === "logout" ? n.getBoundingClientRect() : r.getBoundingClientRect(); });
+    const hit = parts.filter((a, i) => parts.some((b, j) => j > i && a.left < b.right + 4 && b.left < a.right + 4 && a.top < b.bottom - 1 && b.top < a.bottom - 1)).length;
+    return [parts.length, hit, parts.filter((r) => r.left < 0 || r.right > innerWidth).length];
+  }, large).then(async (got) => { if (input.shots) await page.locator("header").screenshot({ path: input.shots + "/title-" + name + (large ? "-large" : "") + ".png" }); return got; });
   const plain = async () => {
     const page = await open(390, 844, false);
+    out.plainTitle = [];
+    for (const width of [320, 360, 390, 412, 600, 768, 1280]) { await page.setViewportSize({ width, height: 844 }); out.plainTitle.push(await title(page, false, "browser-" + width)); }
+    await page.setViewportSize({ width: 390, height: 844 });
     out.plain = await shown(page);
     out.plainBack = await page.evaluate(() => [typeof window.gatewayBack, document.documentElement.className]);
   };
@@ -4166,6 +4176,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       const over = ["#pend"].map(at).some((n) => n.height && n.top < air.bottom && n.bottom > air.top && n.left < air.right && n.right > air.left);
       return [row.length, Math.abs(wide[0] - wide[1]) < 1, row.every((b) => b.scrollWidth <= b.clientWidth), over];
     }));
+    got.push(await title(page, false, "app-" + width), await title(page, true, "app-" + width));
     out.sizes[width + "x" + height + (state ? " with a warning" : "")] = got;
   };
   const phone = async () => {
@@ -5799,7 +5810,7 @@ class Page(Web):
         self.assertEqual([state["tune"]["pending"] for state in (picked, off)], [True, True])
         lost = dict(fine, lost={"at": time.time() - 9, "secs": 1.1})
         system = self.m.ROOMS_UNREAD % ("YSFGateway", "YSF")
-        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=system)])
+        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=system)], shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Power"])
@@ -5810,7 +5821,8 @@ class Page(Web):
         self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "Text size", "Install", "Credits", "Power"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
-            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]], size)
+            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]] + [[4, 0, 0]] * 2, size)
+        self.assertEqual(out["plainTitle"], [[3, 0, 0]] * 2 + [[5, 0, 0]] * 5)
         self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS)
         self.assertEqual(out["words"][1][0], "Add your call sign on the Edit tab to go on the air.")
         self.assertEqual(out["words"][2][0], "Press Install on the Edit tab to build the hotspot programs.")

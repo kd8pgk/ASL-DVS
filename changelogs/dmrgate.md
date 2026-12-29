@@ -17,6 +17,9 @@ Current file: `dmrgate_v0_22_2_20261229.py`. Newest entries first.
   open menu is drawn by Android, which shows its own colors; the closed menu has the network's color there too.
 - Fixed: on a phone, the selected row sat 4 pixels to the right of the others.
 - Find a room on the Edit tab still shows the room numbers.
+- Gateway Mobile: no **Log out** button in the title bar, and the gateway's name and the uptime no longer overlap there. Large
+  text on the phone puts the uptime on a line of its own when there is no room beside the name. In a web browser the button
+  stays; it also logs the phone out, as before.
 
 ## 0.22.1 (2026-12-29)
 
