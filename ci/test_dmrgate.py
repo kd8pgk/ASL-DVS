@@ -3602,7 +3602,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.fill("#naddr", "TGIF.network:62031");
       await page.fill("#nword", "key-of-tgif");
       out.same.push(await said(() => page.click("#nsave")));
-      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 7);
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 8);
       out.twin = await card("TGIF 2").locator("small").textContent();
       await page.click("[data-net='TGIF 2']");
       await page.selectOption("#npre", "8");
@@ -3615,7 +3615,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.click("[data-net='TGIF 2']");
       await page.click("#ndrop");
       await page.click("#askyes");
-      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 6);
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 7);
       await page.click("#nadd");
       await page.selectOption("#nnet", "FreeDMR");
       await page.fill("#naddr", "freedmr.example.com");
@@ -3630,7 +3630,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.pw.push(await said(() => page.click("#nsave")));
       await page.click("#ndrop");
       await page.click("#askyes");
-      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 6);
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 7);
       out.from = [await page.isVisible("#fnode"), await card("TGIF").locator("small").textContent()];
       out.file = await said(() => page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from("[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\n[DMR_TGIF]\nNew one|77\n") }));
       await page.waitForFunction(() => document.querySelectorAll("#nets .slot:not(.blank)").length === 7);
@@ -6303,7 +6303,7 @@ class Page(Web):
         self.assertEqual(out["again"], [["|", "DVSPh-M", None, "78.129.135.58:55555", "PASSWORD", "8", ""], ["TGIF", "My key", "tgif.network", None, "key-of-tgif", "5", "tgif"]])
         self.assertEqual(out["typed"], [["|", "AmComm club", "", None, "", "4", ""], ["|", "AmComm club", "31051.amcomm.network", None, "Passw0rd", "4", "list"]])
         self.assertEqual(out["nets"], [["BrandMeister", "3104.master.brandmeister.network:62031", "", 0, True], ["My key", "tgif.network:62031", "key-of-tgif", 5, True],
-                                       ["DVSPh-M", "78.129.135.58:55555", "PASSWORD", 8, True], ["AmComm club", "31051.amcomm.network:62031", "Passw0rd", 4, True], ["DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True], ["DMR2NXDN", "127.0.0.1:62058", "not-needed", 9, False], ["DMR2P25", "127.0.0.1:62063", "not-needed", 1, False], ["DMR2M17", "127.0.0.1:62068", "not-needed", 15, False]])
+                                       ["DVSPh-M", "78.129.135.58:55555", "PASSWORD", 8, True], ["AmComm club", "31051.amcomm.network:62031", "Passw0rd", 4, True], ["DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True], ["DMR2NXDN", "127.0.0.1:62058", "not-needed", 9, False], ["DMR2P25", "127.0.0.1:62063", "not-needed", 1, False], ["DMR2DSTAR", "127.0.0.1:62073", "not-needed", 2, False], ["DMR2M17", "127.0.0.1:62068", "not-needed", 15, False]])
         self.assertEqual(asked, [self.m.HOSTS_URL, self.m.HOSTS_URL, self.m.YSF.url])
 
     def room_programs(self):
@@ -6955,7 +6955,7 @@ class Page(Web):
         self.assertEqual(out["kept"], [bm, ["Mothership 31665", " 5009050"]])
         self.assertTrue(out["under"])
         self.assertEqual(out["row"], {width: [["Start", "Disconnect", "Transmit off"], True, True] for width in ("320", "390", "768", "1280")})
-        self.assertEqual(out["folds"], [[["Show", "false", False]] * 14, [["Hide", "true", True]] * 14] * 4)
+        self.assertEqual(out["folds"], [[["Show", "false", False]] * 15, [["Hide", "true", True]] * 15] * 4)
         self.assertEqual(out["lines"][:2], ["433.550 MHz, color code 3, N0CALL, 1234567-07", "Not plugged in"])
         copied = out["lines"][2].split("\n")
         self.assertEqual((copied[:1], len(copied) - 1), (["DMR_1701_Gateway %s, DM-1701" % self.m.VERSION], out["lines"][3]))
@@ -6963,7 +6963,7 @@ class Page(Web):
         self.assertEqual(out["held"], ["Save your favorites first, or press Reload to drop the changes."] * 2)
         self.assertEqual(out["saves"], [[[name, done, True] for name in ("BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2DSTAR", "DMR2M17")] for done in (False, True)])
         self.assertEqual(out["esaid"], "Saved as TG 9050. 5009050 is its number on the handheld.")
-        self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "6 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
+        self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "7 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
         self.assertEqual(out["flat"], ["BrandMeister North America", "BrandMeister Worldwide", "BrandMeister Texas", "BrandMeister Parrot (echo test)", "TGIF Mothership", "TGIF TG 9050"])
         self.assertEqual((out["stays"], out["open"]), ("Mothership now", True))
         self.assertEqual(out["renamed"], [["Mothership now 31665", "TG 9050 9050"], "Favorites not saved yet.", True])
