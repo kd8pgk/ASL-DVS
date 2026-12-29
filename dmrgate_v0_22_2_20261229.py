@@ -45,8 +45,8 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.22.1"
-DATE_STR = "2026-12-28"
+VERSION = "0.22.2"
+DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
 
@@ -10647,6 +10647,7 @@ PAGE = r"""<!DOCTYPE html>
   --green:#00ffb0;--green-dim:#005538;
   --red:#ff5c74;--red-dim:#8a1a30;
   --blue:#22d4ff;--blue-dim:#0f5a86;
+  --purple:#d466ff;--orange:#ffaa22;--lime:#d4ff00;
   --text:#ffffff;--soft:#a9bbd0;--head:#131c2d;--text-bright:#ffffff;--muted:#a9bbd0;
   --sans:"Readex Pro",Arial,Helvetica,sans-serif;
   --mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;
@@ -10741,12 +10742,21 @@ dl:last-child>div:last-child{border-bottom:0}
 .fav:last-child{border-bottom:0}
 .fav.blank{cursor:default}.fav.blank:hover{background:transparent}
 #favs{height:clamp(250px,50vh,600px);overflow-y:scroll;overscroll-behavior:contain}
+#favs,#tnet,#tnet option{--mc:var(--blue);--mc-rgb:34,212,255}
+:is(#favs,#tnet,#tnet option):is([data-mode=YSF],[data-mode=M17]){--mc:var(--purple);--mc-rgb:212,102,255}
+:is(#favs,#tnet,#tnet option)[data-mode=NXDN]{--mc:var(--lime);--mc-rgb:212,255,0}
+:is(#favs,#tnet,#tnet option)[data-mode=P25]{--mc:var(--orange);--mc-rgb:255,170,34}
+#tnet,#tnet option{color:var(--mc)}#tnet option{background:var(--surface2)}
 #favs::-webkit-scrollbar{width:12px}#favs::-webkit-scrollbar-track{background:var(--head);border-left:1px solid var(--border)}#favs::-webkit-scrollbar-thumb{background:var(--soft);border:3px solid var(--head);border-radius:6px}
 .fav:hover:not(:disabled){background:rgba(255,255,255,.05)}
 .fav:disabled{cursor:default;opacity:.6}
 .fav span:first-child{text-align:right;font-variant-numeric:tabular-nums}
 .fav b{font-size:17px;overflow-wrap:anywhere}
-.fav[aria-pressed=true]{--mc:var(--blue);--mc-rgb:34,212,255;background:rgba(var(--mc-rgb),.1);border-left:3px solid var(--mc);padding-left:13px;box-shadow:inset 3px 0 12px rgba(var(--mc-rgb),.1)}
+#favs .fav{grid-template-columns:34px 10px minmax(0,1fr)}
+#favs .fav span:first-child{font-size:14.4px}
+#favs .fav b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#favs .dot.ok{box-shadow:0 0 8px var(--green),0 0 16px rgba(0,255,176,.5)}
+.fav[aria-pressed=true]{background:rgba(var(--mc-rgb),.1);border-left:3px solid var(--mc);padding-left:13px;box-shadow:inset 3px 0 12px rgba(var(--mc-rgb),.1)}
 .fav.live{--mc:var(--amber);--mc-rgb:255,208,64}.fav.live b{color:#ffd700;text-shadow:0 0 8px rgba(255,215,0,.7)}
 table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{padding:9px 6px;text-align:left;font-weight:400;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -10873,7 +10883,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   #tform,#tform.mods{grid-template-columns:repeat(2,minmax(min-content,1fr))}.mods #tnet{grid-column:1/-1}
   #trow .btn{padding:0;font-size:clamp(11px,3.1vw,14px);line-height:1.2;letter-spacing:0;white-space:normal}
   .line .btn{flex:1 1 auto}
-  .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}
+  .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}#favs .fav{grid-template-columns:28px 9px minmax(0,1fr)}.fav[aria-pressed=true]{padding-left:9px}
   th,td{font-size:13px;padding:9px 4px}th:first-child,td:first-child{padding-left:12px}th:last-child,td:last-child{padding-right:12px}
   .nettop{padding:10px 8px 10px 12px}.nettop:not(.one) .acts{flex:1 1 100%}
   #uf-hdr{padding:8px 12px}#uf-hdr-right,.find-bar{flex:1 1 100%}.find-inp{flex:1 1 64px;width:auto}.find-count{min-width:3.4rem}#uf-toolbar{padding:8px 12px}#uf-path{flex-basis:120px}#uf-textarea{padding:12px}
@@ -11219,11 +11229,13 @@ function hotLine(){
 }
 function saveNames(){$("rsave").textContent=saved.installed?"Save and restart hotspot":"Save";}
 const roomsOf=(name)=>(saved&&saved.nets.find((n)=>n.name===name)||{}).rooms||null;
+const modeOf=(name)=>(roomsOf(name)||{}).mode||"";
 const byName=(net)=>!!(roomsOf(net)||{}).names,ABC="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 let tmodLook=()=>{};
 const named=(t,net)=>{const n=t-10000;return!byName(net)||!/^\d+$/.test(t)?t:t==="1"?"ECHO":n<0||n>1213055?t:"M17-"+[33696,936,26].map((x)=>ABC[Math.floor(n/x)%36]).join("")+" "+ABC[n%26];};
 const roomText=(t,net)=>named(t,net).padStart(roomsOf(net).digits,"0"),shortText=(t,net)=>named(t,net).replace(/^M17-|#/,"");
 const tgText=(t,net)=>roomsOf(net)&&t!=="4000"?"Room "+roomText(t,net):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
+const favTitle=(f,net)=>f.label+(new RegExp("\\b0*"+shortText(f.num,net)+"\\b").test(f.label)?"":", "+tgText(f.num,net));
 const placeText=(p)=>p&&p.tg?tgText(p.tg,p.net)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
 const plain=(v)=>v.replace(/[^0-9#]/g,"").replace(/#(?=.)/g,"");
 const solo=(t)=>/^(ECHO|1|\d{5,})?$/.test(t.trim()),joined=(t,m)=>m&&m.value&&!solo(t)?t.trim()+" "+m.value:t.trim();
@@ -11321,7 +11333,7 @@ function drawCards(){
   put($("nets"),saved.nets.length?saved.nets.map(netCard):[el("p","hint","No networks yet.")]);
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
-function showLists(){hotLine();keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));drawCards();favKey="";if(status)drawFavs(status);}
+function showLists(){hotLine();keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));for(const o of $("tnet").options)o.dataset.mode=modeOf(o.value);drawCards();favKey="";if(status)drawFavs(status);}
 async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
 function bridgeSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
 function levelBox(n){
@@ -11657,11 +11669,12 @@ function drawFavs(s){
   $("tgo").disabled=!ready;drawOff();const rooms=!!roomsOf(name),words=byName(name),ask_=words?"M17-USA":rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){const i=$("tnum");i.placeholder=ask_;i.inputMode=words?"text":"numeric";i.value=typedNum(i.value,name);i.setAttribute("aria-label",words?"Reflector name":rooms?ask_:"Talkgroup number");$("tform").classList.toggle("mods",words);$("tmod").hidden=!words;$("tmod").value="";tmodLook();}
   if(key===favKey)return;favKey=key;
   const favs=savedOn(name),box=$("favs"),pick=t.net+" "+t.tg,top=favShown[0]===name?box.scrollTop:0,seek=favShown[0]!==name||favShown[1]!==pick;
+  sel.dataset.mode=box.dataset.mode=modeOf(name);
   const free=name?Math.max(10,Math.ceil(favs.length/10)*10)-favs.length:0;
   put(box,(favs.length?favs.map((f,i)=>{
     const now=name===t.net&&f.num===named(t.tg,name),b=el("button","fav"+(now&&live?" live":""));
-    b.type="button";b.setAttribute("aria-pressed",String(now));b.disabled=!on;
-    b.append(el("span","",shortText(f.num,name)),el("span","dot"+(now?" ok":"")),el("b","",f.label));
+    b.type="button";b.title=favTitle(f,name);b.setAttribute("aria-pressed",String(now));b.disabled=!on;
+    b.append(el("span","",String(i+1)),el("span","dot"+(now?" ok":"")),el("b","",f.label));
     b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",rooms?"No rooms saved yet. Find them on the Edit tab.":name?"No favorites on "+name+" yet. "+(phone?"Add":"Type a talkgroup and press Save, or add")+" them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]).concat(Array.from({length:free},()=>{const d=el("div","fav blank");d.setAttribute("aria-hidden","true");return d;})));
   if(!favs.length){box.firstChild.style.padding="12px 16px";box.firstChild.style.borderBottom="1px solid var(--border)";}
   box.scrollTop=top;favShown=[name,pick];
