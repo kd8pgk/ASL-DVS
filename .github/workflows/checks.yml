@@ -236,6 +236,10 @@ jobs:
 
       - name: instmon quiet install tests (question, order, light file check)
         run: python3 ci/test_instmon_quiet.py
+
+      - name: Full Update keeps the gateway's hotspot programs
+        run: python3 ci/test_instmon_gateway.py
+
       - name: Node Talker baseline tests
         run: python3 ci/test_talker_baseline.py
       - name: Node Talker stream tests (login, handshake, origin, idle, listeners)

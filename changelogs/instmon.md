@@ -1,6 +1,18 @@
 # instmon changelog
 
-Current file: `instmon_v2_134_0_20261229.py`.
+Current file: `instmon_v2_134_1_20261229.py`.
+
+## 2.134.1 (2026-12-29)
+
+**Full Update no longer takes the hotspot away.** After a Full Update that had a newer DMR_1701_Gateway, its networks said "Not installed yet" and the hotspot had to be built again.
+
+- **The cause:** Full Update runs a tool's own uninstall before it installs the new version. The gateway's uninstall also removes the hotspot programs it built, their services and its working folder.
+- **DMR_1701_Gateway is now installed over the old version,** as its own Updates card does. The programs, their services, the user ID list and the service switches stay. The other tools are updated as before.
+- A new version that fails is still put back, and a gateway you stopped is still left stopped.
+- **Uninstall** on the gateway's own card still removes everything it built.
+- An older Install Monitor still uninstalls the gateway in a Full Update, so update Install Monitor before the next gateway version.
+- Tests: `ci/test_ci.py` (the steps Full Update runs) and new `ci/test_instmon_gateway.py` (a real install over an installed gateway keeps its programs, and an uninstall does not).
+- Not yet tried on a real node.
 
 ## 2.134.0 (2026-12-29)
 
