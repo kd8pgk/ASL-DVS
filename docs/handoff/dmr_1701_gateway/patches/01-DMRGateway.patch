@@ -1,0 +1,139 @@
+diff --git a/DMRNetwork.cpp b/DMRNetwork.cpp
+index dada6c4..dde961e 100644
+--- a/DMRNetwork.cpp
++++ b/DMRNetwork.cpp
+@@ -24,7 +24,10 @@
+ #include "Utils.h"
+ #include "Log.h"
+ 
++#include <chrono>
+ #include <cstdio>
++#include <cstring>
++#include <thread>
+ #include <cassert>
+ 
+ const unsigned int BUFFER_LENGTH = 500U;
+@@ -63,6 +66,9 @@ static void writeJSONLinkFailed(const std::string& name, const std::string& reas
+ CDMRNetwork::CDMRNetwork(const std::string& address, unsigned short port, unsigned short local, unsigned int id, const std::string& password, const std::string& name, bool location, bool debug, bool trunkingEnabled) :
+ m_addr(),
+ m_addrLen(0U),
++m_host(address),
++m_port(port),
++m_found(),
+ m_id(nullptr),
+ m_password(password),
+ m_name(name),
+@@ -71,7 +77,7 @@ m_debug(debug),
+ m_socket(local),
+ m_enabled(false),
+ m_status(STATUS::WAITING_CONNECT),
+-m_retryTimer(1000U, 10U),
++m_retryTimer(1000U, 0U, 200U),
+ m_timeoutTimer(1000U, 60U),
+ m_buffer(nullptr),
+ m_salt(nullptr),
+@@ -87,9 +93,6 @@ m_trunkingEnabled(trunkingEnabled)
+ 	assert(id > 1000U);
+ 	assert(!password.empty());
+ 
+-	if (CUDPSocket::lookup(address, port, m_addr, m_addrLen) != 0)
+-		m_addrLen = 0U;
+-
+ 	m_buffer   = new unsigned char[BUFFER_LENGTH];
+ 	m_salt     = new unsigned char[sizeof(uint32_t)];
+ 	m_id       = new uint8_t[4U];
+@@ -128,9 +131,8 @@ void CDMRNetwork::setConfig(const unsigned char* data, unsigned int len)
+ bool CDMRNetwork::open()
+ {
+ 	if (m_addrLen == 0U) {
+-		LogError("%s, Could not lookup the address of the master", m_name.c_str());
+-		writeJSONLinkFailed(m_name, "lookup");
+-		return false;
++		m_retryTimer.start();
++		return true;
+ 	}
+ 
+ 	LogMessage("%s, Opening DMR Network", m_name.c_str());
+@@ -408,6 +410,50 @@ void CDMRNetwork::close(bool sayGoodbye)
+ 
+ void CDMRNetwork::clock(unsigned int ms)
+ {
++	if (m_addrLen == 0U) {
++		if (m_found.valid()) {
++			if (m_found.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
++				return;
++			std::pair<sockaddr_storage, unsigned int> found = m_found.get();
++			m_addr    = found.first;
++			m_addrLen = found.second;
++			if (m_addrLen > 0U && open()) {
++				m_retryTimer.start(0U, 200U);
++				return;
++			}
++			m_addrLen = 0U;
++			LogError("%s, Could not lookup the address of the master", m_name.c_str());
++			writeJSONLinkFailed(m_name, "lookup");
++			m_retryTimer.start(10U);
++			return;
++		}
++
++		m_retryTimer.clock(ms);
++		if (m_retryTimer.hasExpired()) {
++			std::string host = m_host;
++			std::string port = std::to_string(m_port);
++			std::packaged_task<std::pair<sockaddr_storage, unsigned int>()> look([host, port]() -> std::pair<sockaddr_storage, unsigned int> {
++				std::pair<sockaddr_storage, unsigned int> found;
++				struct addrinfo hints;
++				struct addrinfo* res = nullptr;
++				::memset(&found.first, 0, sizeof(found.first));
++				::memset(&hints, 0, sizeof(hints));
++				found.second = 0U;
++				hints.ai_flags = AI_NUMERICSERV;
++				if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) == 0) {
++					::memcpy(&found.first, res->ai_addr, res->ai_addrlen);
++					found.second = (unsigned int)res->ai_addrlen;
++					::freeaddrinfo(res);
++				}
++				return found;
++			});
++			m_found = look.get_future();
++			std::thread(std::move(look)).detach();
++		}
++
++		return;
++	}
++
+ 	if (m_status == STATUS::WAITING_CONNECT) {
+ 		m_retryTimer.clock(ms);
+ 		if (m_retryTimer.isRunning() && m_retryTimer.hasExpired()) {
+@@ -417,7 +463,7 @@ void CDMRNetwork::clock(unsigned int ms)
+ 
+ 			m_status = STATUS::WAITING_LOGIN;
+ 			m_timeoutTimer.start();
+-			m_retryTimer.start();
++			m_retryTimer.start(10U);
+ 		}
+ 
+ 		return;
+diff --git a/DMRNetwork.h b/DMRNetwork.h
+index 1894822..4b6fba3 100644
+--- a/DMRNetwork.h
++++ b/DMRNetwork.h
+@@ -25,6 +25,8 @@
+ #include "DMRData.h"
+ 
+ #include <string>
++#include <future>
++#include <utility>
+ #include <cstdint>
+ 
+ class CDMRNetwork
+@@ -63,6 +65,9 @@ public:
+ private:
+ 	sockaddr_storage m_addr;
+ 	unsigned int     m_addrLen;
++	std::string      m_host;
++	unsigned short   m_port;
++	std::future<std::pair<sockaddr_storage, unsigned int>> m_found;
+ 	uint8_t*         m_id;
+ 	std::string      m_password;
+ 	std::string      m_name;

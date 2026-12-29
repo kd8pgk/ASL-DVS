@@ -1,0 +1,27 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=DMR2M17: turns DMR into M17 and back (DMR_1701_Gateway)
+After=network-online.target mosquitto.service dmrgate-m17.service
+Wants=network-online.target dmrgate-m17.service
+PartOf=dmrgate-m17.service
+ConditionPathExists=/etc/asl_dvs/dmrgate/DMR2M17.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=DMR2M17.ini:/etc/asl_dvs/dmrgate/DMR2M17.ini
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/DMR2M17 ${CREDENTIALS_DIRECTORY}/DMR2M17.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

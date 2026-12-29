@@ -1,0 +1,27 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=DMR2P25: turns DMR into P25 and back (DMR_1701_Gateway)
+After=network-online.target mosquitto.service dmrgate-p25.service
+Wants=network-online.target dmrgate-p25.service
+PartOf=dmrgate-p25.service
+ConditionPathExists=/etc/asl_dvs/dmrgate/DMR2P25.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=DMR2P25.ini:/etc/asl_dvs/dmrgate/DMR2P25.ini
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/DMR2P25 ${CREDENTIALS_DIRECTORY}/DMR2P25.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

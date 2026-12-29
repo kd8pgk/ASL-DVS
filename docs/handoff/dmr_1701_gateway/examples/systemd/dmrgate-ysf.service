@@ -1,0 +1,29 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=YSFGateway: joins the YSF rooms (DMR_1701_Gateway)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+ConditionPathExists=/etc/asl_dvs/dmrgate/YSFGateway.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=YSFGateway.ini:/etc/asl_dvs/dmrgate/YSFGateway.ini
+LoadCredential=ysf_rooms.json:/var/lib/asl_dvs/dmrgate/ysf_rooms.json
+RuntimeDirectory=dmrgate-ysf
+ExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/ysf_rooms.json /run/dmrgate-ysf/rooms.json
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/YSFGateway ${CREDENTIALS_DIRECTORY}/YSFGateway.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

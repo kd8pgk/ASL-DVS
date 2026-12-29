@@ -1,0 +1,15 @@
+{
+ "reflectors": [
+  {
+   "designator": "00052",
+   "country": "US",
+   "name": "EXAMPLE",
+   "use_xx_prefix": false,
+   "user_count": "000",
+   "description": "Example room",
+   "port": 42000,
+   "ipv4": "ysf.example.net",
+   "ipv6": null
+  }
+ ]
+}

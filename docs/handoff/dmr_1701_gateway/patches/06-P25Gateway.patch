@@ -1,0 +1,50 @@
+diff --git a/P25Gateway/P25Gateway.cpp b/P25Gateway/P25Gateway.cpp
+index 96d8752..eac14cf 100644
+--- a/P25Gateway/P25Gateway.cpp
++++ b/P25Gateway/P25Gateway.cpp
+@@ -269,6 +269,8 @@ int CP25Gateway::run()
+ 	m_rfHangTime = m_conf.getNetworkRFHangTime();
+ 	unsigned int netHangTime = m_conf.getNetworkNetHangTime();
+ 
++	CTimer lostTimer(1000U, 60U);
++
+ 	CTimer pollTimer(1000U, 5U);
+ 	pollTimer.start();
+ 
+@@ -327,7 +329,9 @@ int CP25Gateway::run()
+ 			if (m_currentTG.isUsed() && CP25Network::match(addr, m_currentTG)) {
+ 				
+ 				// Packet from reflector indicates the link is established
++				lostTimer.start();
+ 				if (m_linkedTo != m_currentTG.m_id) {
++					LogMessage("Linked to reflector %u", m_currentTG.m_id);
+ 					writeJSONLinking("established", m_currentTG.m_id);
+ 					m_linkedTo = m_currentTG.m_id;
+ 				}
+@@ -596,6 +600,14 @@ int CP25Gateway::run()
+ 
+ 		localNetwork.clock(ms);
+ 
++		lostTimer.clock(ms);
++		if (lostTimer.isRunning() && lostTimer.hasExpired()) {
++			if (m_currentTG.isUsed())
++				LogWarning("No answer from reflector %u", m_currentTG.m_id);
++			m_linkedTo = 0U;
++			lostTimer.stop();
++		}
++
+ 		pollTimer.clock(ms);
+ 		if (pollTimer.isRunning() && pollTimer.hasExpired()) {
+ 			// Poll the static TGs
+@@ -620,6 +632,11 @@ int CP25Gateway::run()
+ 		delete m_writer;
+ 	}
+ 
++	if (m_currentTG.isUsed() && !m_currentIsStatic) {
++		for (unsigned int n = 0U; n < 3U; n++)
++			m_remoteNetwork->unlink(m_currentTG);
++	}
++
+ 	localNetwork.close();
+ 
+ 	m_remoteNetwork->close();

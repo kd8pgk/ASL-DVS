@@ -1,0 +1,30 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)
+After=network-online.target mosquitto.service dmrgateway.service
+Wants=network-online.target dmrgateway.service
+ConditionPathExists=/etc/asl_dvs/dmrgate/MMDVM-Host.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=dialout
+LoadCredential=MMDVM-Host.ini:/etc/asl_dvs/dmrgate/MMDVM-Host.ini
+RuntimeDirectory=dmrgate-radio
+RuntimeDirectoryPreserve=yes
+ExecStartPre=-/usr/bin/timeout 10 /usr/local/lib/asl_dvs/dmrgate/hotspot/bin/dm1701-report ${CREDENTIALS_DIRECTORY}/MMDVM-Host.ini /run/dmrgate-radio/report.json
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/MMDVM-Host ${CREDENTIALS_DIRECTORY}/MMDVM-Host.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

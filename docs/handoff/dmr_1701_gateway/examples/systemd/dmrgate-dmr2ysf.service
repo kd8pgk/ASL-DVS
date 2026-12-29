@@ -1,0 +1,27 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=DMR2YSF: turns DMR into YSF and back (DMR_1701_Gateway)
+After=network-online.target mosquitto.service dmrgate-ysf.service
+Wants=network-online.target dmrgate-ysf.service
+PartOf=dmrgate-ysf.service
+ConditionPathExists=/etc/asl_dvs/dmrgate/DMR2YSF.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=DMR2YSF.ini:/etc/asl_dvs/dmrgate/DMR2YSF.ini
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/DMR2YSF ${CREDENTIALS_DIRECTORY}/DMR2YSF.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

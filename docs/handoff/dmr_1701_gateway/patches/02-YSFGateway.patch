@@ -1,0 +1,22 @@
+diff --git a/YSFGateway/YSFGateway.cpp b/YSFGateway/YSFGateway.cpp
+index df6db60..94e6105 100644
+--- a/YSFGateway/YSFGateway.cpp
++++ b/YSFGateway/YSFGateway.cpp
+@@ -452,6 +452,9 @@ int CYSFGateway::run()
+ 			m_inactivityTimer.start();
+ 			m_lostTimer.stop();
+ 			m_linkType = LINK_TYPE::NONE;
++
++			if (!m_current.empty())
++				reconnectReflector("timer", m_current);
+ 		}
+ 
+ 		if (ms < 5U)
+@@ -470,6 +473,7 @@ int CYSFGateway::run()
+ 	}
+ 
+ 	if (m_ysfNetwork != nullptr) {
++		m_ysfNetwork->writeUnlink(3U);
+ 		m_ysfNetwork->clearDestination();
+ 		delete m_ysfNetwork;
+ 	}

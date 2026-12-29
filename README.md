@@ -106,6 +106,12 @@ Node Talker manual (PDF, 45 pages): the RX and TX chain end to end with the priv
 Last Heard manual (PDF, 10 pages): the Overview tab with Active now, the Favorites column and the network columns, tuning from a favorite or a row, the network tabs, the M17, YSF, D-STAR, P25 and NXDN reflector tabs and where each reads its dashboard, every setting, Last Heard Mobile, troubleshooting, and the files and service.
 [`docs/ASL-DVS_Last_Heard_Manual.pdf`](docs/ASL-DVS_Last_Heard_Manual.pdf)
 
+DMR_1701_Gateway manual (PDF, 16 pages): setting up the DM-1701, the Pi and the handheld, picking a talkgroup or room, networks, prefixes and favorites, YSF, NXDN, P25 and M17 rooms, every card on the Edit and System tabs, Gateway Mobile, running it next to a node, troubleshooting, and the files and services. The source is in `docs/src/dmrgate_manual/`:
+[`docs/Node_Controller_DMR_1701_Gateway_Manual.pdf`](docs/Node_Controller_DMR_1701_Gateway_Manual.pdf)
+
+DMR_1701_Gateway handoff (PDF, 8 pages): for a developer or an AI agent: how the DM-1701 hotspot and the DMR2YSF, DMR2NXDN, DMR2P25 and DMR2M17 programs fit together, what was changed in them and why, how to build and test them, and what to look at when something fails. The text, the nine changes as patches, a build script and example settings (placeholders only) are in [`docs/handoff/dmr_1701_gateway/`](docs/handoff/dmr_1701_gateway/):
+[`docs/Node_Controller_DMR_1701_Gateway_Handoff.pdf`](docs/Node_Controller_DMR_1701_Gateway_Handoff.pdf)
+
 Null apps manual (PDF, 12 pages): Null Downloader, Null Browser, Null Reader and their Android versions: the queue and quarantine, release and remove all, checks and sign-ins, feeds and GitHub links, updates, background running, the private browser, reading and bookmarks, how the apps hand work to each other, and troubleshooting. The source is in `docs/src/null_apps_manual/`:
 [`docs/Node_Controller_Null_Apps_Manual.pdf`](docs/Node_Controller_Null_Apps_Manual.pdf)
 

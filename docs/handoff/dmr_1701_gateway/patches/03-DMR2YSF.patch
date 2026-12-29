@@ -1,0 +1,68 @@
+diff --git a/DMR2YSF/DMR2YSF.cpp b/DMR2YSF/DMR2YSF.cpp
+index 8d10362..12c354e 100644
+--- a/DMR2YSF/DMR2YSF.cpp
++++ b/DMR2YSF/DMR2YSF.cpp
+@@ -542,8 +542,10 @@ int CDMR2YSF::run()
+ 					m_dmrFrames = 0U;
+ 					m_dmrinfo = false;
+ 
+-					if (m_dstid != m_lastTG)
++					if (m_dstid != m_lastTG) {
++						m_dmrLastDT = DataType;
+ 						break;
++					}
+ 
+ 					m_conv.putDMREOT();
+ 				}
+@@ -926,7 +928,7 @@ unsigned int CDMR2YSF::findYSFID(std::string cs, bool showdst)
+ 		dmrpc = false;
+ 
+ 	if (id == 0) {
+-		id = m_defsrcid;
++		id = m_dstid;
+ 		if (showdst)
+ 			LogMessage("DMR ID not found, using default ID: %u, DstID: %s%u", id, dmrpc ? "" : "TG ", m_dstid);
+ 		else
+@@ -957,11 +959,14 @@ std::string CDMR2YSF::getSrcYSF(const unsigned char* buffer)
+ 
+ void CDMR2YSF::connectYSF(unsigned int id)
+ {
+-	if (id == m_lastTG)
++	if (id == m_tgUnlink) {
++		sendYSFDisc();
++		m_lastTG = 0U;
+ 		return;
++	}
+ 
+-	if (id == m_tgUnlink)
+-		sendYSFDisc();
++	if (id == m_lastTG)
++		return;
+ 
+ 	for (std::vector<CTGReg*>::iterator it = m_currTGList.begin(); it != m_currTGList.end(); ++it) {
+ 		if (id == (*it)->m_tg) {
+@@ -970,7 +975,7 @@ void CDMR2YSF::connectYSF(unsigned int id)
+ 		}
+ 	}
+ 
+-	LogMessage("DMR TG not found in TGList");
++	sendYSFConn(id);
+ 
+ 	return;
+ }
+diff --git a/DMR2YSF/MMDVMNetwork.cpp b/DMR2YSF/MMDVMNetwork.cpp
+index 11af70b..6414a85 100644
+--- a/DMR2YSF/MMDVMNetwork.cpp
++++ b/DMR2YSF/MMDVMNetwork.cpp
+@@ -330,6 +330,11 @@ void CMMDVMNetwork::clock(unsigned int ms)
+ 			::memcpy(ack + 0U, "RPTACK", 6U);
+ 			::memcpy(ack + 6U, m_netId, 4U);
+ 			m_socket.write(ack, 10U, m_rptAddress, m_rptPort);
++		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0 && m_configLen == 0U) {
++			unsigned char nak[10U];
++			::memcpy(nak + 0U, "MSTNAK", 6U);
++			::memcpy(nak + 6U, m_buffer + 7U, 4U);
++			m_socket.write(nak, 10U, m_rptAddress, m_rptPort);
+ 		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0) {
+ 			unsigned char pong[11U];
+ 			::memcpy(pong + 0U, "MSTPONG", 7U);

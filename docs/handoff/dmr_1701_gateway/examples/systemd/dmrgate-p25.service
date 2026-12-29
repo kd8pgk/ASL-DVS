@@ -1,0 +1,29 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=P25Gateway: joins the P25 rooms (DMR_1701_Gateway)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+ConditionPathExists=/etc/asl_dvs/dmrgate/P25Gateway.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=P25Gateway.ini:/etc/asl_dvs/dmrgate/P25Gateway.ini
+LoadCredential=p25_rooms.json:/var/lib/asl_dvs/dmrgate/p25_rooms.json
+RuntimeDirectory=dmrgate-p25
+ExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/p25_rooms.json /run/dmrgate-p25/rooms.json
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/P25Gateway ${CREDENTIALS_DIRECTORY}/P25Gateway.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
