@@ -1,6 +1,43 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_25_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_26_0_20261229.py`. Newest entries first.
+
+## 0.26.0 (2026-12-29)
+
+**DMR2DSTAR: D-Star reflectors on your DMR handheld. Also a fix for M17 and P25 rooms.**
+
+- **DMR2DSTAR** is a new card on the Edit tab, just above DMR2M17, off until you press Turn on. Its two programs, DStarGateway and
+  DMR2DSTAR, are built when you press Update on the Install card.
+- **A room is a reflector and a module,** such as XRF012 and Mod-A. Search the reflector, press it, and pick the module in its
+  dropdown menu, as with M17. You can type `XRF012 A` or `XRF012A` too.
+- **XRF, DCS and REF reflectors** are in the list, about 2,300 in all. XLX reflectors are listed under their XRF and DCS numbers.
+  Names that end in a letter instead of a number are left out.
+- **REF reflectors only take call signs that are registered for D-Star.** The program signs in to the D-Star server with your call
+  sign for them. XRF and DCS reflectors do not ask for it.
+- **ECHO** plays back what you say. It runs on this Pi and needs no reflector, so try it first.
+- **It uses prefix 2.** Each room has a number that never changes: XRF012 A is 2010312 on the handheld, and 2000000 leaves the
+  room. A network that has prefix 2 keeps it until you turn DMR2DSTAR on; then it gets another one, and the page says so. A new
+  network gets prefix 2 only when 8, 4, 6, 3 and 10 to 14 are taken.
+- **When a reflector closes the link** the page says so, and Start calls it again. A reflector that does not answer is called
+  again by itself.
+- If you key up while somebody on the reflector is talking, your call does not go out.
+- **Your voice in the rooms** can be 3, 6 or 9 dB louder, as in the P25, NXDN and M17 rooms.
+- Callers are shown by call sign, with the DMR ID from the ID list when it has one.
+- The always-last networks are now DMR2YSF, DMR2NXDN, DMR2P25, DMR2DSTAR and DMR2M17, in that order.
+- The System tab has a D-Star log with Copy, and the two services. Reset and Remove cover D-Star as well.
+- **DMR2DSTAR is made on your Pi** from DMR2M17 of the MMDVM_CM project, with a D-Star side written for this gateway. The voice goes
+  both ways with the same part of the OP25 project as DMR2P25 and DMR2M17, so no AMBE chip is needed. Like those two it is built for
+  use on your Pi and is not given out as a finished program.
+- DStarGateway is built with a small stand-in for the parts of the Boost library it uses. That saves a large download and some
+  memory. Its largest file still needs about 283 MB to build, so that step is slow on a Pi Zero 2 W.
+- D-Star repeaters (a call sign and a module) cannot be linked yet, only reflectors. ircDDB, APRS and routing by call sign are off.
+
+**Fixed: the start of a call could get lost in M17 and P25 rooms** when one caller came right after another. The two programs threw
+away what was waiting when a call ended. DMR2P25 also put one leftover piece of voice behind every call. Both are changed, so
+**Update** on the Install card builds DMR2M17 and DMR2P25 again if you have them.
+
+Not tried yet: a real D-Star reflector, a Pi, and a real handheld. The tests ran the real programs against stand-ins for XRF and DCS
+reflectors, and REF was tried against a stand-in on the bench.
 
 ## 0.25.0 (2026-12-29)
 
