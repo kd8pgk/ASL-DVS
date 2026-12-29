@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -114,7 +114,17 @@ P25 = SimpleNamespace(
     lists=("p25rooms",), url=os.environ.get("DMRGATE_P25_URL", "https://www.pistar.uk/downloads/P25Hosts.json"),
     path=os.path.join(STATE_DIR, "P25Hosts.json"), json=os.path.join(STATE_DIR, "p25_rooms.json"), run="/run/dmrgate-p25/rooms.json",
     least=100, tells=NXDN.tells, again=NXDN.again)
-BRIDGES = (YSF, NXDN, P25)
+M17 = SimpleNamespace(
+    name="DMR2M17", mode="M17", what="M17", prefix=15, last=1223055, span=1777215, lends=True, level="VoiceLevel", digits=0, sample="440484", rule="An M17 room is a reflector and a module, for example M17-M17 C.",
+    keys=("m17", "m17link"), inis=("M17Gateway.ini", "DMR2M17.ini"), units=("dmrgate-m17.service", "dmrgate-dmr2m17.service"),
+    udp=62068, back=62069, link=62070, gate=62071, out=62072,
+    lists=("m17rooms",), url=os.environ.get("DMRGATE_M17_URL", "https://www.pistar.uk/downloads/M17_Hosts.txt"),
+    path=os.path.join(STATE_DIR, "M17_Hosts.txt"), json=os.path.join(STATE_DIR, "m17_rooms.txt"), run="/run/dmrgate-m17/rooms.txt",
+    least=50, tells="Linked to |Linking |Link lost |Link failed |Relinking |Unlinking from |Unable to |Loaded 0 ", again="every 3 seconds")
+BRIDGES = (YSF, NXDN, P25, M17)
+M17_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+M17_FIRST = 10000
+M17_ECHO = ("1", "ECHO", "This Pi plays back what you say", "", 0, "")
 LEVELS = (0, 3, 6, 9)
 BRIDGE_KEYS, BRIDGE_INIS, BRIDGE_UNITS = (tuple(name for bridge in BRIDGES for name in getattr(bridge, part)) for part in ("keys", "inis", "units"))
 ROOMY_MB = 900
@@ -324,6 +334,11 @@ P25_EDITS = (
          "\tif (m_currentTG.isUsed() && !m_currentIsStatic) {\n\t\tfor (unsigned int n = 0U; n < 3U; n++)\n\t\t\tm_remoteNetwork->unlink(m_currentTG);\n\t}\n\n"
          "\tlocalNetwork.close();\n\n\tm_remoteNetwork->close();\n"))),
 )
+OP25_LIBS = ("LIBS    = -lm -lpthread\nVOICE   = ../../op25/op25/gr-op25_repeater/lib\n"
+             "VOICES  = ambe.o mbelib.o p25p2_vf.o rs.o $(patsubst $(VOICE)/imbe_vocoder/%.cc,imbe_%.o,$(wildcard $(VOICE)/imbe_vocoder/*.cc))\n")
+OP25_RULES = ("MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h\n\t\t$(CXX) $(CFLAGS) -w -fno-access-control -I$(VOICE) -c -o $@ $<\n\n"
+              "imbe_%.o: $(VOICE)/imbe_vocoder/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n"
+              "%.o: $(VOICE)/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n%.o: $(VOICE)/%.c\n\t\t$(CC) -O2 -w -c -o $@ $<\n")
 P25LINK_EDITS = (
     ("DMR2P25.cpp", (
         ("\tbool p25_debug               = m_conf.getP25NetworkDebug();\n",
@@ -357,13 +372,9 @@ P25LINK_EDITS = (
     ("Conf.cpp", LEVEL_EDITS["Conf.cpp"] + (("\t::fprintf(stderr, \"CConf key:val:section == %s:%s:%d\\n\", key, value, section);\n", ""),)),
     ("Makefile", (
         ("LIBS    = -lm -lpthread -limbe_vocoder -lmd380_vocoder\n",
-         "LIBS    = -lm -lpthread\nVOICE   = ../../op25/op25/gr-op25_repeater/lib\n"
-         "VOICES  = ambe.o mbelib.o p25p2_vf.o rs.o $(patsubst $(VOICE)/imbe_vocoder/%.cc,imbe_%.o,$(wildcard $(VOICE)/imbe_vocoder/*.cc))\n"),
+         OP25_LIBS),
         ("DMR2P25:\t$(OBJECTS)\n\t\t$(CXX) $(OBJECTS) $(CFLAGS) $(LIBS) -o DMR2P25  -Xlinker --section-start=.firmware=0x0800C000 -Xlinker  --section-start=.sram=0x20000000\n",
-         "DMR2P25:\t$(OBJECTS) $(VOICES)\n\t\t$(CXX) $(OBJECTS) $(VOICES) $(CFLAGS) $(LIBS) -o DMR2P25\n\n"
-         "MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h\n\t\t$(CXX) $(CFLAGS) -w -fno-access-control -I$(VOICE) -c -o $@ $<\n\n"
-         "imbe_%.o: $(VOICE)/imbe_vocoder/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n"
-         "%.o: $(VOICE)/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n%.o: $(VOICE)/%.c\n\t\t$(CC) -O2 -w -c -o $@ $<\n"))),
+         "DMR2P25:\t$(OBJECTS) $(VOICES)\n\t\t$(CXX) $(OBJECTS) $(VOICES) $(CFLAGS) $(LIBS) -o DMR2P25\n\n" + OP25_RULES))),
 )
 P25_VOICE = OrderedDict([
     ("MBEVocoder.h", """#if !defined(MBEVOCODER_H)
@@ -550,6 +561,449 @@ void MBEVocoder::encode_4400(int16_t* pcm, uint8_t* imbe)
 }
 """),
 ])
+M17_EDITS = (
+    ("Reflectors.h", (
+        ("\tm_name(),\n", "\tm_name(),\n\tm_host(),\n\tm_port(0U),\n"),
+        ("\tstd::string      m_name;\n", "\tstd::string      m_name;\n\tstd::string      m_host;\n\tunsigned int     m_port;\n"))),
+    ("Reflectors.cpp", (
+        ("\n\t\t\t\tsockaddr_storage addr;\n\t\t\t\tunsigned int addrLen;\n\t\t\t\tif (CUDPSocket::lookup(host, port, addr, addrLen) == 0) {\n",
+         "\n\t\t\t\t{\n"),
+        ("\n\t\t\t\t\trefl->m_addr    = addr;\n\t\t\t\t\trefl->m_addrLen = addrLen;\n\t\t\t\t\tm_reflectors.push_back(refl);\n\t\t\t\t} else {\n"
+         "\t\t\t\t\tLogWarning(\"Unable to resolve the address of %s\", host.c_str());\n",
+         "\n\t\t\t\t\trefl->m_host    = host;\n\t\t\t\t\trefl->m_port    = port;\n\t\t\t\t\tm_reflectors.push_back(refl);\n"),
+        ("\t\tif (nm == (*it)->m_name)\n\t\t\treturn *it;\n\t}\n\n",
+         "\t\tif (nm == (*it)->m_name) {\n\t\t\tstruct addrinfo hints;\n\t\t\t::memset(&hints, 0, sizeof(hints));\n\t\t\thints.ai_family = AF_INET;\n"
+         "\t\t\tif (CUDPSocket::lookup((*it)->m_host, (*it)->m_port, (*it)->m_addr, (*it)->m_addrLen, hints) == 0)\n\t\t\t\treturn *it;\n\n"
+         "\t\t\tLogWarning(\"Unable to resolve the address of %s\", (*it)->m_host.c_str());\n\t\t\treturn nullptr;\n\t\t}\n\t}\n\n"
+         "\tLogWarning(\"Unable to find reflector %s\", name.c_str());\n"))),
+    ("M17Network.h", (
+        ("\tchar             m_module;\n", "\tchar             m_module;\n\tbool             m_refused;\n"),)),
+    ("M17Network.cpp", (
+        ("m_module(' '),\n", "m_module(' '),\nm_refused(false),\n"),
+        ("\tcall.resize(M17_CALLSIGN_LENGTH - 1U, ' ');\n\tcall += suffix.substr(0U, 1U);\n",
+         "\tif (call.find('-') == std::string::npos) {\n\t\tcall.resize(M17_CALLSIGN_LENGTH - 1U, ' ');\n\t\tcall += suffix.substr(0U, 1U);\n\t}\n"),
+        ("\tm_module  = module;\n", "\tm_module  = module;\n\tm_refused = false;\n"),
+        ("\tif (::memcmp(buffer + 0U, \"NACK\", 4U) == 0) {\n",
+         "\tif (::memcmp(buffer + 0U, \"NACK\", 4U) == 0) {\n\t\tif (m_state == M17NET_STATUS::LINKING && !m_refused) {\n\t\t\tm_refused = true;\n"
+         "\t\t\tsendDisconnect();\n\t\t\tm_timer.start();\n\t\t\treturn;\n\t\t}\n\n"),
+        ("\tif (::memcmp(buffer + 0U, \"DISC\", 4U) == 0) {\n",
+         "\tif (::memcmp(buffer + 0U, \"DISC\", 4U) == 0) {\n\t\tif (m_state == M17NET_STATUS::LINKING)\n\t\t\treturn;\n\n\t\tif (m_state == M17NET_STATUS::LINKED) {\n"
+         "\t\t\tLogMessage(\"Link lost to reflector %s\", m_name.c_str());\n\t\t\tm_state = M17NET_STATUS::LINKING;\n\t\t\tm_timer.start();\n\t\t\tm_timeout.start();\n\t\t\treturn;\n\t\t}\n\n"))),
+    ("M17Gateway.cpp", (
+        ("\t\t\t\tLogMessage(\"Linking failed with %s, trying again\", m_reflector.c_str());\n",
+         "\t\t\t\tLogMessage(\"Linking failed with %s, trying again\", m_reflector.c_str());\n\t\t\t\t{\n\t\t\t\t\tCM17Reflector* refl = reflectors.find(m_reflector);\n"
+         "\t\t\t\t\tif (refl != nullptr) {\n\t\t\t\t\t\tm_addr    = refl->m_addr;\n\t\t\t\t\t\tm_addrLen = refl->m_addrLen;\n\t\t\t\t\t}\n\t\t\t\t}\n"),
+        ("\t\t\tcase M17NET_STATUS::FAILED:\n", "\t\t\tcase M17NET_STATUS::LINKING:\n\t\t\t\tm_status = M17_STATUS::LINKING;\n\t\t\t\tbreak;\n\t\t\tcase M17NET_STATUS::FAILED:\n"),
+        ("\t\t\t\tlsf.setDest(\"ALL\");\n", "\t\t\t\tlsf.setDest(m_reflector);\n"),
+        ("\t\t\tstd::string dst = lsf.getDest();\n",
+         "\t\t\tstd::string dst = lsf.getDest();\n\t\t\tbool linked = m_status == M17_STATUS::LINKED || m_status == M17_STATUS::LINKING;\n"
+         "\t\t\tbool first  = (buffer[34U] & 0x7FU) == 0x00U && buffer[35U] == 0x00U;\n"),
+        ("\t\t\t\t\tm_oldStatus = m_status;\n\t\t\t\t\techo.clear();\n",
+         "\t\t\t\t\tif (linked) {\n\t\t\t\t\t\tLogMessage(\"Unlinking from reflector %s triggered by %s\", m_reflector.c_str(), src.c_str());\n\t\t\t\t\t\tm_network->unlink();\n\t\t\t\t\t}\n"
+         "\t\t\t\t\tif (m_reflector != dst)\n\t\t\t\t\t\tLogMessage(\"Linked to %s\", dst.c_str());\n\t\t\t\t\tm_reflector = dst;\n\t\t\t\t\tm_oldStatus = M17_STATUS::NOTLINKED;\n\t\t\t\t\techo.clear();\n"),
+        ("\t\t\t} else if (dst == \"UNLINK\") {\n",
+         "\t\t\t} else if (dst == \"UNLINK\") {\n\t\t\t\tif (m_reflector == \"ECHO\") {\n\t\t\t\t\tLogMessage(\"Unlinking from %s\", m_reflector.c_str());\n\t\t\t\t\tm_reflector.clear();\n"
+         "\t\t\t\t\tm_status = m_oldStatus = M17_STATUS::NOTLINKED;\n\t\t\t\t}\n\n"),
+        ("\t\t\t\tif (reflector != m_reflector && module >= 'A' && module <= 'Z') {\n",
+         "\t\t\t\tif ((reflector != m_reflector || (!linked && first)) && module >= 'A' && module <= 'Z') {\n"),
+        ("\t\t\t\t\tCM17Reflector* refl = reflectors.find(reflector);\n\t\t\t\t\tif (refl != nullptr) {\n\t\t\t\t\t\tm_reflector = reflector;\n",
+         "\t\t\t\t\tCM17Reflector* refl = reflectors.find(reflector);\n\t\t\t\t\tm_reflector = reflector;\n\t\t\t\t\tif (refl != nullptr) {\n"))),
+)
+M17_NAMES = """static const std::string ROOM_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+static std::string roomOf(unsigned int id)
+{
+	if (id == 4000U)
+		return "UNLINK";
+	if (id == 1U)
+		return "ECHO";
+	if (id < 10000U || id > 1223055U)
+		return "";
+
+	id -= 10000U;
+	return std::string("M17-") + ROOM_CHARS[id / 33696U] + ROOM_CHARS[id / 936U % 36U] + ROOM_CHARS[id / 26U % 36U] + ' ' + ROOM_CHARS[id % 26U];
+}
+
+static unsigned int numberOf(const std::string& name)
+{
+	if (name == "ECHO")
+		return 1U;
+	if (name.size() != 9U || name.compare(0U, 4U, "M17-") != 0 || name[8U] < 'A' || name[8U] > 'Z')
+		return 0U;
+
+	unsigned int id = 0U;
+	for (unsigned int i = 4U; i < 7U; i++) {
+		size_t at = ROOM_CHARS.find(name[i]);
+		if (at == std::string::npos)
+			return 0U;
+		id = id * 36U + at;
+	}
+	return 10000U + id * 26U + (name[8U] - 'A');
+}
+
+static std::string nameOf(const unsigned char* data)
+{
+	uint8_t cs[10U];
+	::memset(cs, 0, 10U);
+	::memcpy(cs, data, 6U);
+	decode_callsign(cs);
+	return std::string((char*)cs);
+}
+
+static unsigned int crc17(const unsigned char* in, unsigned int length)
+{
+	unsigned int crc = 0xFFFFU;
+	for (unsigned int i = 0U; i < length; i++) {
+		crc ^= in[i] << 8;
+		for (unsigned int n = 0U; n < 8U; n++)
+			crc = ((crc << 1) ^ ((crc & 0x8000U) ? 0x5935U : 0U)) & 0xFFFFU;
+	}
+	return crc;
+}
+
+"""
+M17_CARRY = """		if (m17Watch.elapsed() > M17_FRAME_PER) {
+			unsigned int m17FrameType = m_conv.getM17(m_m17Frame);
+
+			if (m17FrameType != TAG_NODATA) {
+				if (m17FrameType == TAG_HEADER) {
+					m17_cnt = 0U;
+					streamid = static_cast<uint16_t>((::rand() & 0xFFFF));
+					::memset(m17_dst, 0, 10U);
+					::memcpy(m17_dst, m_m17Ref.c_str(), m_m17Ref.size());
+					encode_callsign(m17_dst);
+				}
+				unsigned int number = (m17_cnt & 0x7FFFU) | (m17FrameType == TAG_EOT ? 0x8000U : 0U);
+				::memcpy(buffer, "M17 ", 4U);
+				::memcpy(buffer + 4U, &streamid, 2U);
+				::memcpy(buffer + 6U, m17_dst, 6U);
+				::memcpy(buffer + 12U, m17_src, 6U);
+				buffer[19U] = 0x05U;
+				buffer[34U] = number >> 8;
+				buffer[35U] = number & 0xFFU;
+				::memcpy(buffer + 36U, m_m17Frame, 16U);
+				unsigned int crc = crc17(buffer, 52U);
+				buffer[52U] = crc >> 8;
+				buffer[53U] = crc & 0xFFU;
+				m_m17Network->writeData(buffer, 54U);
+				m17_cnt++;
+				m17Watch.start();
+			}
+		}
+
+		while (m_m17Network->readData(m_m17Frame, 54U) > 0U) {
+			if (::memcmp(m_m17Frame, "M17 ", 4U) != 0)
+				continue;
+
+			unsigned int stream = (m_m17Frame[4U] << 8) | m_m17Frame[5U];
+			bool last = (m_m17Frame[34U] & 0x80U) != 0U;
+			if (netCall && stream != netStream) {
+				LogMessage("M17 call replaced, %.1f seconds", float(m_m17Frames) / 25.0F);
+				m_conv.putM17EOT();
+				netCall = false;
+			}
+			if (!netCall && last)
+				continue;
+			if (!netCall) {
+				std::string caller = nameOf(m_m17Frame + 12U);
+				unsigned int room = numberOf(nameOf(m_m17Frame + 6U));
+				unsigned int id = m_dmrlookup->findID(caller.substr(0U, caller.find_first_of(" -/.")));
+				if (room != 0U)
+					m_dmrDst = room;
+				m_dmrSrc = id != 0U ? id : m_dmrDst;
+				LogMessage("Received M17 audio: Src: %s (%u) Dst: %u", caller.c_str(), m_dmrSrc, m_dmrDst);
+				netCall = true;
+				netStream = stream;
+				m_m17Frames = 0U;
+				m_conv.putM17Header();
+			}
+			callWatchdog.start();
+			m_m17Frames++;
+			m_conv.putM17(m_m17Frame);
+			if (last) {
+				LogMessage("M17 received end of voice transmission, %.1f seconds", float(m_m17Frames) / 25.0F);
+				m_conv.putM17EOT();
+				netCall = false;
+				callWatchdog.stop();
+			}
+		}
+
+		callWatchdog.clock(ms);
+		if (callWatchdog.isRunning() && callWatchdog.hasExpired()) {
+			LogMessage("M17 call broke off, %.1f seconds", float(m_m17Frames) / 25.0F);
+			callWatchdog.stop();
+			netCall = false;
+			m_conv.putM17EOT();
+		}
+
+		networkWatchdog.clock(ms);
+		if (networkWatchdog.isRunning() && networkWatchdog.hasExpired()) {
+			LogMessage("DMR call broke off, %.1f seconds", float(m_dmrFrames) / 16.667F);
+			networkWatchdog.stop();
+			if (m_dmrinfo)
+				m_conv.putDMREOT();
+			m_dmrFrames = 0U;
+			m_dmrinfo = false;
+		}
+
+#if 0
+"""
+M17_ROOM = """			rfSrc = tx_dmrdata.getSrcId();
+			if (tx_dmrdata.getDstId() != rfDst || !m_dmrinfo) {
+				rfDst = tx_dmrdata.getDstId();
+				std::string room = roomOf(rfDst);
+				quietCall = room.empty();
+				if (!quietCall)
+					m_m17Ref = room;
+			}
+			if (quietCall)
+				continue;
+
+			::memset(m17_src, 0, 10U);
+			std::string css = m_dmrlookup->exists(rfSrc) ? m_dmrlookup->findCS(rfSrc) : m_callsign;
+			size_t dash = m_callsign.find('-');
+			css = dash != std::string::npos && css.substr(0U, dash) == m_callsign.substr(0U, dash) ? m_callsign.substr(0U, 9U) : css.substr(0U, 7U) + " D";
+			::memcpy(m17_src, css.c_str(), css.size());
+"""
+M17_SOUND = """void CModeConv::put(int16_t* audio)
+{
+	uint8_t bits[7U], vch[9U];
+	m_mbe->encode_2450(audio, bits);
+	::memset(vch, 0, 9U);
+	encode(bits, vch, 0U);
+	m_DMR.addData(&TAG_DATA, 1U);
+	m_DMR.addData(vch, 9U);
+	m_dmrN += 1U;
+}
+
+void CModeConv::putM17(unsigned char* data)
+{
+	assert(data != NULL);
+
+	int16_t audio[320U];
+	bool full = (data[19U] & 0x06U) == 0x04U;
+	m_c2->codec2_set_mode(full);
+	m_c2->codec2_decode(audio, data + 36U);
+	if (full)
+		m_c2->codec2_decode(audio + 160U, data + 44U);
+
+	put(audio);
+	put(audio + 160U);
+}
+
+#if 0
+"""
+M17LINK_EDITS = (
+    ("DMR2M17.cpp", (
+        ("#include <cstring>\n", "#include <cstring>\n#include <ctime>\n"),
+        ("int main(int argc, char** argv)\n", M17_NAMES + "int main(int argc, char** argv)\n"),
+        ("\tm_m17Ref = m_conf.getM17DstName();\n\tchar module = m_m17Ref.c_str()[m_m17Ref.find(' ')+1];\n", "\t::srand(::time(NULL));\n"),
+        ("\tm_conv.setM17GainAdjDb(m_conf.getM17GainAdjDb());\n", "\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
+        ("\tCTimer networkWatchdog(100U, 0U, 1500U);\n",
+         "\tCTimer networkWatchdog(1000U, 0U, 1500U);\n\tCTimer callWatchdog(1000U, 0U, 500U);\n\tbool netCall = false;\n\tbool quietCall = false;\n"
+         "\tunsigned int netStream = 0U;\n\tunsigned int rfSrc = 0U;\n\tunsigned int rfDst = 0U;\n\tm_dmrDst = 9U;\n"),
+        ("\tunsigned short m17_cnt = 0;\n", "\tunsigned int m17_cnt = 0U;\n"),
+        ("\tm_m17Network->writeLink(module);\n\t\n", ""),
+        ("\t\tif(m17PingWatch.elapsed() > M17_PING_TIMEOUT){\n", M17_CARRY + "\t\tif(m17PingWatch.elapsed() > M17_PING_TIMEOUT){\n"),
+        ("\t\tif (dmrWatch.elapsed() > DMR_FRAME_PER) {\n", "#endif\n\t\tif (dmrWatch.elapsed() > DMR_FRAME_PER) {\n"),
+        ("\t\t\tm_dmrSrc = tx_dmrdata.getSrcId();\n\t\t\tm_dmrDst = tx_dmrdata.getDstId();\n\t\t\t\n\t\t\tmemset(m17_src, 0, 10);\n"
+         "\t\t\tstd::string css = m_dmrlookup->findCS(m_dmrSrc);\n\t\t\tmemcpy(m17_src, css.c_str(), css.size());\n\t\t\tm17_src[css.size()] = ' ';\n"
+         "\t\t\tm17_src[css.size()+1] = 'D';\n", M17_ROOM),
+        ("\n\t\t\t\t\tstd::string netSrc = m_dmrlookup->findCS(m_dmrSrc);\n\t\t\t\t\tstd::string netDst = (netflco == FLCO_GROUP ? \"TG \" : \"\") + m_dmrlookup->findCS(m_dmrDst);\n",
+         "\n\t\t\t\t\tstd::string netSrc = m_dmrlookup->findCS(rfSrc);\n\t\t\t\t\tstd::string netDst = (netflco == FLCO_GROUP ? \"TG \" : \"\") + m_dmrlookup->findCS(rfDst);\n"),
+        ("\n\t\t\t\t\t\tstd::string netSrc = m_dmrlookup->findCS(m_dmrSrc);\n\t\t\t\t\t\tstd::string netDst = (netflco == FLCO_GROUP ? \"TG \" : \"\") + m_dmrlookup->findCS(m_dmrDst);\n",
+         "\n\t\t\t\t\t\tstd::string netSrc = m_dmrlookup->findCS(rfSrc);\n\t\t\t\t\t\tstd::string netDst = (netflco == FLCO_GROUP ? \"TG \" : \"\") + m_dmrlookup->findCS(rfDst);\n"),
+        ("\t\t\t\t\ttx_dmrdata.getData(dmr_frame);\n\t\t\t\t\tm_conv.putDMR(dmr_frame);\n",
+         "\t\t\t\t\ttx_dmrdata.getData(dmr_frame);\n\t\t\t\t\tif (!m_dmrinfo) {\n\t\t\t\t\t\tLogMessage(\"DMR late entry from %s to TG %u\", m_dmrlookup->findCS(rfSrc).c_str(), rfDst);\n"
+         "\t\t\t\t\t\tm_conv.putDMRHeader();\n\t\t\t\t\t\tm_dmrinfo = true;\n\t\t\t\t\t}\n\t\t\t\t\tm_conv.putDMR(dmr_frame);\n"),
+        ("\t\t\t\tnetworkWatchdog.clock(ms);\n\t\t\t\tif (networkWatchdog.hasExpired()) {\n", "\t\t\t\tif (false) {\n"),
+        ("\t\tif (pollTimer.isRunning() && pollTimer.hasExpired()) {\n\t\t\tm_m17Network->writePoll();\n\t\t\tpollTimer.start();\n\t\t}\n", ""))),
+    LINK_EDITS[1],
+    ("M17Network.cpp", (
+        ("//m_socket(localAddress, localPort),\nm_socket(localPort),\n", "m_socket(localAddress, localPort),\n"),)),
+    ("Conf.h", LEVEL_EDITS["Conf.h"]),
+    ("Conf.cpp", LEVEL_EDITS["Conf.cpp"] + (("\t::fprintf(stderr, \"CConf key:val:section == %s:%s:%d\\n\", key, value, section);\n", ""),)),
+    ("ModeConv.h", (
+        ("\tvoid putM17(unsigned char* data);\n", "\tvoid putM17(unsigned char* data);\n\tvoid put(int16_t* audio);\n"),)),
+    ("ModeConv.cpp", (
+        ("\tm_M17.addData(&TAG_EOT, 1U);\n",
+         "\tif ((m_m17N & 1U) == 0U) {\n\t\tm_M17.addData(&TAG_DATA, 1U);\n\t\tm_M17.addData(quiet, 8U);\n\t\tm_m17N += 1U;\n\t}\n\tm_M17.addData(&TAG_EOT, 1U);\n"),
+        ("\t::memset(codec2, 0, sizeof(codec2));\n\t\n\tdecode(data, ambe, 0U);\n\tm_mbe->decode_2450(audio, ambe);\n\tm_c2->codec2_encode(codec2, audio);\n",
+         "\t::memset(codec2, 0, sizeof(codec2));\n\n\tdecode(data, ambe, 0U);\n\tm_mbe->toM17(codec2, ambe);\n"),
+        ("\tdecode(v_ambe, ambe, 0U);\n\tm_mbe->decode_2450(audio, ambe);\n\tm_c2->codec2_encode(codec2, audio);\n", "\tdecode(v_ambe, ambe, 0U);\n\tm_mbe->toM17(codec2, ambe);\n"),
+        ("\tdata += 15U;;\n\tdecode(data, ambe, 0U);\n\tm_mbe->decode_2450(audio, ambe);\n\tm_c2->codec2_encode(codec2, audio);\n",
+         "\tdata += 15U;\n\tdecode(data, ambe, 0U);\n\tm_mbe->toM17(codec2, ambe);\n"),
+        ("void CModeConv::putM17(unsigned char* data)\n", M17_SOUND + "void CModeConv::putM17(unsigned char* data)\n"),
+        ("unsigned int CModeConv::getDMR(unsigned char* data)\n", "#endif\n\nunsigned int CModeConv::getDMR(unsigned char* data)\n"),
+        ("\t\tfprintf(stderr, \"getM17() m_m17N:tag1:tag2 == %d:%d:%d\\n\", m_m17N, tag[0U], tag[1U]);\n", ""))),
+    ("Makefile", (
+        ("LIBS    = -lm -lpthread -lmd380_vocoder -lmbe -limbe_vocoder\n", OP25_LIBS),
+        ("mbeenc.o ambe.o MBEVocoder.o", "MBEVocoder.o"),
+        ("DMR2M17:\t$(OBJECTS)\n\t\t$(CXX) $(OBJECTS) $(CFLAGS) $(LIBS) -o DMR2M17 -Xlinker --section-start=.firmware=0x0800C000 -Xlinker  --section-start=.sram=0x20000000\n",
+         "DMR2M17:\t$(OBJECTS) $(VOICES)\n\t\t$(CXX) $(OBJECTS) $(VOICES) $(CFLAGS) $(LIBS) -o DMR2M17\n\n" + OP25_RULES))),
+)
+M17_VOICE = OrderedDict([
+    ("MBEVocoder.h", """#if !defined(MBEVOCODER_H)
+#define MBEVOCODER_H
+
+#include <stdint.h>
+
+class MBEVocoder {
+public:
+	MBEVocoder();
+	~MBEVocoder();
+
+	static void setLevel(unsigned int level);
+
+	void toM17(uint8_t* codec2, uint8_t* ambe);
+	void encode_2450(int16_t* pcm, uint8_t* ambe);
+
+private:
+	struct Parts;
+	Parts* m_parts;
+};
+
+#endif
+"""),
+    ("MBEVocoder.cpp", """#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <ambe_encoder.cc>
+#include "imbe_vocoder/imbe_vocoder.h"
+#include "codec2/codec2.h"
+#include "codec2/lpc.h"
+#include "MBEVocoder.h"
+
+static const float BASE_LEVEL = 7.0F;
+static const float TURN = 6.2831853F;
+static const int BITS[9][9] = {
+	{ 0, 1, 2, 3, 37, 38, 39, -1 }, { 4, 5, 6, 7, 35, -1 }, { 8, 9, 10, 11, 36, -1 }, { 12, 13, 14, 15, 16, 17, 18, 19, 40 },
+	{ 20, 21, 22, 23, 41, 42, 43, -1 }, { 24, 25, 26, 27, 44, -1 }, { 28, 29, 30, 45, -1 }, { 31, 32, 33, 46, -1 }, { 34, 47, 48, -1 } };
+static float voiceLevel = BASE_LEVEL;
+
+struct State {
+	State() { mbe_initMbeParms(&cur, &prev, &enhanced); mbe_initErrParms(&errors); }
+
+	mbe_parms cur, prev, enhanced;
+	mbe_errs errors;
+};
+
+struct ToM17 : State {
+	ToM17() : codec(true), voiced(0) {}
+
+	void turn(const uint8_t bits[49], uint8_t* out)
+	{
+		int b[9];
+		for (int k = 0; k < 9; k++) {
+			b[k] = 0;
+			for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
+				b[k] = (b[k] << 1) | bits[BITS[k][i]];
+		}
+		if (mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b) >= 2)
+			mbe_useLastMbeParms(&cur, &prev);
+
+		float power[58], R[LPC_ORD + 1] = { 0.0F }, yes = 0.0F, no = 0.0F;
+		for (int n = 1; n <= cur.L; n++) {
+			power[n] = ::powf(cur.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) + 1e-9F;
+			if (n * cur.w0 < TURN / 8.0F)
+				(cur.Vl[n] ? yes : no) += power[n];
+		}
+		for (int s = 0; s < FFT_ENC / 2; s++) {
+			float angle = (s + 0.5F) * TURN / FFT_ENC, at = angle / cur.w0;
+			if (at < 0.5F || at > cur.L + 0.5F)
+				continue;
+			at = ::fminf(::fmaxf(at, 1.0F), float(cur.L));
+			int low = int(at), high = low < cur.L ? low + 1 : low;
+			float part = ::powf(power[low], 1.0F - at + low) * ::powf(power[high], at - low) * TURN / FFT_ENC / cur.w0;
+			for (int i = 0; i <= LPC_ORD; i++)
+				R[i] += part * ::cosf(i * angle);
+		}
+		R[0] = R[0] * 1.0001F + 1e-6F;
+
+		float ak[LPC_ORD + 1], lsp[LPC_ORD], energy = 0.0F;
+		Clpc().levinson_durbin(R, ak, LPC_ORD);
+		for (int i = 0; i <= LPC_ORD; i++) {
+			energy += ak[i] * R[i];
+			ak[i] *= ::powf(0.994F, float(i));
+		}
+		if (codec.qt.lpc_to_lsp(ak, LPC_ORD, lsp, 5, 0.01F) != LPC_ORD) {
+			for (int i = 0; i < LPC_ORD; i++)
+				lsp[i] = i * TURN / 2.0F / LPC_ORD;
+		}
+
+		int now = yes > no, index[LPC_ORD];
+		unsigned int at = 0U;
+		::memset(out, 0, 8U);
+		codec.qt.pack(out, &at, voiced | now, 1);
+		codec.qt.pack(out, &at, now, 1);
+		codec.qt.pack(out, &at, codec.qt.encode_Wo(&codec.c2.c2const, cur.w0, WO_BITS), WO_BITS);
+		codec.qt.pack(out, &at, codec.qt.encode_energy(::fmaxf(energy, 1e-6F), E_BITS), E_BITS);
+		codec.qt.encode_lspds_scalar(index, lsp, LPC_ORD);
+		for (int i = 0; i < LPC_ORD; i++)
+			codec.qt.pack(out, &at, index[i], codec.qt.lspd_bits(i));
+		voiced = now;
+		mbe_moveMbeParms(&cur, &prev);
+	}
+
+	CCodec2 codec;
+	int voiced;
+};
+
+struct ToDMR : State {
+	ToDMR() { ::memset(b, 0, sizeof(b)); }
+
+	void turn(int16_t* pcm, uint8_t bits[49])
+	{
+		int16_t frame[8];
+		voice.imbe_encode(frame, pcm);
+		encode_ambe(voice.param(), b, &cur, &prev, &errors, false, 3.0F);
+		encode_49bit(bits, b);
+	}
+
+	imbe_vocoder voice;
+	int b[9];
+};
+
+struct MBEVocoder::Parts {
+	ToM17 up;
+	ToDMR down;
+};
+
+MBEVocoder::MBEVocoder() :
+m_parts(new Parts)
+{
+}
+
+MBEVocoder::~MBEVocoder()
+{
+	delete m_parts;
+}
+
+void MBEVocoder::setLevel(unsigned int level)
+{
+	voiceLevel = BASE_LEVEL * ::powf(10.0F, float(level) / 20.0F);
+}
+
+void MBEVocoder::toM17(uint8_t* codec2, uint8_t* ambe)
+{
+	uint8_t bits[49];
+	for (int i = 0; i < 49; i++)
+		bits[i] = (ambe[i >> 3] >> (7 - (i & 7))) & 1;
+
+	m_parts->up.turn(bits, codec2);
+}
+
+void MBEVocoder::encode_2450(int16_t* pcm, uint8_t* ambe)
+{
+	uint8_t bits[49];
+	m_parts->down.turn(pcm, bits);
+
+	::memset(ambe, 0, 7U);
+	for (int i = 0; i < 49; i++)
+		ambe[i >> 3] |= (bits[i] & 1) << (7 - (i & 7));
+}
+"""),
+])
 OP25 = {"name": "op25", "url": "https://github.com/boatbod/op25.git", "commit": "3fbe8120ed38f4261cfd7c9b62d25d6e5a03d787", "folder": "op25/gr-op25_repeater/lib",
         "only": r"/lib/(?:(?:ambe(?:_encoder|3600x2[24][05]0_const)?|mbelib(?:_const)?|op25_(?:golay|hamming|imbe_frame|yank)|p25p2_vf|rs)|imbe_vocoder/[a-z0-9_]+)\.(?:c|cc|h)$"}
 PROGRAMS = OrderedDict([
@@ -595,6 +1049,17 @@ PROGRAMS = OrderedDict([
                  "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
                  "edits": P25LINK_EDITS, "files": P25_VOICE, "parts": (OP25,),
                  "fix": "the voice is carried across without turning it into sound, the caller's own DMR ID is shown, a call that breaks off is ended, and it no longer keeps a processor busy"}),
+    ("m17", {"name": "M17Gateway", "url": "https://github.com/g4klx/M17Gateway.git",
+             "commit": "c72b989248b14005215469aa24eccc120b46efaa",
+             "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -DHAVE_LOG_H -pthread", "LDFLAGS="),
+             "edits": M17_EDITS,
+             "fix": "a room can be picked again after a disconnect, a room that closed or moved is called again, a room's address is looked up when it is called, and your call sign can have an ending",
+             "lack": "A room can't be picked again right after a disconnect."}),
+    ("m17link", {"name": "DMR2M17", "url": "https://github.com/juribeparada/MMDVM_CM.git",
+                 "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2M17",
+                 "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
+                 "edits": M17LINK_EDITS, "files": M17_VOICE, "parts": (OP25,),
+                 "fix": "it works on every kind of Pi, every room is reached by its number, your voice goes out without turning it into sound, and a call always ends as it should"}),
 ])
 HOTSPOT_KEYS = ("host", "net")
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")
@@ -609,6 +1074,8 @@ STEPS = OrderedDict([
     ("nxlink", ("Build DMR2NXDN", "Turns DMR into NXDN and back")),
     ("p25", ("Build P25Gateway", "Joins the P25 rooms")),
     ("p25link", ("Build DMR2P25", "Turns DMR into P25 and back, with the voice coder of OP25")),
+    ("m17", ("Build M17Gateway", "Joins the M17 rooms")),
+    ("m17link", ("Build DMR2M17", "Turns DMR into M17 and back, with Codec 2 and the voice coder of OP25")),
     ("boot", ("Start at boot", "Both services on")),
 ])
 BUILD_FREE_MB = 500
@@ -2130,7 +2597,7 @@ def bm_net():
 
 def default_settings():
     return {"server": {"https": True, "allow_wan": False},
-            "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "nxid": "", "nxend": "", "cwid": 10, "limit": 180},
+            "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "nxid": "", "nxend": "", "m17end": "", "cwid": 10, "limit": 180},
             "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), bridge_net(YSF), *[bridge_net(bridge, False) for bridge in BRIDGES[1:]]],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
@@ -2201,13 +2668,14 @@ def check_radio(body, cur):
         if nxid and (not re.match(r"^[0-9]{1,5}$", nxid) or not 0 < int(nxid) <= NX_LAST):
             raise SettingsError("An NXDN ID is a number from 1 to %d. Leave the box empty to use the one listed for your call sign." % NX_LAST)
         new["nxid"] = nxid and str(int(nxid))
-    if "nxend" in body:
-        end = _text(body["nxend"], 20).upper().lstrip("-")
-        if not re.match(r"^[A-Z0-9]{0,3}$", end):
-            raise SettingsError("The NXDN name ending is up to 3 letters or numbers.")
-        new["nxend"] = end
-    if new["nxend"] and len(nx_name(new)) > NX_NAME_MAX:
-        raise SettingsError("%s is too long for an NXDN room. Your call sign and the ending have room for %d characters, the dash included." % (nx_name(new), NX_NAME_MAX))
+    for key, rule, wrong, what, room in NAME_ENDS:
+        if key in body:
+            end = _text(body[key], 20).upper().lstrip("-")
+            if not re.fullmatch(rule, end):
+                raise SettingsError(wrong)
+            new[key] = end
+        if new[key] and len(room_name(new, key)) > room:
+            raise SettingsError("%s is too long for an %s room. Your call sign and the ending have room for %d characters, the dash included." % (room_name(new, key), what, room))
     return new
 
 
@@ -2234,9 +2702,41 @@ def check_tg(value):
     return str(int(text.rstrip("#"))) + ("#" if text.endswith("#") else "")
 
 
+def room_text(bridge, num):
+    if bridge is M17 and num == M17_ECHO[0]:
+        return M17_ECHO[1]
+    at = int(num) - M17_FIRST if bridge is M17 and num.isdigit() else -1
+    if not 0 <= at <= bridge.last - M17_FIRST:
+        return num.zfill(bridge.digits)
+    return "M17-%s%s%s %s" % (*[M17_CHARS[at // size % 36] for size in (33696, 936, 26)], M17_CHARS[at % 26])
+
+
+def room_num(bridge, text):
+    said = _text(text, 20).upper() if bridge is M17 else ""
+    found = re.fullmatch(r"(?:M17-?)?([A-Z0-9]{3})[ -]?([A-Z])", said)
+    if said == M17_ECHO[1] or not found:
+        return M17_ECHO[0] if said == M17_ECHO[1] else text
+    return str(M17_FIRST + functools.reduce(lambda at, char: at * 36 + M17_CHARS.index(char), found.group(1), 0) * 26 + M17_CHARS.index(found.group(2)))
+
+
+def pick_num(net, value):
+    bridge = bridge_of(net) if net else None
+    num = room_num(bridge, value) if bridge else value
+    said = _text(num, 12).upper()
+    if bridge is M17 and re.fullmatch("(M17-)?[A-Z0-9]{3}", said):
+        raise SettingsError("Pick the module of M17-%s." % said[-3:])
+    if bridge is M17 and not re.fullmatch("[0-9]{1,8}", said):
+        raise SettingsError(bridge.rule)
+    return check_tg(num)
+
+
+def own_tg(net, num):
+    bridge, rest = bridge_of(net), num - net["prefix"] * 1000000
+    return rest if net["prefix"] and 0 <= rest <= (bridge.span if bridge else 999999) else None
+
+
 def net_tg(net, tg):
-    prefix, rest = divmod(int(tg.rstrip("#")), 1000000)
-    return str(rest) if prefix and rest and prefix == net["prefix"] and not tg.endswith("#") else tg
+    return tg if tg.endswith("#") else str(own_tg(net, int(tg)) or tg)
 
 
 def tg_note(net, typed, tg):
@@ -2252,7 +2752,7 @@ def tg_note(net, typed, tg):
 
 
 def check_room(bridge, tg):
-    if tg.endswith("#") or int(tg) > bridge.last or tg == OFF_TG:
+    if tg.endswith("#") or int(tg) > bridge.last or tg == OFF_TG or (bridge is M17 and room_text(bridge, tg) == tg):
         raise SettingsError(bridge.rule)
     return tg
 
@@ -2373,8 +2873,8 @@ def put_net(nets, raw, was="", saved=False):
 def put_fav(favs, nets, raw, typed=False):
     if not isinstance(raw, dict):
         raise SettingsError("Type the talkgroup's number and pick its network.")
-    num = check_tg(raw.get("num"))
     net = find_net(nets, raw.get("net"))
+    num = pick_num(net, raw.get("num"))
     if typed and net:
         num = net_tg(net, num)
     if net and bridge_of(net):
@@ -2396,7 +2896,7 @@ def tg_text(num):
 
 def pick_text(num, net):
     bridge = bridge_named(net)
-    return "Room " + num.zfill(bridge.digits) if bridge and num != OFF_TG else tg_text(num)
+    return "Room " + room_text(bridge, num) if bridge and num != OFF_TG else tg_text(num)
 
 
 def clean_tune(raw):
@@ -2730,7 +3230,7 @@ def tune_cycle(body):
     try:
         settings, rest = settings_now(), []
         off = body.get("off") is True
-        target = {"net": tune_now(settings)["net"], "tg": OFF_TG} if off else {"net": body.get("net"), "tg": check_tg(body.get("tg"))}
+        target = {"net": tune_now(settings)["net"], "tg": OFF_TG} if off else {"net": body.get("net"), "tg": pick_num(find_net(settings["nets"], body.get("net")), body.get("tg"))}
         if find_net(used_nets(settings), target["net"]) and no_key(target) is None:
             try:
                 rest = leave_net(settings, find_net(used_nets(settings), target["net"])["name"])
@@ -2940,7 +3440,7 @@ def voice_level(settings, bridge):
 
 def nxdn_sections(settings):
     return [
-        ("General", [("Callsign", nx_name(settings["radio"])), ("Suffix", "ND"), ("RptProtocol", "Icom"), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.link),
+        ("General", [("Callsign", room_name(settings["radio"], "nxend")), ("Suffix", "ND"), ("RptProtocol", "Icom"), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.link),
                      ("LocalPort", NXDN.gate), ("Debug", 0), ("Daemon", 0)]),
         program_info(settings),
         ("Voice", [("Enabled", 0)]),
@@ -2994,7 +3494,30 @@ def p25_link_sections(settings):
     ]
 
 
-BRIDGE_PAGES = dict(zip(BRIDGE_INIS, (ysf_sections, ysf_link_sections, nxdn_sections, nxdn_link_sections, p25_sections, p25_link_sections)))
+def m17_sections(settings):
+    return [
+        ("General", [("Callsign", room_name(settings["radio"], "m17end")), ("Suffix", "H"), ("RptAddress", "127.0.0.1"), ("RptPort", M17.link), ("LocalPort", M17.gate), ("Debug", 0), ("Daemon", 0)]),
+        program_info(settings),
+        ("Voice", [("Enabled", 0)]),
+        ("APRS", [("Enable", 0)]),
+        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "M17Gateway")]),
+        ("Network", [("Port", M17.out), ("HostsFile1", M17.run), ("HostsFile2", "/dev/null"), ("ReloadTime", 0), ("HangTime", 0), ("Revert", 0), ("Debug", 0)]),
+        ("Remote Commands", [("Enable", 0)]),
+    ]
+
+
+def m17_link_sections(settings):
+    return [
+        ("M17 Network", [("Callsign", room_name(settings["radio"], "m17end")), ("LocalAddress", "127.0.0.1"), ("LocalPort", M17.link), ("DstAddress", "127.0.0.1"),
+                         ("DstPort", M17.gate), ("Daemon", 0), ("Debug", 0)]),
+        ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", M17.back), ("LocalAddress", "127.0.0.1"),
+                         ("LocalPort", M17.udp), ("Debug", 0)] + voice_level(settings, M17)),
+        ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
+        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2M17")]),
+    ]
+
+
+BRIDGE_PAGES = dict(zip(BRIDGE_INIS, (ysf_sections, ysf_link_sections, nxdn_sections, nxdn_link_sections, p25_sections, p25_link_sections, m17_sections, m17_link_sections)))
 
 
 def ini_page(name, settings, port=None):
@@ -4627,9 +5150,9 @@ def units_state():
     return out
 
 
-ROOM_HEARD_RE = re.compile(r"Received (?:YSF Header: Src:|NXDN (?:header|late entry) from) ([A-Za-z0-9]\S{2,9})\s")
-ROOM_CALL_RE = re.compile(r"(?:(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"|Switched to reflector (\d+))")
-ROOM_LOST_RE = re.compile(r"(?:Trying to find non existent YSF reflector with an id of|Unable to find reflector) (\d+)")
+ROOM_HEARD_RE = re.compile(r"Received (?:YSF Header: Src:|M17 audio: Src:|NXDN (?:header|late entry) from) ([A-Za-z0-9]\S{2,9})\s")
+ROOM_CALL_RE = re.compile(r"(?:(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"|(?:Switched|Linking) to reflector (\d+|M17-\w{3} [A-Z]))")
+ROOM_LOST_RE = re.compile(r"(?:Trying to find non existent YSF reflector with an id of|Unable to find reflector) (\d+|M17-\w{3} [A-Z])")
 ROOM_NEAR = 5
 ROOM_WAIT = 60
 STAMP_RE = re.compile(r"^([DMIWEF]): \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ")
@@ -4655,6 +5178,9 @@ NAME_NEW = " The other networks go on without it."
 UPDATE_SAYS = "There is a fix for %s. Press Update on the Install card, on the Edit tab, to build it. The hotspot keeps running until it is ready."
 ROOMS_UNREAD = "No room can be linked: %s could not read its room list. Copy the %s log on the System tab."
 ROOM_SILENT = "The room does not answer. It is called again %s."
+ROOM_UNKNOWN = "%s is not in the room list of this Pi."
+ROOM_REFUSED = "The reflector turned this Pi away. It may not have that module."
+ROOM_NO_NAME = "The room's server name was not found. Check the internet connection, then press Start."
 DROPS_SAYS = "The connection keeps dropping. Another hotspot or node may be using the same DMR ID and hotspot number. Try another hotspot number in the Hotspot settings, on the Edit tab."
 HOST_SAYS = (
     ("Unable to read the firmware version", "The radio does not answer. On the radio, turn on Settings > Connections > Hotspot allowed."),
@@ -4755,7 +5281,7 @@ class Watch:
         room = self.rooms.get(bridge.name)
         calling, lost = ROOM_CALL_RE.match(said), ROOM_LOST_RE.match(said)
         if calling:
-            num = str(int(calling.group(1) or calling.group(3)))
+            num = str(int(room_num(bridge, calling.group(1) or calling.group(3))))
             told = calling.group(2) or num
             self.called[bridge.name] = (told, (room_find(bridge, num) or ("", told if calling.group(2) else pick_text(num, bridge.name)))[1])
             room = {"state": "warn", "text": "Calling %s" % self.called[bridge.name][1], "since": ts, "calling": True}
@@ -4768,12 +5294,14 @@ class Watch:
             elif num:
                 name = (room_find(bridge, num) or ("", pick_text(num, bridge.name)))[1]
             room = {"state": "ok", "text": "Linked to %s" % name, "since": ts}
-        elif said.startswith(("Link has failed", "No answer from reflector")):
+        elif said.startswith(("Link has failed", "No answer from reflector", "Link lost to ", "Linking failed ", "Relinking to ")):
             room = {"state": "warn", "text": ROOM_SILENT % bridge.again, "since": ts}
         elif lost:
-            num = str(int(lost.group(1)))
-            room = None if num == OFF_TG else {"state": "warn", "text": "%s is not loaded. Pick it on the Gateway tab." % pick_text(num, bridge.name), "since": ts, "stuck": True}
-        elif said.startswith("Unable to load/parse "):
+            num = str(int(room_num(bridge, lost.group(1))))
+            room = None if num == OFF_TG else {"state": "warn", "text": (ROOM_UNKNOWN if bridge is M17 else "%s is not loaded. Pick it on the Gateway tab.") % pick_text(num, bridge.name), "since": ts, "stuck": True}
+        elif said.startswith(("Linking rejected by ", "Link failed with ", "Unable to resolve ")):
+            room = {"state": "warn", "text": ROOM_REFUSED if said.startswith("Link") else ROOM_NO_NAME, "since": ts, "stuck": True}
+        elif said.startswith(("Unable to load/parse ", "Loaded 0 M17 reflectors")):
             room = {"state": "warn", "text": ROOMS_UNREAD % (gate, bridge.mode), "since": ts, "stuck": True, "unread": True}
         elif said.startswith(("Disconnect", "Unlinking from ", gate + "-")) and not (said.endswith("is starting") and room and room.get("unread")):
             room = None
@@ -4841,7 +5369,7 @@ class Watch:
             self.read(["--since=@%d" % self.empty_at])
             return
         for words, count in (("protocol version:", 1), ("DMRGateway-.* is starting|Logged into the master", 40),
-                             *[("%s-.* is starting|^[MW]: [-0-9]+ [:.0-9]+ (%s)" % (PROGRAMS[bridge.keys[0]]["name"], bridge.tells), 4) for bridge in BRIDGES if our_units(bridge.units)]):
+                             *[("%s-.* is starting|^[MWI]: [-0-9]+ [:.0-9]+ (%s)" % (PROGRAMS[bridge.keys[0]]["name"], bridge.tells), 4) for bridge in BRIDGES if our_units(bridge.units)]):
             self.read(["-b", "-n", str(count), "-g", words])
         self.cursor = ""
         if self.read(["-n", "4000"]):
@@ -4919,7 +5447,7 @@ def spot(settings, net, tg):
     name = next((f["label"] for name in names for f in settings["favs"] if (f["net"], f["num"]) == (name, tg)), "")
     if not name and bridge_named(net):
         name = (room_find(bridge_named(net), tg) or ("", ""))[1]
-    return {"net": net, "tg": tg, "name": name}
+    return {"net": net, "tg": tg, "name": "" if bridge_named(net) and name == room_text(bridge_named(net), tg) else name}
 
 
 def place(settings, to, at):
@@ -4931,9 +5459,9 @@ def place(settings, to, at):
         tune = next((t for t in reversed(settings["tunes"]) if t["at"] <= at), None)
         return spot(settings, tune["net"], tune["tg"]) if tune else spot(settings, main, num)
     if num.isdigit():
-        prefix, rest = divmod(int(num), 1000000)
         for net, _names in net_links(settings):
-            if prefix and net["prefix"] == prefix and (rest or bridge_of(net)):
+            rest = own_tg(net, int(num))
+            if rest or (rest == 0 and bridge_of(net)):
                 return spot(settings, net["name"], str(rest or OFF_TG))
     return spot(settings, main, num)
 
@@ -5023,7 +5551,7 @@ def status_view():
             if settings["radio"]["call"] and call["from"] == settings["radio"]["id"]:
                 call["from"] = settings["radio"]["call"]
             name, heard = call.pop("heard", ("", ""))
-            if heard and call["place"]["net"] == name and call["from"].isdigit() and int(call["from"]) <= bridge_named(name).last:
+            if heard and call["place"]["net"] == name and (name == M17.name or (call["from"].isdigit() and int(call["from"]) <= bridge_named(name).last)):
                 call["from"] = heard
             ids_name(call)
     return {
@@ -5202,7 +5730,7 @@ def save_favs(body):
     rows = body.get("favs")
     if not isinstance(rows, list):
         raise SettingsError("Nothing to save.")
-
+    rows = [dict(row, num=room_num(M17, row.get("num"))) if isinstance(row, dict) and row.get("net") == M17.name else row for row in rows]
     notes = []
 
     def edit(new):
@@ -5212,7 +5740,8 @@ def save_favs(body):
             favs = put_fav(favs, new["nets"], row, typed=fresh)
             if fresh:
                 num = favs[-1]["num"]
-                note = tg_note(find_net(new["nets"], favs[-1]["net"]), check_tg(row["num"]), num)
+                net = find_net(new["nets"], favs[-1]["net"])
+                note = tg_note(net, pick_num(net, row["num"]), num)
                 notes.extend(["Saved as %s. %s" % (pick_text(num, favs[-1]["net"]), note)] if note else [])
         new["favs"] = by_network(favs, new["nets"])
     change_settings(edit)
@@ -5394,7 +5923,7 @@ def tune(body):
     if missing:
         return 409, "Add %s first." % _spell(missing)
     name = (tune_now(settings)["net"] or main_net(settings) or used_nets(settings)[0]["name"]) if off else body.get("net")
-    typed = tg = OFF_TG if off else check_tg(body.get("tg"))
+    typed = tg = OFF_TG if off else pick_num(find_net(settings["nets"], name), body.get("tg"))
     note = ""
 
     def edit(new):
@@ -9269,13 +9798,15 @@ HOST_KINDS = (("BM_", BM_NAME), ("TGIF_", "TGIF"), ("FreeDMR_", "FreeDMR"), ("Fr
 OWN_ID_PATH = os.path.join(STATE_DIR, "own_id.txt")
 ROOMS_SHOWN = 30
 ROOM_ROW = re.compile(r"([0-9]{5});([ -:<-~]{4,16});([ -:<-~]*);([A-Za-z0-9.-]{1,120});([0-9]{1,5});")
+M17_ROW = re.compile(r"(M17-[A-Z0-9]{3})\s+([A-Za-z0-9.-]{1,80})\s+([0-9]{1,5})\s*$")
 NXIDS_URL = os.environ.get("DMRGATE_NXIDS_URL", "https://www.pistar.uk/downloads/NXDN.csv")
 NXIDS_PATH = os.path.join(STATE_DIR, "NXDN.csv")
 NXIDS_MAX_BYTES = 8 * 1024 * 1024
 NXIDS_LEAST = 1000
 NX_ROW = re.compile(r"([1-9][0-9]{0,4}),([A-Za-z0-9]{3,10}),")
 NX_LAST = 65519
-NX_NAME_MAX = 10
+NAME_ENDS = (("nxend", "[A-Z0-9]{0,3}", "The NXDN name ending is up to 3 letters or numbers.", "NXDN", 10),
+             ("m17end", "([A-Z]{2})?", "The M17 call sign ending is two letters. Leave the box empty for none.", "M17", 9))
 NX_OWN_PATH = os.path.join(STATE_DIR, "nxdn_ids.csv")
 NO_ROOMS = "The room list is not on this Pi yet. Press Update on the User IDs and servers card, on the Edit tab."
 IDS_LOCK = threading.Lock()
@@ -9462,7 +9993,17 @@ def fold_text(value):
     return " ".join(re.sub(r"[^ -~]|[|\[\]#;=\"]", " ", text).split())
 
 
-ROOM_READERS = {bridge.name: ysf_rooms if bridge is YSF else json_rooms for bridge in BRIDGES}
+def m17_rooms(text):
+    rows = OrderedDict()
+    for line in text.splitlines():
+        found = M17_ROW.match(line)
+        if found and 0 < int(found.group(3)) < 65536:
+            name, host, port = found.groups()
+            rows.setdefault(name, (room_num(M17, name + " A"), name, host.lower(), host.lower(), int(port), ""))
+    return rows
+
+
+ROOM_READERS = {YSF.name: ysf_rooms, NXDN.name: json_rooms, P25.name: json_rooms, M17.name: m17_rooms}
 
 
 @functools.lru_cache(maxsize=len(BRIDGES))
@@ -9480,7 +10021,11 @@ def rooms_now(bridge):
 
 
 def room_find(bridge, tg):
-    return rooms_now(bridge).get(tg)
+    if bridge is not M17 or tg == M17_ECHO[0]:
+        return rooms_now(bridge).get(tg) if bridge is not M17 else M17_ECHO
+    name = room_text(bridge, tg)
+    row = rooms_now(bridge).get(name[:-2])
+    return row and (tg, name, *row[2:])
 
 
 def rooms_get(bridge):
@@ -9492,8 +10037,18 @@ def rooms_get(bridge):
     return "%s %s rooms" % (format(len(rooms_now(bridge)), ","), bridge.mode)
 
 
+def m17_view(words):
+    letter = words.pop().upper() if len(words) > 1 and re.fullmatch("[a-z]", words[-1]) else ""
+    hits = [row for row in (M17_ECHO, *rooms_now(M17).values()) if words and all(word in " ".join(row[1:3]).lower() for word in words)]
+    hits.sort(key=lambda row: words[0] not in (row[1].lower(), row[1][4:].lower()))
+    rows = [row if row is M17_ECHO or not letter else (room_num(M17, row[1] + letter), row[1] + " " + letter, *row[2:]) for row in hits]
+    return {"ok": True, "total": len(rooms_now(M17)), "found": len(hits), "letters": not letter and hits != [M17_ECHO], "rooms": [list(row[:3]) for row in rows[:ROOMS_SHOWN]]}
+
+
 def rooms_view(asked, bridge):
     words = _text(asked, 40).lower().split()
+    if bridge is M17:
+        return m17_view(words)
     fits = lambda row, word: row[5] == word if re.fullmatch("[a-z]{2}", word) else word in " ".join(row[:3]).lower()
     hits = [row for row in rooms_now(bridge).values() if words and all(fits(row, word) for word in words)]
     hits.sort(key=lambda row: [str(int(row[0]))] != words)
@@ -9501,6 +10056,8 @@ def rooms_view(asked, bridge):
 
 
 def rooms_json(settings, bridge):
+    if bridge is M17:
+        return "".join("%s %s %d\n" % (row[1], row[3], row[4]) for row in rooms_now(bridge).values())
     mine = [row for row in settings["favs"] + settings["tunes"] if row["net"] == bridge.name]
     rows = [room_find(bridge, num) for num in sorted({(row.get("num") or row.get("tg")) for row in mine} - {OFF_TG}, key=int)]
     if bridge is not YSF:
@@ -9513,11 +10070,11 @@ def rooms_json(settings, bridge):
 def rooms_about(settings, bridge):
     if not bridge:
         return None
-    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "own": nx_own(settings["radio"]) if bridge is NXDN else None, "level": settings["levels"].get(bridge.name)}
+    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "names": bridge is M17, "own": nx_own(settings["radio"]) if bridge is NXDN else None, "level": settings["levels"].get(bridge.name)}
 
 
-def nx_name(radio):
-    return radio["call"] + ("-" + radio["nxend"] if radio["nxend"] else "")
+def room_name(radio, key):
+    return radio["call"] + ("-" + radio[key] if radio[key] else "")
 
 
 def nx_ids(settings):
@@ -9550,7 +10107,7 @@ def nx_own(radio):
         mine, who = _nx_find(radio["call"], radio["nxid"], mark) if mark else (0, "")
     except OSError:
         return None
-    return {"id": typed or mine or (last if 0 < last <= NX_LAST else NX_LAST), "listed": bool(mine), "typed": bool(typed), "name": nx_name(radio), "taken": who if who != radio["call"] else ""}
+    return {"id": typed or mine or (last if 0 < last <= NX_LAST else NX_LAST), "listed": bool(mine), "typed": bool(typed), "name": room_name(radio, "nxend"), "taken": who if who != radio["call"] else ""}
 
 
 def nxids_get():
@@ -9576,7 +10133,7 @@ def ids_get():
 
 LISTS = OrderedDict([("hosts", ("pistar.uk", HOSTS_PATH, lambda: hosts_get())), ("rooms", ("pistar.uk", YSF.path, lambda: rooms_get(YSF))),
                      ("nxrooms", ("pistar.uk", NXDN.path, lambda: rooms_get(NXDN))), ("nxids", ("pistar.uk", NXIDS_PATH, lambda: nxids_get())),
-                     ("p25rooms", ("pistar.uk", P25.path, lambda: rooms_get(P25))),
+                     ("p25rooms", ("pistar.uk", P25.path, lambda: rooms_get(P25))), ("m17rooms", ("pistar.uk", M17.path, lambda: rooms_get(M17))),
                      ("ids", ("radioid.net", IDS_PATH, lambda: ids_get()))])
 
 
@@ -10078,6 +10635,7 @@ nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue);backgr
 .acts .btn{flex:1 1 130px}
 #tform{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto auto}
 #tform select,#tform input{width:100%;min-width:0}
+#tform.mods{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 110px auto auto}
 #trow,#keyhint{grid-column:1/-1}
 #trow{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
 #trow .btn{min-width:0;padding:0 6px}
@@ -10144,9 +10702,9 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .slots{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;gap:8px 20px;padding:14px 16px;border-top:1px solid var(--border)}
 .slot{display:flex;align-items:center;gap:6px}
 .slot>span{flex:none;width:20px;text-align:right;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
-.slot .n{flex:3 1 0}.slot .t{flex:0 0 108px;font-variant-numeric:tabular-nums}
+.slot .n{flex:3 1 0}.slot .t{flex:0 0 108px;font-variant-numeric:tabular-nums}.slot select{flex:0 0 100px;width:auto;min-width:0;padding:0 6px}.slot .t:has(+select){padding:0 7px}select.want{border-color:var(--amber)}
 .slot input::placeholder{color:#7488a3;opacity:1}
-.slot.new input{border-color:var(--amber)}
+.slot.new :is(input,select){border-color:var(--amber)}
 .slot .icon:disabled{opacity:.2}.slot.blank .icon{visibility:hidden}
 .rfind{padding:14px 16px 0;border-top:1px solid var(--border)}.rfind+.slots{border-top:0}.rfind .hint{margin:6px 0 0}
 .rlist{max-height:260px;margin-top:8px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border)}.rlist:empty{display:none}
@@ -10155,6 +10713,7 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 #savebar.dirty{position:sticky;bottom:0;z-index:5;border-color:var(--amber-dim)}
 #savebar p{flex:1 1 220px;margin:0;font-size:14px;color:var(--soft)}#savebar p.warn{color:var(--amber)}
 #savebar .acts{flex:0 1 320px}
+@media (max-width:1050px){.slots:has(select){grid-template-columns:1fr;grid-auto-flow:row;grid-template-rows:none!important}.slots:has(select) .slot.blank~.slot.blank{display:none}}
 @media (max-width:900px){.hop{display:none}}
 @media (max-width:760px){.slots{grid-template-columns:1fr;grid-auto-flow:row;grid-template-rows:none!important}.slot.blank~.slot.blank{display:none}}
 .icon{flex:none;width:44px;min-width:44px;padding:0;display:grid;place-items:center}
@@ -10241,7 +10800,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .stop{flex-basis:130px;padding:10px}.stop b{font-size:14px;gap:6px}
   #air{padding:10px 12px}#air b{font-size:26px}
   .line{padding:10px 12px}
-  #tform{grid-template-columns:repeat(2,minmax(min-content,1fr))}
+  #tform,#tform.mods{grid-template-columns:repeat(2,minmax(min-content,1fr))}.mods #tnet{grid-column:1/-1}
   #trow .btn{padding:0;font-size:clamp(11px,3.1vw,14px);line-height:1.2;letter-spacing:0;white-space:normal}
   .line .btn{flex:1 1 auto}
   .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}
@@ -10249,7 +10808,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .nettop{padding:10px 8px 10px 12px}.nettop:not(.one) .acts{flex:1 1 100%}
   #uf-hdr{padding:8px 12px}#uf-hdr-right,.find-bar{flex:1 1 100%}.find-inp{flex:1 1 64px;width:auto}.find-count{min-width:3.4rem}#uf-toolbar{padding:8px 12px}#uf-path{flex-basis:120px}#uf-textarea{padding:12px}
   .slots{padding:12px 8px;gap:14px}.under{padding:0 12px 12px}
-  .slot{flex-wrap:wrap}.slot .n{flex:1 1 calc(100% - 26px)}.slot .t{flex:1 1 90px;margin-left:26px}
+  .slot{flex-wrap:wrap}.slot .n{flex:1 1 calc(100% - 26px)}.slot .t{flex:1 1 90px;margin-left:26px}.slot select{flex:0 1 90px;padding:0 2px 0 4px}
   #savebar{padding:10px 12px}#savebar .acts{flex:1 1 100%}
   #incard .body{padding:10px}
   #insteps{border:0}#insteps summary{padding:10px 0}#steps{padding:0}.step-card{padding:.7rem}
@@ -10257,7 +10816,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .svc{grid-template-columns:1fr auto}
   .svc .acts{grid-column:1/-1}
 }
-@media (max-width:360px){nav button{font-size:11px;letter-spacing:0}th,td{font-size:12px;padding:9px 2px}header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
+@media (max-width:360px){.slot .t:has(+select){flex-basis:calc(100% - 26px)}.slot select{flex:1 1 90px;margin-left:26px}nav button{font-size:11px;letter-spacing:0}th,td{font-size:12px;padding:9px 2px}header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
 .ti{display:none}
 .phone,.phone body{height:100%}
 .phone body{min-height:0;display:flex;flex-direction:column;overflow:hidden}
@@ -10278,6 +10837,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone #picks{flex:1 0 auto;display:flex}
 .phone #picks>.card{flex:1 1 0}
 .phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
+.phone #tform.mods{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
 .phone #favs{flex:1 1 0;height:auto;min-height:150px}
 .phone #p-heard{overflow:hidden}
 .phone #hlist{max-height:none;overflow:visible}
@@ -10308,7 +10868,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="say" id="pend" role="status" hidden></div>
 <div id="picks">
 <section class="card col" style="gap:0"><h2>Favorites</h2>
-<form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
+<form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><select id="tmod" aria-label="Module" hidden></select><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
 <div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 <p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></form>
 <div id="favs"></div></section>
@@ -10351,6 +10911,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="nxset" hidden><div class="row"><div><label for="nxid">NXDN ID (empty: found by your call sign)</label><input id="nxid" inputmode="numeric" maxlength="5"></div>
 <div><label for="nxend">NXDN name ending (optional)</label><input id="nxend" maxlength="3" autocapitalize="characters" spellcheck="false" aria-describedby="nxnote"></div></div>
 <p class="hint" id="nxnote" style="margin-top:6px" role="status"></p></div>
+<div id="m17set" hidden><div class="row"><div><label for="m17end">M17 call sign ending (two letters, optional)</label><input id="m17end" maxlength="2" autocapitalize="characters" spellcheck="false" aria-describedby="m17note"></div></div>
+<p class="hint" id="m17note" style="margin-top:6px" role="status"></p></div>
 <div class="row"><div><label for="cwid">Send call sign in Morse</label><select id="cwid"></select></div>
 <div><label for="limit">Longest transmission</label><select id="limit"></select></div></div>
 <div class="acts"><button class="btn green" type="submit" id="rsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="rundo">Undo</button></div>
@@ -10372,7 +10934,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </form></section>
 <section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 <section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
-<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF, NXDN and P25 rooms, and the NXDN IDs, come from the same site while DMR2YSF, DMR2NXDN or DMR2P25 is on. The daily update runs at night, while nobody talks.</p></div></div></section>
+<div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF, NXDN, P25 and M17 rooms, and the NXDN IDs, come from the same site while DMR2YSF, DMR2NXDN, DMR2P25 or DMR2M17 is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
 <section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
@@ -10398,10 +10960,13 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <dt>YSFGateway</dt><dd>Joins the YSF rooms. &copy; Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Robert H. Morelos-Zaragoza and DV Developer Group DJ0ABR. <a href="https://github.com/g4klx/YSFClients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/YSFClients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
 <dt>NXDNGateway</dt><dd>Joins the NXDN rooms. &copy; Jonathan Naylor G4KLX. <a href="https://github.com/g4klx/NXDNClients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/NXDNClients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
 <dt>P25Gateway</dt><dd>Joins the P25 rooms. &copy; Jonathan Naylor G4KLX. <a href="https://github.com/g4klx/P25Clients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/P25Clients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
+<dt>M17Gateway</dt><dd>Joins the M17 rooms. &copy; Jonathan Naylor G4KLX. <a href="https://github.com/g4klx/M17Gateway" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/M17Gateway/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
 <dt>DMR2YSF</dt><dd>Between DMR and YSF. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza, with Doug McLain AD8DP. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2YSF/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here.</dd>
 <dt>DMR2NXDN</dt><dd>Between DMR and NXDN. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2NXDN/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here.</dd>
-<dt>DMR2P25</dt><dd>Between DMR and P25. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Doug McLain AD8DP, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2 or later: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2P25/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here. It is built with the voice coder of OP25, so the finished program on this Pi is under GNU GPL version 3.</dd>
-<dt>OP25</dt><dd>The voice coder in DMR2P25. &copy; 2009 Pavel Yazev (IMBE), 2013-2016 Max H. Parke KA1RBI (AMBE), and the mbelib author, 2010. This copy is kept by <a href="https://github.com/boatbod/op25" target="_blank" rel="noopener noreferrer">boatbod</a>. GNU GPL version 3 or later: <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">license text</a>. The mbelib part: ISC license. Patents may apply to these voice coders.</dd>
+<dt>DMR2P25</dt><dd>Between DMR and P25. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Doug McLain AD8DP, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2 or later: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2P25/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here. Four of its files, DMRData and Utils, are under version 2 only. It is built with the voice coder of OP25, which is under version 3, and those two versions can't be combined in a program that is passed on. So it is built on this Pi, for use on this Pi.</dd>
+<dt>DMR2M17</dt><dd>Between DMR and M17. &copy; Doug McLain AD8DP, Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2 or later: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2M17/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here. Four of its files, DMRData and Utils, are under version 2 only. It is built with the voice coder of OP25, which is under version 3, and those two versions can't be combined in a program that is passed on. So it is built on this Pi, for use on this Pi.</dd>
+<dt>Codec 2</dt><dd>The M17 voice coder, inside DMR2M17. &copy; 2009-2012 David Rowe and Perens LLC. <a href="https://github.com/drowe67/codec2" target="_blank" rel="noopener noreferrer">Source</a>. GNU LGPL version 2.1: <a href="https://github.com/drowe67/codec2/blob/main/COPYING" target="_blank" rel="noopener noreferrer">license text</a>. It holds KISS FFT, &copy; 2003-2010 Mark Borgerding, BSD license.</dd>
+<dt>OP25</dt><dd>The voice coder in DMR2P25 and DMR2M17. &copy; 2009 Pavel Yazev (IMBE), 2013-2016 Max H. Parke KA1RBI (AMBE), and the mbelib author, 2010. This copy is kept by <a href="https://github.com/boatbod/op25" target="_blank" rel="noopener noreferrer">boatbod</a>. GNU GPL version 3 or later: <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">license text</a>. The mbelib part: ISC license. Patents may apply to these voice coders.</dd>
 </dl>
 <h3>Used by these programs</h3>
 <dl class="cred">
@@ -10412,8 +10977,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 </dl>
 <h3>Lists and data</h3>
 <dl class="cred">
-<dt>Pi-Star host files</dt><dd>DMR servers, YSF, NXDN and P25 rooms, and NXDN IDs. &copy; Andy Taylor MW0MWZ, <a href="https://www.pistar.uk/" target="_blank" rel="noopener noreferrer">pistar.uk</a>. The DMR list is from an idea by M0GLJ. No license is stated.</dd>
-<dt>DVRef</dt><dd>Reflector data in the YSF, NXDN and P25 lists provided by <a href="https://dvref.com/" target="_blank" rel="noopener noreferrer">DVRef</a>: <a href="https://dvref.com/aup/" target="_blank" rel="noopener noreferrer">terms of use</a>.</dd>
+<dt>Pi-Star host files</dt><dd>DMR servers, YSF, NXDN, P25 and M17 rooms, and NXDN IDs. &copy; Andy Taylor MW0MWZ, <a href="https://www.pistar.uk/" target="_blank" rel="noopener noreferrer">pistar.uk</a>. The DMR list is from an idea by M0GLJ. No license is stated.</dd>
+<dt>DVRef</dt><dd>Reflector data in the YSF, NXDN, P25 and M17 lists provided by <a href="https://dvref.com/" target="_blank" rel="noopener noreferrer">DVRef</a>: <a href="https://dvref.com/aup/" target="_blank" rel="noopener noreferrer">terms of use</a>.</dd>
 <dt>radioid.net</dt><dd>The DMR user IDs, from <a href="https://radioid.net/" target="_blank" rel="noopener noreferrer">RadioID.net</a>. No license was found.</dd>
 <dt>Last heard</dt><dd>From the public pages of BrandMeister, TGIF, FreeDMR, FreeSTAR, QuadNet, AmComm, ADN and Ham United. Each network owns its data.</dd>
 </dl>
@@ -10564,11 +11129,13 @@ function drawPower(){
   pickRow($("power"),saved.powers.map((t,i)=>[i,t]),power,(v)=>{power=v;drawPower();});
   const hot=power>1,n=$("pownote");n.textContent=hot?"More heat and battery use on long calls. A hotspot in the same room rarely needs it.":"Enough for a handheld in or near the house.";n.className=hot?"hint warn":"hint";
 }
-function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("nxid").value=r.nxid;$("nxend").value=r.nxend;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();nxNote();}
-const nxNet=()=>saved.nets.find((n)=>n.on&&n.rooms&&n.rooms.mode==="NXDN");
+function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("nxid").value=r.nxid;$("nxend").value=r.nxend;$("m17end").value=r.m17end;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();nxNote();}
+const modeNet=(mode)=>saved.nets.find((n)=>n.on&&n.rooms&&n.rooms.mode===mode);
 function nxNote(){
-  const n=nxNet(),own=n&&n.rooms.own,end=$("nxend").value,call=$("call").value.trim().toUpperCase()||"your call sign";$("nxset").hidden=!n;$("nxid").placeholder=own&&!own.typed?String(own.id):"";
+  const n=modeNet("NXDN"),own=n&&n.rooms.own,end=$("nxend").value,call=$("call").value.trim().toUpperCase()||"your call sign";$("nxset").hidden=!n;$("nxid").placeholder=own&&!own.typed?String(own.id):"";
   $("nxnote").textContent="The rooms list this gateway as "+call+(end?"-"+end:"")+". An ending such as 2 tells it apart from your other node there. When you talk, people see your call sign and NXDN ID.";
+  const two=$("m17end").value;$("m17set").hidden=!modeNet("M17");
+  $("m17note").textContent="The rooms see you as "+call+(two?"-"+two:"")+". An ending such as AB tells this gateway apart from your other node there.";
 }
 function hotLine(){
   const r=saved.radio,need=[r.call?"":"call sign",r.id?"":"DMR ID"].filter(Boolean).join(" and ");
@@ -10576,10 +11143,21 @@ function hotLine(){
 }
 function saveNames(){$("rsave").textContent=saved.installed?"Save and restart hotspot":"Save";}
 const roomsOf=(name)=>(saved&&saved.nets.find((n)=>n.name===name)||{}).rooms||null;
-const tgText=(t,net)=>roomsOf(net)&&t!=="4000"?"Room "+t.padStart(roomsOf(net).digits,"0"):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
+const byName=(net)=>!!(roomsOf(net)||{}).names,ABC="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+let tmodLook=()=>{};
+const named=(t,net)=>{const n=t-10000;return!byName(net)||!/^\d+$/.test(t)?t:t==="1"?"ECHO":n<0||n>1213055?t:"M17-"+[33696,936,26].map((x)=>ABC[Math.floor(n/x)%36]).join("")+" "+ABC[n%26];};
+const roomText=(t,net)=>named(t,net).padStart(roomsOf(net).digits,"0"),shortText=(t,net)=>named(t,net).replace(/^M17-|#/,"");
+const tgText=(t,net)=>roomsOf(net)&&t!=="4000"?"Room "+roomText(t,net):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
 const placeText=(p)=>p&&p.tg?tgText(p.tg,p.net)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
 const plain=(v)=>v.replace(/[^0-9#]/g,"").replace(/#(?=.)/g,"");
-const digits=(i)=>{$(i).addEventListener("input",()=>{$(i).value=plain($(i).value);});};
+const solo=(t)=>/^(ECHO|1|\d{5,})?$/.test(t.trim()),joined=(t,m)=>m&&m.value&&!solo(t)?t.trim()+" "+m.value:t.trim();
+function modules(t,m,then){
+  const look=()=>{const v=t.value.trim();m.disabled=!!v&&solo(v);if(m.disabled)m.value="";m.classList.toggle("want",!solo(v)&&!m.value);};
+  const part=()=>{const x=/^((?:M17-)?[A-Z0-9]{3})[ -]?([A-Z])$/.exec(t.value.trim());if(x&&t.value.trim()!=="ECHO"){t.value=x[1];m.value=x[2];}look();};
+  fill(m,[["","Module"],...[...ABC.slice(0,26)].map((x)=>[x,"Mod-"+x])]);part();
+  t.addEventListener("input",look);t.addEventListener("change",()=>{part();then();});m.addEventListener("change",()=>{look();then();});return look;
+}
+const typedNum=(v,net)=>byName(net)?v.toUpperCase().replace(/[^A-Z0-9 -]/g,""):plain(v);
 const byId=$,_edCollapsed={},sectionOf=(name)=>"eds-TGS-"+name;
 function toggleEdSection(id){
   const el = byId(id);
@@ -10610,7 +11188,7 @@ function icon(name,label,cls,work){const b=el("button","btn icon"+cls),v=documen
 function keep(sel,rows){const was=sel.value;fill(sel,rows);if(rows.some(([v])=>v===was))sel.value=was;}
 const blankRow=()=>({label:"",num:""});
 const written=(r)=>!!(r.label.trim()||r.num);
-const savedOn=(name)=>saved.favs.filter((f)=>f.net===name).map((f)=>({label:f.label,num:f.num,net:name}));
+const savedOn=(name)=>saved.favs.filter((f)=>f.net===name).map((f)=>({label:f.label,num:named(f.num,name),net:name}));
 const typedOn=(name)=>drafts[name].filter(written).map((r)=>({label:r.label.trim(),num:r.num,net:name}));
 const changed=(name)=>JSON.stringify(typedOn(name))!==JSON.stringify(savedOn(name));
 const unsaved=()=>saved.nets.some((n)=>changed(n.name));
@@ -10632,13 +11210,15 @@ function redraw(name,i,want){
   b.focus({preventScroll:true});
 }
 function slot(name,rows,i,more){
-  const f=rows[i],k=name+" favorite "+(i+1),d=el("div","slot"),n=el("input","n"),t=el("input","t");
+  const f=rows[i],k=name+" favorite "+(i+1),d=el("div","slot"),n=el("input","n"),t=el("input","t"),m=byName(name)?el("select"):null;
   const up=icon("up","Move "+k+" up","",()=>{[rows[i-1],rows[i]]=[rows[i],rows[i-1]];redraw(name,i-1,".btn");}),off=icon("drop","Clear "+k," red",()=>{rows.splice(i,1);rows.push(blankRow());redraw(name,i,".red");});
-  const mark=()=>{const on=written(f);up.disabled=!i||!on;d.classList.toggle("blank",!on);d.classList.toggle("new",on&&!savedOn(name).some((x)=>x.num===f.num&&x.label===f.label.trim()));more.hidden=!rows.every(written);};
-  for(const [x,key,hint,size,say] of [[n,"label","Name",40,", name"],[t,"num",roomsOf(name)?"Room":"TG",9,roomsOf(name)?", room number":", talkgroup number"]]){
+  const note=()=>{mark();editNote();if(status)drawNets(status);},mark=()=>{const on=written(f);up.disabled=!i||!on;d.classList.toggle("blank",!on);d.classList.toggle("new",on&&!savedOn(name).some((x)=>x.num===f.num&&x.label===f.label.trim()));more.hidden=!rows.every(written);};
+  for(const [x,key,hint,size,say] of [[n,"label","Name",40,", name"],[t,"num",m?"M17-USA":roomsOf(name)?"Room":"TG",9,m?", reflector":roomsOf(name)?", room number":", talkgroup number"]]){
     x.value=f[key];x.placeholder=hint;x.maxLength=size;x.autocomplete="off";x.setAttribute("aria-label",k+say);
-    x.addEventListener("input",()=>{if(key==="num")x.value=plain(x.value);f[key]=x.value;mark();editNote();if(status)drawNets(status);});}
-  t.inputMode="numeric";d.append(el("span","",String(i+1)),n,t,up,off);mark();return d;
+    x.addEventListener("input",()=>{if(key==="num")x.value=typedNum(x.value,name);f[key]=key==="num"?joined(x.value,m):x.value;note();});}
+  t.inputMode=m?"text":"numeric";d.append(el("span","",String(i+1)),n,t,...m?[m]:[],up,off);
+  if(m){m.setAttribute("aria-label",k+", module");modules(t,m,()=>{const was=t.value.trim();f.num=joined(was,m);if(m.value&&was&&f.label.replace(/ [A-Z]$/,"")===was)n.value=f.label=f.num;note();});}
+  mark();return d;
 }
 function netCard(n){
   const id=sectionOf(n.name),rows=drafts[n.name],c=el("section","card"),h=el("div","nethead"),top=el("div","nettop"),w=el("div"),t=el("h2"),a=el("div","acts"),hide=el("button","btn small","Hide"),set=el("button","btn small",n.rooms?n.on?"Turn off":"Turn on":"Settings"),box=el("div"),g=el("div","slots"),more=el("div","acts under"),b=el("button","btn small","10 more rows"),keepIt=el("button","btn small green","Save");
@@ -10649,7 +11229,7 @@ function netCard(n){
   b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
   g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.rooms&&n.on)box.append(finder(n).box);box.append(g);
-  if(n.rooms){const num=(savedOn(n.name)[0]||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. Type the room's number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
+  if(n.rooms){const num=(saved.favs.find((f)=>f.net===n.name)||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. "+(n.rooms.names?"Type the reflector's name and pick its module, "+named(num,n.name).replace(" "," and Mod-")+". Each module is a room of its own, and you are in one at a time":"Type the room's number, "+named(num,n.name))+". On the handheld it is "+(n.prefix*1e6+Number(num))+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
   if(n.rooms&&n.on&&n.rooms.level!==null)box.append(levelBox(n));
   if(!n.rooms&&n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
@@ -10679,7 +11259,7 @@ function finder(n){
   if(!finders[n.name]){
     const f=finders[n.name]={name:n.name,box:el("div","rfind"),q:el("input"),note:el("p","hint"),list:el("div","rlist")},l=el("label","","Find a room"),id="rq-"+n.rooms.mode;
     l.htmlFor=f.q.id=id;f.note.id=id+"-note";f.q.setAttribute("aria-describedby",f.note.id);f.note.setAttribute("role","status");
-    Object.assign(f.q,{maxLength:40,placeholder:"Name, number or country",autocomplete:"off",autocapitalize:"none",spellcheck:false});
+    Object.assign(f.q,{maxLength:40,placeholder:n.rooms.names?"Name, such as USA":"Name, number or country",autocomplete:"off",autocapitalize:"none",spellcheck:false});
     f.q.addEventListener("focus",()=>want(roomsOf(f.name).list));f.q.addEventListener("input",()=>{clearTimeout(f.timer);f.timer=setTimeout(()=>find(f),300);});
     f.box.append(l,f.q,f.note,f.list);
   }
@@ -10688,17 +11268,17 @@ function finder(n){
 const findRooms=()=>Promise.all(Object.values(finders).map(find));
 async function find(f){
   const q=f.q.value.trim(),r=roomsOf(f.name),note=(t)=>{f.note.textContent=t;};
-  if(!r.count||!q){put(f.list,[]);note(r.count?r.count.toLocaleString("en-US")+" rooms. Type a name, a number, or a country such as US.":"The room list comes when you press in the box.");return;}
+  if(!r.count||!q){put(f.list,[]);note(r.count?r.count.toLocaleString("en-US")+(r.names?" reflectors. Type a name such as USA. ECHO plays back what you say.":" rooms. Type a name, a number, or a country such as US."):"The room list comes when you press in the box.");return;}
   let d;try{d=await api("/api/rooms?net="+encodeURIComponent(f.name)+"&q="+encodeURIComponent(q));}catch(e){note(e.message);return;}
   if(q!==f.q.value.trim())return;
-  note(!d.found?"No room matches.":d.found>d.rooms.length?"The first "+d.rooms.length+" of "+d.found+". Type more to narrow it down.":count(d.found,"room")+". Press one to add it.");
-  put(f.list,d.rooms.map(([num,name,about])=>{const b=el("button","fav");b.type="button";b.append(el("span","",num.padStart(r.digits,"0")),el("span","dot"),el("b","",name+(about&&!name.endsWith(about)?", "+about:"")));b.addEventListener("click",()=>rowOn(f.name,num,name.slice(0,40).trim()));return b;}));
+  note(!d.found?"No room matches.":d.found>d.rooms.length?"The first "+d.rooms.length+" of "+d.found+". Type more to narrow it down.":d.letters?count(d.found,"reflector")+". Press one, then pick its module.":count(d.found,"room")+". Press one to add it.");
+  put(f.list,d.rooms.map(([num,name,about])=>{const b=el("button","fav");b.type="button";b.append(el("span","",r.names?shortText(num,f.name).slice(0,d.letters&&num!=="1"?3:9):roomText(num,f.name)),el("span","dot"),el("b","",name+(about&&!name.endsWith(about)?", "+about:"")));b.addEventListener("click",()=>rowOn(f.name,d.letters&&num!=="1"?name:num,name.slice(0,40).trim()));return b;}));
 }
 function rowOn(name,num,label){
-  const r=drafts[name];let i=r.findIndex((x)=>x.num===num);const had=i>=0;
+  num=named(num,name);const r=drafts[name];let i=r.findIndex((x)=>x.num===num);const had=i>=0;
   if(!had){i=r.findIndex((x)=>!written(x));if(i<0){i=r.length;while(r.length<i+10)r.push(blankRow());}r[i].num=num;if(label)r[i].label=label;}
-  show("edit");fold(sectionOf(name),false);drawCards();const c=$(sectionOf(name)),x=label&&!had?c.querySelector("[data-save]"):c.querySelectorAll(".slot")[i].querySelector("input");x.scrollIntoView({block:label?"nearest":"center"});x.focus({preventScroll:true});
-  toast(had?tgText(num,name)+" is already under "+name+".":label?label+" is in the list. Press Save to keep it.":"Give it a name, then press Save.");
+  show("edit");fold(sectionOf(name),false);drawCards();const c=$(sectionOf(name)),row=c.querySelectorAll(".slot")[i],pick=row.querySelector("select.want"),x=pick||(label&&!had?c.querySelector("[data-save]"):row.querySelector("input"));x.scrollIntoView({block:label?"nearest":"center"});x.focus({preventScroll:true});
+  toast(had?tgText(num,name)+" is already under "+name+".":pick?"Pick the module of "+num+", then press Save.":label?label+" is in the list. Press Save to keep it.":"Give it a name, then press Save.");
 }
 const settled=()=>{if(!unsaved())return true;toast("Save your favorites first, or press Reload to drop the changes.",true);return false;};
 const host=(a)=>a.replace(/:62031$/,"");
@@ -10961,7 +11541,7 @@ function drawPath(s){
   const hops=[
     stop("Your handheld",astray?"warn":c?"ok":s.lost?"warn":"",t.dial?t.keyed.on:"TG 9, slot 2",c&&c.way==="in"?"Talking":astray?"Change it to TG 9":c?t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":s.lost?"Signal lost":t.dial?"Last keyed there":t.pending?t.keyed&&t.keyed.on!=="TG 9"?"Change it to TG 9":t.off?"Press Start to tell "+t.net+" to disconnect":"Press Start, or key up once":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
-    stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(roomsOf(t.net)?"room "+t.tg.padStart(roomsOf(t.net).digits,"0"):t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
+    stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(roomsOf(t.net)?"room "+roomText(t.tg,t.net):t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||(byName(t.net)?"An M17 room":"Typed on this page"):"Pick a favorite"),
     stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1||t.silent?up+" of "+used.length+" networks signed in"+(t.silent?", silent until you pick a talkgroup":still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
   const names=[saved.radio.freq,"USB","Internet"];
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
@@ -10998,14 +11578,14 @@ function drawFavs(s){
   const used=s.open||s.tune.net,mark=[used,s.tune.net,s.tune.tg].join("|");
   if(sel.length&&!keying&&mark!==favNet){if((!favNet||tab!=="gateway")&&[...sel.options].some((o)=>o.value===used))sel.value=used;favNet=mark;}
   const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
-  $("tgo").disabled=!ready;drawOff();const rooms=!!roomsOf(name),ask_=rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){$("tnum").placeholder=ask_;$("tnum").setAttribute("aria-label",rooms?ask_:"Talkgroup number");}
+  $("tgo").disabled=!ready;drawOff();const rooms=!!roomsOf(name),words=byName(name),ask_=words?"M17-USA":rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){const i=$("tnum");i.placeholder=ask_;i.inputMode=words?"text":"numeric";i.value=typedNum(i.value,name);i.setAttribute("aria-label",words?"Reflector name":rooms?ask_:"Talkgroup number");$("tform").classList.toggle("mods",words);$("tmod").hidden=!words;$("tmod").value="";tmodLook();}
   if(key===favKey)return;favKey=key;
   const favs=savedOn(name),box=$("favs"),pick=t.net+" "+t.tg,top=favShown[0]===name?box.scrollTop:0,seek=favShown[0]!==name||favShown[1]!==pick;
   const free=name?Math.max(10,Math.ceil(favs.length/10)*10)-favs.length:0;
   put(box,(favs.length?favs.map((f,i)=>{
-    const now=name===t.net&&f.num===t.tg,b=el("button","fav"+(now&&live?" live":""));
+    const now=name===t.net&&f.num===named(t.tg,name),b=el("button","fav"+(now&&live?" live":""));
     b.type="button";b.setAttribute("aria-pressed",String(now));b.disabled=!on;
-    b.append(el("span","",f.num.replace("#","")),el("span","dot"+(now?" ok":"")),el("b","",f.label));
+    b.append(el("span","",shortText(f.num,name)),el("span","dot"+(now?" ok":"")),el("b","",f.label));
     b.addEventListener("click",()=>{favAt=i;go(b,name,f.num);});return b;}):[el("p","hint",rooms?"No rooms saved yet. Find them on the Edit tab.":name?"No favorites on "+name+" yet. "+(phone?"Add":"Type a talkgroup and press Save, or add")+" them on the Edit tab.":"No network is ready yet. Set one up on the Edit tab.")]).concat(Array.from({length:free},()=>{const d=el("div","fav blank");d.setAttribute("aria-hidden","true");return d;})));
   if(!favs.length){box.firstChild.style.padding="12px 16px";box.firstChild.style.borderBottom="1px solid var(--border)";}
   box.scrollTop=top;favShown=[name,pick];
@@ -11017,7 +11597,7 @@ function drawFavs(s){
 function drawCalls(s){
   const rows=(s.now?[Object.assign({live:true},s.now)]:[]).concat(s.calls);
   put($("calls"),rows.length?rows.map((c)=>{const r=el("tr",c.live?"on":c.way==="in"?"in":""),h=el("th","",c.from||"?");h.scope="row";
-    r.append(el("td","",clock24(c.at)),h,el("td","",c.place.tg?c.place.tg.replace("#",""):"?"),el("td","",c.way==="in"?"Handheld":c.place.net||"Network"),el("td","",c.live?"Now":clip(c.secs)));return r;}):[(()=>{const r=el("tr"),d=el("td","off","No call yet.");d.colSpan=5;r.append(d);return r;})()]);
+    r.append(el("td","",clock24(c.at)),h,el("td","",c.place.tg?shortText(c.place.tg,c.place.net):"?"),el("td","",c.way==="in"?"Handheld":c.place.net||"Network"),el("td","",c.live?"Now":clip(c.secs)));return r;}):[(()=>{const r=el("tr"),d=el("td","off","No call yet.");d.colSpan=5;r.append(d);return r;})()]);
 }
 function drawNets(s){
   for(const n of saved.nets){
@@ -11242,7 +11822,9 @@ if(phone){
   };
 }
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
-digits("tnum");
+$("tnum").addEventListener("input",()=>{$("tnum").value=typedNum($("tnum").value,$("tnet").value);});
+tmodLook=modules($("tnum"),$("tmod"),()=>{});
+const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
 for(const id of ["dmbody","cpbody","idbody","fbody","uplib","crbody"])fold(id,true);
 $("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
@@ -11260,8 +11842,8 @@ $("tnet").addEventListener("change",()=>{if(status)drawFavs(status);});
 $("idget").addEventListener("click",()=>{fold("idbody",false);idAct({action:"get"});});
 $("iddrop").addEventListener("click",async()=>{if(await ask("Remove both lists?","This page shows DMR IDs as numbers again, and the Server box offers only a few servers. Your networks stay. Daily updates stop until you press Download.","Remove","red"))idAct({action:"remove"});});
 watchList();
-$("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=$("tnum").value;if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});
-$("tsave").addEventListener("click",()=>{const t=status&&(status.tune.dial||status.tune),typed=$("tnum").value,num=typed||(t&&!t.off?t.tg:""),net=typed?$("tnet").value:t?t.net:"";
+$("tform").addEventListener("submit",(e)=>{e.preventDefault();const n=typed_();if($("tmod").matches(".want:not([hidden])")){toast("Pick the module of "+n+".",true);$("tmod").focus();return;}if(!n){toast("Type a talkgroup number, or press one of the favorites.",true);$("tnum").focus();return;}go($("tgo"),$("tnet").value,n);});
+$("tsave").addEventListener("click",()=>{const t=status&&(status.tune.dial||status.tune),typed=typed_(),num=typed||(t&&!t.off?t.tg:""),net=typed?$("tnet").value:t?t.net:"";
   if(!num){toast("Type a talkgroup number first.",true);$("tnum").focus();return;}if(!drafts[net]){toast("Pick a network first.",true);return;}rowOn(net,num);});
 $("tstart").addEventListener("click",startPick);
 $("toff").addEventListener("click",()=>cycle($("toff"),{off:true},"Disconnecting."));
@@ -11285,10 +11867,10 @@ $("ffile").addEventListener("click",()=>{if(settled())$("ffin").click();});
 $("fnode").addEventListener("click",()=>settled()&&act($("fnode"),async()=>{const d=await api("/api/favorites-file",{node:true});await reload();return d;}));
 $("ffin").addEventListener("change",()=>{const f=$("ffin").files[0];if(!f)return;act($("ffile"),async()=>{try{if(f.size>48000)throw new Error("That file is too big for a favorites file.");const d=await api("/api/favorites-file",{text:await f.text()});await reload();return d;}finally{$("ffin").value="";}});});
 $("freq").addEventListener("input",()=>{$("freq").value=$("freq").value.replace(/[^0-9.]/g,"");freqNote();});
-for(const i of ["nxend","call"])$(i).addEventListener("input",()=>{if(i==="nxend")$(i).value=$(i).value.toUpperCase().replace(/[^A-Z0-9]/g,"");nxNote();});
+for(const [i,not] of [["nxend",/[^A-Z0-9]/g],["m17end",/[^A-Z]/g],["call",null]])$(i).addEventListener("input",()=>{if(not)$(i).value=$(i).value.toUpperCase().replace(not,"");nxNote();});
 for(const i of ["did","suffix","nxid"])$(i).addEventListener("input",()=>{$(i).value=$(i).value.replace(/\D/g,"");});
 $("rform").addEventListener("submit",(e)=>{e.preventDefault();act($("rsave"),async()=>{
-  const d=await api("/api/settings",{radio:{freq:$("freq").value,cc:$("cc").value,power:power,call:$("call").value,id:$("did").value,suffix:$("suffix").value,nxid:$("nxid").value,nxend:$("nxend").value,cwid:$("cwid").value,limit:$("limit").value}});
+  const d=await api("/api/settings",{radio:{freq:$("freq").value,cc:$("cc").value,power:power,call:$("call").value,id:$("did").value,suffix:$("suffix").value,nxid:$("nxid").value,nxend:$("nxend").value,m17end:$("m17end").value,cwid:$("cwid").value,limit:$("limit").value}});
   take(await api("/api/settings"));showRadio();showLists();return d;});});
 $("rundo").addEventListener("click",()=>{if(saved)showRadio();});
 const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));
