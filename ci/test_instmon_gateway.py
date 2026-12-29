@@ -107,7 +107,7 @@ class GatewayUpdateTests(unittest.TestCase):
     def test_a_full_update_keeps_the_hotspot(self):
         before, said = self.files(), self.said()
         self.assertTrue(said[0])
-        self.assertEqual(len(said[1]), 6)
+        self.assertEqual(len(said[1]), 2 + len(self.gw.BRIDGES))
         self.assertEqual(self.full_update(), (("updated", "v1.0 -> v2.0"), ["--install"]))
         self.assertEqual(self.files(), before)
         self.assertEqual(self.said(), said)
