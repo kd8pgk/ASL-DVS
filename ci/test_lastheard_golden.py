@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import unittest
 import unittest.mock as um
 
@@ -438,6 +439,130 @@ def g_page():
         return json.loads(r.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         return {"fatal": (r.stdout + r.stderr)[-2000:]}
+
+
+FILTER_JS = r"""
+const pw = require(process.env.PW_MODULE || 'playwright');
+(async () => {
+  const b = await pw.chromium.launch(process.env.PW_CHROME ? {executablePath: process.env.PW_CHROME} : {});
+  const out = {errors: []}, shots = process.env.LH_SHOTS;
+  const p = await b.newPage({viewport: {width: 1280, height: 800}}); p.setDefaultTimeout(9000);
+  p.on('pageerror', e => out.errors.push(String(e.message)));
+  const calls = () => p.evaluate(() => [...document.querySelectorAll('#actl .af .c')].map(e => e.textContent.trim()));
+  const shot = async name => { if (shots) await p.screenshot({path: shots + '/' + name + '.png'}); };
+  await p.goto(process.env.LH_URL); await p.fill('#pw', 'right'); await p.keyboard.press('Enter');
+  await p.waitForSelector('#actl .af');
+  const btn = '#act [data-actf]', say = async line => { console.log(line); }, there = c => p.waitForFunction(x => [...document.querySelectorAll('#actl .c')].some(e => e.textContent.trim() === x), c);
+  out.before = [await p.isVisible(btn), await calls()];
+  await p.click('[data-tab="settings"]'); await p.waitForSelector('#fltadd', {state: 'attached'});
+  out.folded = await p.isVisible('#fltadd');
+  await p.click('[data-fold="_flt"]');
+  out.card = [await p.isDisabled('#flton'), await p.inputValue('#flt-net'), await p.$$eval('#flt-net option', x => x.map(o => o.value))];
+  const add = async (text, net) => { await p.fill('#flt-text', text); await p.selectOption('#flt-net', net); await p.click('#fltadd'); return p.textContent('#savemsg'); };
+  out.said = [await add('EC', 'tgif'), await add('09050', 'tgif'), await add('9050', 'tgif'), await add('east coast', 'tgif'), await add('3100', 'brandmeister'), await add('KCW', '*m17')];
+  await p.click('[data-fltdel="2"]');
+  out.lines = await p.$$eval('.fltr .flt', x => x.map(e => e.textContent + ' | ' + e.nextElementSibling.textContent));
+  out.wide = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  await p.locator('#g-_flt').scrollIntoViewIfNeeded(); await shot('card-1280');
+  for (const w of [390, 320]) { await p.setViewportSize({width: w, height: 800}); out['card' + w] = await p.evaluate(() => [document.documentElement.scrollWidth <= innerWidth + 1, [...document.querySelectorAll('.fltr > *')].every(e => { const q = e.getBoundingClientRect(); return q.left >= 0 && q.right <= innerWidth && q.width > 20 && (e.tagName !== 'BUTTON' || q.width < 80); })]); await p.locator('#g-_flt').scrollIntoViewIfNeeded(); await shot('card-' + w); }
+  await p.setViewportSize({width: 1280, height: 800});
+  await p.click('#save'); await p.waitForFunction(() => document.querySelector('#savemsg').textContent === 'Saved');
+  await p.click('[data-tab="overview"]'); await p.waitForFunction(() => document.querySelector('#act [data-actf]').getAttribute('aria-pressed') === 'true');
+  out.empty = [await p.isVisible(btn), await p.textContent('#actl'), await p.textContent('#favl')];
+  await say('LISTED'); await there('K8LIST'); await there('K8NAME');
+  out.on = await calls(); await shot('on-1280');
+  for (const w of [390, 320]) { await p.setViewportSize({width: w, height: 800}); await p.waitForTimeout(150); out['head' + w] = await p.evaluate(() => { const q = [...document.querySelectorAll('#act .lab > *')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect()), box = document.querySelector('#act').getBoundingClientRect();
+    return [document.documentElement.scrollWidth <= innerWidth + 1, q.every(r => r.left >= box.left - 1 && r.right <= box.right + 1), q.some((r, i) => q.some((s, j) => j > i && r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1)), [...document.querySelectorAll('#act .lab > *')].every(e => e.scrollWidth <= e.clientWidth + 1)]; }); await shot('on-' + w); }
+  await p.setViewportSize({width: 1280, height: 800});
+  await p.click('#netsbtn'); await p.click('#menu [data-v="p:act"]');
+  out.page = [await p.isVisible('#pgtools [data-actf]'), await p.textContent('#pgmsg'), await p.$$eval('#pgl .af .c', x => x.map(e => e.textContent.trim()))];
+  await p.click('#netsbtn'); await p.click('#menu [data-v="p:favs"]'); out.favs = await p.isVisible('#pgtools [data-actf]');
+  await p.click('[data-tab="overview"]'); await p.click(btn);
+  await p.waitForFunction(() => document.querySelector('#act [data-actf]').getAttribute('aria-pressed') === 'false' && document.querySelectorAll('#actl .af').length > 2);
+  out.off = await calls();
+  await p.mouse.move(900, 700); await p.waitForTimeout(1100);
+  await p.evaluate(() => { window.at = {}; new MutationObserver(() => document.querySelectorAll('#actl .c').forEach(e => { const c = e.textContent.trim(); if (!window.at[c]) window.at[c] = Date.now(); })).observe(document.querySelector('#actl'), {childList: true}); });
+  await say('BUSY'); await there('K8END'); out.at = await p.evaluate(() => window.at);
+  await p.waitForFunction(() => ![...document.querySelectorAll('#actl .c')].some(e => e.textContent.trim() === 'K8SHORT'));
+  console.log(JSON.stringify(out)); await b.close();
+})().catch(e => { console.log(JSON.stringify({fatal: String(e)})); process.exit(1); });
+"""
+
+
+class FilterPage(unittest.TestCase):
+    maxDiff = None
+
+    def test_the_filter_list_and_how_fast_a_call_shows(self):
+        env = playwright_env()
+        if env is None:
+            self.skipTest("no Playwright here")
+        script, sent = os.path.join(T.TMP, "filter_page.js"), {}
+        with open(script, "w") as fh:
+            fh.write(FILTER_JS)
+
+        def call(k, name, net, tg, live=True, dur=None, **more):
+            sent.setdefault(name, time.time())
+            lh.HUB.ingest(net, dict({"k": k, "t": int(sent[name]), "call": name, "name": "", "id": None, "tg": tg, "tgname": "", "dur": dur,
+                                     "via": "", "live": live}, **more))
+
+        def listed():
+            call("l1", "K8LIST", "tgif", "9050")
+            call("l2", "K8NAME", "tgif", "777", tgname="The East Coast Reflector")
+            call("l3", "K8OTHER", "tgif", "31665")
+            call("l4", "K8WRONG", "brandmeister", "9050")
+
+        def busy():
+            for i in range(8):
+                call("b%d" % i, "K8B%s" % "ABCDEFGH"[i], "tgif", "31665")
+                if i == 2:
+                    call("s", "K8SHORT", "tgif", "31665")
+                time.sleep(0.4)
+            call("s", "K8SHORT", "tgif", "31665", live=False, dur=1)
+            call("end", "K8END", "brandmeister", "3100")
+        with um.patch.object(lh, "_verify_root_password", lambda p: p == "right"), um.patch.object(lh, "_pw_stamp", lambda: "stamp"), \
+                um.patch.object(lh, "NC_CONF", write("golden_page_nc.conf", T.NC_SAMPLE)), um.patch.object(lh, "start_feeds", lambda: None), \
+                um.patch.object(lh, "nc_fill", lambda s: False), um.patch.object(lh, "CONF_PATH", os.path.join(T.TMP, "filter_page.json")):
+            lh.auth_shared_mutate(lambda d: d.clear())
+            populate()
+            srv = Http()
+            env.update(LH_URL="http://127.0.0.1:%d/" % srv.port, LH_SHOTS=os.environ.get("ASL_TEST_SHOTS", ""))
+            run = subprocess.Popen([shutil.which("node"), script], stdout=subprocess.PIPE, text=True, env=env,
+                                   cwd=os.path.dirname(env.get("PW_MODULE", "")) or None)
+            timer = threading.Timer(80, run.kill)
+            timer.start()
+            try:
+                for line in run.stdout:
+                    if line.strip() == "LISTED":
+                        listed()
+                    elif line.strip() == "BUSY":
+                        busy()
+                    else:
+                        out = json.loads(line)
+            finally:
+                timer.cancel()
+                run.stdout.close()
+                run.wait()
+                srv.close()
+        self.assertNotIn("fatal", out)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["before"][0], False)
+        self.assertEqual((out["folded"], out["card"][:2]), (False, [True, "tgif"]))
+        self.assertEqual({"tgif", "brandmeister", "*ysf", "*m17"} - set(out["card"][2]), set())
+        self.assertEqual(len(out["card"][2]), len(set(out["card"][2])))
+        added = "Added - Save to keep it"
+        self.assertEqual(out["said"], ["Type a talkgroup number, or at least 3 letters of a name", added, "Already in the list", added, added, added])
+        self.assertEqual(out["lines"], ["9050 | TGIF", "east coast | TGIF", "KCW | M17 reflectors"])
+        self.assertEqual((out["wide"], out["card390"], out["card320"]), (True, [True, True], [True, True]))
+        self.assertEqual(out["empty"][:2], [True, "Nothing heard on your filter list yet."])
+        self.assertEqual(set(out["on"]), {"K8LIST", "K8NAME"})
+        self.assertEqual((out["head390"], out["head320"]), ([True, True, False, True], [True, True, False, True]))
+        self.assertEqual((out["page"][0], set(out["page"][2]), out["favs"]), (True, {"K8LIST", "K8NAME"}, False))
+        self.assertTrue(out["page"][1].startswith("Only your filter list, newest first"), out["page"][1])
+        self.assertIn("K8OTHER", out["off"])
+        self.assertFalse({"K8LIST", "K8NAME", "K8WRONG"} & set(out["off"]), out["off"])
+        late = {name: round(out["at"][name] / 1000 - at, 1) for name, at in sent.items() if name in out["at"]}
+        self.assertEqual({name for name in sent if name.startswith("K8B")} | {"K8SHORT"} - set(late), {name for name in sent if name.startswith("K8B")})
+        self.assertLess(max(late.values()), 2.5, late)
 
 
 SECTIONS = {"settings": g_settings, "parsers": g_parsers, "boards": g_boards, "hub": g_hub,

@@ -1,6 +1,57 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_22_2_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_25_0_20261229.py`. Newest entries first.
+
+## 0.25.0 (2026-12-29)
+
+**On the Gateway tab, every notice is below the favorites list and has an OK button.**
+
+- Three things could show there: the banner above the tabs, the line under **On the air now**, and the small box at the bottom of the
+  screen. All three now show directly under the Favorites card, the answer to your last press first. Nothing covers the list, and
+  the list no longer moves down when a notice comes.
+- **OK**, or a click anywhere on the notice, takes it away. It stays away until there is something new to say. The answers to a
+  press still go away by themselves after 5 seconds, or 9 for an error.
+- When an answer would be outside the window, the page moves just far enough to show it.
+- In Gateway Mobile the list gives up some height for the notices. The app itself needs no update.
+- The other tabs are as they were. Questions, such as the one before a restart of the Pi, are still a box in the middle.
+
+## 0.24.0 (2026-12-29)
+
+**The DM-1701 card shows what the radio says about itself.**
+
+- Just before the hotspot starts, the gateway asks the DM-1701 a few questions over the same USB cable (RadioFoundry's debug link)
+  and lets go of the port again. The **DM-1701** card on the Edit tab then shows:
+  - **Firmware build**: the release, who built it, its commit and its date.
+  - **Battery** (or the supply voltage), only if the radio reports one. It is as it was when the hotspot started.
+  - **Hotspot last ended**: closed by the Pi, ended on the radio, the USB connection lost, or nothing heard from the Pi.
+  - **Radio last started**: switched on, or restarted by its watchdog, a crash or low voltage, and when.
+  - **Last crash**, if the radio kept one.
+- **Copy all** has the same lines and **the DM-1701's own log**, with the time of each line. The radio hands each line out once, so
+  the gateway keeps them until the Pi restarts (the newest 12,000 letters or so).
+- **Nothing on the radio is changed.** Three questions are used: the version, the status pages and the log. No command that keys up,
+  tunes, writes or restarts the radio is in the program.
+- **It never holds up the hotspot.** A radio that does not answer costs about a second, a slow one 4 seconds, and the hotspot starts
+  in any case. An older RadioFoundry without this link only gets the line "The radio gave none".
+- After the update, the gateway renews the hotspot's service by itself and restarts the hotspot once, when nobody is talking. The
+  hotspot programs are not built again.
+- It has been tried with a made-up radio only. Which of these lines a real DM-1701 gives is not known yet.
+
+## 0.23.0 (2026-12-29)
+
+**Two networks on the same server become one when you import from your node.**
+
+- **Copy from your node** (Copy talkgroups and Load the file): when your node has a network twice, such as TGIF and TGIF 2, the
+  gateway keeps the first and puts the talkgroups of both under it, the first list first. A talkgroup that is on both is kept once,
+  with its name from the first. All BrandMeister servers count as one network, as before.
+- **Two cards that are here already** are joined by the import too, if their server is in it: the second card's favorites move to
+  the first, and the second card goes away. The first keeps its name and password; without a password it takes the second's. A
+  talkgroup tuned on the second is tuned on the first.
+- The card grows by 10 rows at a time, so two full lists show 20. The list still holds 120 favorites over all networks.
+- The message says which networks were joined, how many talkgroups were listed twice, and how many did not fit.
+- **Following Node Controller** on the same Pi no longer adds a second card for a server that has one, and never removes a card by
+  itself. A network you removed or whose password you forgot here does not come back under its second name. A network that gets a
+  new name in Node Controller is still followed.
+- When the network shown on the Gateway tab goes away, its menu moves to the tuned network, not to the first in the list.
 
 ## 0.22.2 (2026-12-29)
 

@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.22.2"
+VERSION = "0.25.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -3779,10 +3779,142 @@ WantedBy=multi-user.target
        "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path, run, program_path(key), ini)
 
 
+REPORT_RUN = "/run/dmrgate-radio"
+REPORT_PATH = os.path.join(REPORT_RUN, "report.json")
+REPORT_TOOL = os.path.join(PROGRAM_DIR, "bin", "dm1701-report")
+REPORT_MAX = 262144
+RADIO_READER = r'''#!/usr/bin/python3 -I
+import contextlib
+import json
+import os
+import re
+import select
+import sys
+import termios
+import time
+import tty
+
+VERSION, LOG, VIEW = 0x02, 0x08, 0x09
+SECTIONS = (5, 7, 21, 23)
+WHOLE, FIRST = 4.0, 0.5
+KEPT = 12000
+
+
+def crc(data):
+    value = 0xFFFF
+    for byte in data:
+        value ^= byte << 8
+        for _ in range(8):
+            value = (value << 1 ^ 0x1021 if value & 0x8000 else value << 1) & 0xFFFF
+    return value.to_bytes(2, "little")
+
+
+class Link:
+    def __init__(self, fd, end):
+        self.fd, self.end, self.seq, self.buf = fd, end, 0, b""
+
+    def frame(self, until):
+        while True:
+            at = self.buf.find(b"\xa5\x5a")
+            self.buf = self.buf[at:] if at >= 0 else self.buf[-1:]
+            if at >= 0 and len(self.buf) >= 6:
+                size = int.from_bytes(self.buf[4:6], "little")
+                if size > 1024:
+                    self.buf = self.buf[2:]
+                    continue
+                if len(self.buf) >= size + 8:
+                    body, tail = self.buf[2:size + 6], self.buf[size + 6:size + 8]
+                    if crc(body) == tail:
+                        self.buf = self.buf[size + 8:]
+                        return body[0], body[1], body[4:]
+                    self.buf = self.buf[2:]
+                    continue
+            left = min(until, self.end) - time.monotonic()
+            if left <= 0 or not select.select([self.fd], [], [], left)[0]:
+                return None
+            more = os.read(self.fd, 2048)
+            if not more:
+                raise OSError("the radio is gone")
+            self.buf += more
+
+    def ask(self, command, payload=b"", tries=2):
+        for _ in range(tries):
+            self.seq = self.seq + 1 & 0xFF
+            body = bytes((command, self.seq)) + len(payload).to_bytes(2, "little") + payload
+            os.write(self.fd, b"\xa5\x5a" + body + crc(body))
+            until = time.monotonic() + FIRST
+            while True:
+                got = self.frame(until)
+                if got is None:
+                    break
+                if got[:2] == (command | 0x80, self.seq):
+                    return got[2][1:] if got[2][:1] == b"\0" else None
+        return None
+
+
+def read(port, old):
+    out = {"mono": time.monotonic(), "version": "", "views": {}, "log": old}
+    fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        tty.setraw(fd)
+        mode = termios.tcgetattr(fd)
+        mode[4] = mode[5] = termios.B115200
+        termios.tcsetattr(fd, termios.TCSANOW, mode)
+        termios.tcflush(fd, termios.TCIOFLUSH)
+        link = Link(fd, time.monotonic() + WHOLE)
+        out["version"] = (link.ask(VERSION) or b"").decode("ascii", "replace")
+        if not out["version"]:
+            return out
+        for section in SECTIONS:
+            got = link.ask(VIEW, bytes((section,)))
+            if got:
+                out["views"][str(section)] = got[5:].decode("ascii", "replace")
+        said, lost, more = "", 0, 1
+        while more and len(said) < 8000:
+            got = link.ask(LOG, tries=1)
+            if not got or len(got) < 5:
+                break
+            lost, more, said = lost + int.from_bytes(got[:4], "little"), got[4], said + got[5:].decode("ascii", "replace")
+        if said or lost:
+            up = re.search(r"^uptime_ms=(\d{1,15})$", out["version"], re.M)
+            out["log"] = old + [[out["mono"], int(up.group(1)) if up else 0, lost, said]]
+    finally:
+        with contextlib.suppress(OSError, termios.error):
+            termios.tcflush(fd, termios.TCOFLUSH)
+        os.close(fd)
+    while len(out["log"]) > 1 and sum(len(row[3]) for row in out["log"]) > KEPT:
+        out["log"] = out["log"][1:]
+    return out
+
+
+def main(ini, path):
+    with open(ini, encoding="utf-8") as fh:
+        port = re.search(r"^UARTPort=(/dev/\S+)$", fh.read(), re.M).group(1)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            old = [row for row in json.load(fh)["log"] if len(row) == 4 and isinstance(row[3], str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        old = []
+    report = read(port, old)
+    with open(path + ".new", "w", encoding="utf-8") as fh:
+        json.dump(report, fh)
+    os.replace(path + ".new", path)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1], sys.argv[2])
+    except (OSError, AttributeError, termios.error):
+        sys.exit(1)
+'''
+
+
 def hotspot_units():
+    read = "RuntimeDirectory=%s\nRuntimeDirectoryPreserve=yes\nExecStartPre=-/usr/bin/timeout 10 %s ${CREDENTIALS_DIRECTORY}/%s %s\n" % (
+        os.path.basename(REPORT_RUN), REPORT_TOOL, HOST_INI, REPORT_PATH)
     return OrderedDict([
         (NET_UNIT, unit_text("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "net", NET_INI, after=[bridge.units[1] for bridge in BRIDGES])),
-        (HOST_UNIT, unit_text("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", "host", HOST_INI, (NET_UNIT,), (NET_UNIT,))),
+        (HOST_UNIT, unit_text("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", "host", HOST_INI, (NET_UNIT,), (NET_UNIT,), run=read)),
     ])
 
 
@@ -3798,6 +3930,124 @@ def bridge_units(bridge):
 
 def bridge_units_old(bridge):
     return [(name, text) for name, text in bridge_units(bridge).items() if unit_owner(name) == "ours" and file_old(os.path.join(UNIT_DIR, name), text)]
+
+
+def write_reader():
+    os.makedirs(os.path.dirname(REPORT_TOOL), exist_ok=True)
+    atomic_write(REPORT_TOOL, RADIO_READER, mode=0o755, skip_same=True)
+
+
+def report_words(text):
+    rows = (line.partition("=") for line in text.splitlines()) if isinstance(text, str) else ()
+    return {key: "".join(ch for ch in value if " " <= ch <= "~").strip()[:80] for key, sep, value in rows if sep}
+
+
+def _whole(value):
+    return int(value) if isinstance(value, str) and re.fullmatch(r"\d{1,12}", value) else 0
+
+
+REPORT = {"stamp": None, "now": None, "told": None}
+
+
+def _within(value, most):
+    if not 0 <= value <= most:
+        raise ValueError("out of range")
+    return value
+
+
+def radio_report():
+    try:
+        fd = os.open(REPORT_PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        if stamp == REPORT["stamp"]:
+            return REPORT["now"]
+        body = fh.read(REPORT_MAX + 1) if stat.S_ISREG(st.st_mode) else b""
+    try:
+        raw = json.loads(body) if len(body) <= REPORT_MAX else None
+        words = report_words(raw["version"])
+        for section in ("5", "7", "21", "23"):
+            words.update(report_words(raw["views"].get(section, "")))
+        now = {"mono": _within(raw["mono"], time.monotonic() + 1), "words": words,
+               "log": [(_within(mono, time.monotonic() + 1), _within(up, 1e12), _within(lost, 1e12), str(said)) for mono, up, lost, said in raw["log"][-20:]]}
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        now = None
+    REPORT.update(stamp=stamp, now=now)
+    return now
+
+
+def wall_clock(mono):
+    return time.time() - (time.monotonic() - mono)
+
+
+LEFT_SAYS = {"none": ("Not since the radio was switched on", ""), "user": ("Ended on the radio itself", ""), "closed": ("Closed by the Pi, for a stop or a restart", ""),
+             "gone": ("The USB connection was lost", "warn"), "idle": ("The radio heard nothing from the Pi for a while", "warn")}
+START_SAYS = {"power": ("Switched on", ""), "watchdog": ("Restarted by its watchdog: the firmware had stopped answering", "warn"),
+              "brownout": ("Restarted because its voltage dropped. The battery may be weak", "warn"), "pin": ("Restarted by its reset line", "")}
+WHY_SAYS = {"crash": ("Restarted after a crash", "warn"), "capture_fault": ("Restarted after a fault", "warn"), "settings_reset": ("Restarted after its settings were reset", ""),
+            "cps": ("Restarted by the programming software", ""), "power_key": ("Restarted with its power key", ""), "power_off": ("Switched off and on", ""), "debuglink": ("Restarted over USB", "")}
+CRASH_SAYS = {"1": "A fault", "2": "A stack overflow", "3": "Out of memory", "4": "A failed check", "5": "A hang", "6": "A stall"}
+SOURCE_SAYS = {"official": "official build", "service": "build service", "pr": "test build", "local": "local build", "fork": "build of a fork"}
+BATTERY_SAYS = {"ok": ("Good", "ok"), "low": ("Low", "warn"), "critical": ("Almost empty", "bad")}
+
+
+def _long(ms):
+    minutes = ms // 60000
+    return "%d days" % (minutes // 1440) if minutes >= 2880 else "%d hours" % (minutes // 60) if minutes >= 120 else _count(minutes, "minute", "minutes") if minutes else "less than a minute"
+
+
+def report_rows(report):
+    if report is None:
+        return []
+    words, at = report["words"], wall_clock(report["mono"])
+    if not words:
+        return [["Radio report", "The radio gave none when the hotspot started. An older RadioFoundry may not have it", "off", at]]
+    rows, built = [], _whole(words.get("git_time"))
+    build = [words.get("release"), SOURCE_SAYS.get(words.get("source")), words.get("git", "")[:10],
+             time.strftime("%Y-%m-%d", time.gmtime(built)) if 0 < built < 1e11 else ""]
+    if any(build):
+        rows.append(["Firmware build", ", ".join(part for part in build if part), "", 0])
+    if words.get("battery") in BATTERY_SAYS:
+        text, tone = BATTERY_SAYS[words["battery"]]
+        percent, volts = _whole(words.get("battery_pct")), _whole(words.get("battery_mv")) / 1000
+        rows.append(["Battery", ", ".join([text] + ["%d%%" % percent] * (0 < percent <= 100) + ["%.1f V" % volts] * bool(volts) + ["charging"] * (words.get("charging") == "1")), tone, at])
+    elif _whole(words.get("supply_mv")):
+        rows.append(["Supply", "%.1f V" % (_whole(words["supply_mv"]) / 1000), "", at])
+    if words.get("hostlink.left") in LEFT_SAYS:
+        rows.append(["Hotspot last ended", *LEFT_SAYS[words["hostlink.left"]], 0])
+    up = _whole(words.get("uptime_ms"))
+    if words.get("reset.cause"):
+        rows.append(["Radio last started", *(START_SAYS.get(words["reset.cause"]) or WHY_SAYS.get(words.get("reset.why")) or ("Restarted", "")), at - up / 1000 if up else 0])
+    if words.get("crash.valid") == "1":
+        rows.append(["Last crash", ", ".join([CRASH_SAYS.get(words.get("crash.kind"), "Unknown"), _long(_whole(words.get("crash.uptime_ms"))) + " after a start"] +
+                                             ["build " + words["crash.build"][:10]] * bool(words.get("crash.build"))), "", 0])
+    return rows + [["Radio report", "Read when the hotspot started", "", at]]
+
+
+def report_text(rows):
+    return ["%s: %s%s" % (name, text, ", " + time.strftime("%b %d %H:%M:%S", time.localtime(at)) if at else "") for name, text, _tone, at in rows]
+
+
+def report_log(report):
+    out = []
+    for mono, up, lost, said in report["log"] if report else ():
+        if lost:
+            out.append("(%s lost)" % _count(lost, "older line was", "older lines were"))
+        for line in said.splitlines():
+            line = "".join(ch for ch in line if " " <= ch <= "~")[:300]
+            ms, _, text = line.partition(" ")
+            out.append("%s  %s" % (time.strftime("%H:%M:%S", time.localtime(wall_clock(mono) - (up - _whole(ms)) / 1000)), text) if up and _whole(ms) else line)
+    return out[-200:]
+
+
+def report_told():
+    rows = report_rows(radio_report())
+    if rows and REPORT["told"] != REPORT["stamp"]:
+        REPORT["told"] = REPORT["stamp"]
+        log_event("DM-1701: %s" % ". ".join(report_text(rows)), "warn" if any(tone in ("warn", "bad") for _name, _said, tone, _at in rows) else "info")
 
 
 def our_units(names):
@@ -4046,7 +4296,7 @@ def drop_hotspot_files():
 
 
 def hotspot_files():
-    return [ini_path(name) for name in (HOST_INI, NET_INI, *BRIDGE_INIS)] + [bridge.json for bridge in BRIDGES] + [OWN_ID_PATH, NX_OWN_PATH]
+    return [ini_path(name) for name in (HOST_INI, NET_INI, *BRIDGE_INIS)] + [bridge.json for bridge in BRIDGES] + [OWN_ID_PATH, NX_OWN_PATH, REPORT_PATH]
 
 
 def drop_files(paths):
@@ -5002,6 +5252,7 @@ def step_boot(job):
     for bridge in BRIDGES:
         if bridge_wanted(settings, bridge):
             units.update(bridge_units(bridge))
+    write_reader()
     for name, text in units.items():
         atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
         job.say("Wrote %s" % os.path.join(UNIT_DIR, name))
@@ -5618,7 +5869,7 @@ def status_view():
         "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()), "lists": lists_mark(settings),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
         "next": upnext, "onpath": upnext in (PLUG_SAYS, OFF_SAYS),
-        "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
+        "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "", "report": report_rows(radio_report()),
         "nets": net_states(use, units, seen, bool(old)), "tune": tune, "main": use.main, "open": use.open,
         "lost": lost_call(seen["calls"]) if running else None, "now": seen["now"], "last": seen["last"], "calls": seen["calls"][::-1], "today": seen["today"],
         "power": POWERS[settings["radio"]["power"]],
@@ -5825,34 +6076,39 @@ def node_conf():
 def node_nets(text):
     found = parse_fav_conf(text, fav_limit=5000, net_limit=50)
     used = {fav["net"] for fav in found["favs"] if fav["mode"] == "DMR"}
+    used = {server_of(net) for net in found["nets"] if net["name"] in used}
     out = []
     for net in found["nets"]:
         host = net["address"].rsplit(":", 1)[0].lower()
         if host in ("example.com", "host") or host.endswith(".example.com"):
             continue
-        out.append(dict(net, on=net["name"] in used))
+        out.append(dict(net, on=server_of(net) in used))
     return out
 
 
-def stands_in(net, source):
-    return server_of(net) == server_of(source) and (is_bm(net) or not net["password"])
+def on_server(nets, server):
+    return [net for net in nets if server_of(net) == server]
+
+
+def node_card(nets, name):
+    return next((net for net in nets if net["node"].lower() == name.lower()), None)
 
 
 def merge_node(new, text):
-    skip = [name.lower() for name in new["node_skip"]]
-    added, changed, left, taken = [], [], [], []
+    skip = {name.lower() for name in new["node_skip"]}
+    added, changed, left = [], [], []
     sources = node_nets(text)
     at = {source["name"].lower(): source["address"].lower() for source in sources}
     for source in sources:
         name = source["name"]
         if name.lower() in skip:
             continue
-        mine = next((net for net in new["nets"] if net["node"].lower() == name.lower()), None)
+        mine = node_card(new["nets"], name) or next((net for net in on_server(new["nets"], server_of(source)) if net["node"] and net["node"].lower() not in at), None)
         if mine is None:
-            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if stands_in(net, source) and not net["node"] and net["name"] not in taken), None)
-            if mine:
-                taken.append(mine["name"])
-            if mine and (mine["node"] or mine["password"]):
+            mates = {mate["name"].lower() for mate in on_server(sources, server_of(source))}
+            named = find_net(new["nets"], name)
+            mine = named or next((net for net in new["nets"] if net["node"].lower() in mates or server_of(net) == server_of(source)), None)
+            if (mine and (mine["node"] or mine["password"])) or (mates & skip and not named):
                 continue
         try:
             if mine is None:
@@ -5903,36 +6159,65 @@ def node_sync(force=False):
     return True
 
 
-def import_net(nets, source, taken):
-    mine = next((net for net in nets if net["node"].lower() == source["name"].lower()), None) or find_net(nets, source["name"]) or \
-        next((net for net in nets if stands_in(net, source) and net["name"] not in taken and net["node"] not in taken), None)
+def join_nets(new, servers):
+    joined = OrderedDict()
+    for server in servers:
+        group = [net for net in on_server(new["nets"], server) if not bridge_of(net)]
+        if len(group) < 2:
+            continue
+        first, extra = group[0], [net["name"] for net in group[1:]]
+        giver = next((net for net in group if net["password"]), first)
+        first.update({key: giver[key] for key in ("password", "address", "node")}, on=first["on"] or any(net["on"] and net["password"] for net in group))
+        rows, favs = by_network(new["favs"], new["nets"]), OrderedDict()
+        for row in rows + new["tunes"]:
+            if row["net"] in extra:
+                row["net"] = first["name"]
+        for row in rows:
+            favs.setdefault((row["net"], row["num"]), row)
+        new["favs"] = list(favs.values())
+        new["open"] = first["name"] if new["open"] in extra else new["open"]
+        new["nets"] = [net for net in new["nets"] if net["name"] not in extra]
+        joined[first["name"]] = extra
+    return joined
+
+
+def import_net(nets, source, first):
+    cards = [find(nets, one["name"]) for one in (source, first) for find in (node_card, find_net)] + on_server(nets, server_of(first))
+    mine = next((net for net in cards if net), None)
     if mine is None:
-        before, nets = nets, put_net(nets, dict(source, prefix=free_prefix(nets, source)))
+        before, nets = nets, put_net(nets, dict(first, prefix=free_prefix(nets, first)))
         return nets, fresh_net(before, nets)["name"], True
-    if source["password"] and not mine["password"]:
-        nets = put_net(nets, dict(mine, password=source["password"], address=source["address"]), mine["name"])
+    if first["password"] and not mine["password"]:
+        nets = put_net(nets, dict(mine, password=first["password"], address=first["address"]), mine["name"])
     return nets, mine["name"], False
 
 
-def import_conf(new, text):
-    found = parse_fav_conf(text, fav_limit=500, net_limit=50)
-    count = {"new": 0, "same": 0, "other": 0, "bad": len(found["bad"]), "nets": 0}
-    sources = {net["name"]: net for net in found["nets"]}
-    names, own = {}, [net["name"] for net in found["nets"]]
-    for fav in found["favs"]:
-        if fav["mode"] not in ("DMR", "STFU"):
-            count["other"] += 1
-            continue
-        name = fav.get("net") or next((net["name"] for net in found["nets"] if is_bm(net)), BM_NAME)
+def import_conf(new, found, joined):
+    count = {"new": 0, "same": 0, "twice": 0, "full": 0, "bad": len(found["bad"]), "nets": 0}
+    sources = OrderedDict((net["name"], net) for net in found["nets"])
+    firsts = {net["name"]: group[0] for group in by_server(found["nets"]) for net in group}
+    bm = next((net["name"] for net in found["nets"] if is_bm(net)), BM_NAME)
+    rows = [(fav.get("net") or bm, fav) for fav in found["favs"] if fav["mode"] in ("DMR", "STFU")]
+    count["other"] = len(found["favs"]) - len(rows)
+    order = [bm] + list(sources) if bm not in sources else list(sources)
+    names, had = {}, [(fav["net"], fav["num"]) for fav in new["favs"]]
+    for name, fav in sorted(rows, key=lambda row: order.index(row[0])):
         try:
             if name not in names:
-                new["nets"], names[name], added = import_net(new["nets"], sources.get(name) or bm_net(), own + list(names.values()))
+                source = sources.get(name) or bm_net()
+                first = firsts.get(name, source)
+                new["nets"], names[name], added = import_net(new["nets"], source, first)
                 count["nets"] += added
-            if any((f["net"], f["num"]) == (names[name], fav["num"]) for f in new["favs"]):
-                count["same"] += 1
-                continue
-            new["favs"] = put_fav(new["favs"], new["nets"], dict(fav, net=names[name]))
-            count["new"] += 1
+                if first is not source and name != names[name] and name not in joined.setdefault(names[name], []):
+                    joined[names[name]].append(name)
+            key = (names[name], fav["num"])
+            if key in had or any((f["net"], f["num"]) == key for f in new["favs"]):
+                count["same" if key in had else "twice"] += 1
+            elif len(new["favs"]) >= FAV_MAX:
+                count["full"] += 1
+            else:
+                new["favs"] = put_fav(new["favs"], new["nets"], dict(fav, net=names[name]))
+                count["new"] += 1
         except SettingsError as exc:
             log_event("Favorites file: %s %s was left out: %s" % (name, fav["num"], exc), "warn")
             count["bad"] += 1
@@ -5949,23 +6234,32 @@ def load_conf(body):
     text = node_conf() if node else body.get("text")
     if not isinstance(text, str) or not text.strip():
         raise SettingsError("Node Controller's settings are not on this Pi." if node else "That file is empty.")
-    count = {}
+    count, joined = {}, OrderedDict()
 
     def edit(new):
+        found = parse_fav_conf(text, fav_limit=500, net_limit=50)
+        servers = [server_of(net) for net in found["nets"] + ([bm_net()] if any(fav["mode"] == "STFU" for fav in found["favs"]) else [])]
+        joined.update(join_nets(new, list(OrderedDict.fromkeys(servers))))
         before = len(new["nets"])
         if node:
             new["node_skip"] = []
             merge_node(new, text)
         before = len(new["nets"]) - before
-        count.update(import_conf(new, text))
+        count.update(import_conf(new, found, joined))
         count["nets"] += before
-        if not count["new"] and not count["same"]:
+        if not count["new"] + count["same"] + count["full"]:
             raise SettingsError("Node Controller has no DMR talkgroups saved." if node else
                                 "That file has no DMR favorites. Load nodetalker_favorites.conf or asl_dvs.conf from your node.")
     old = change_settings(edit)
     said = "Added %s and %s." % (_count(count["new"], "favorite", "favorites"), _count(count["nets"], "network", "networks"))
+    for name, extra in joined.items():
+        said += " %s %s the same network as %s, so %s talkgroups are under %s." % (_spell(extra), *(("is", name, "its") if len(extra) == 1 else ("are", name, "their")), name)
     if count["same"]:
         said += " %d %s already here." % (count["same"], "was" if count["same"] == 1 else "were")
+    if count["twice"]:
+        said += " %d %s listed twice." % (count["twice"], "was" if count["twice"] == 1 else "were")
+    if count["full"]:
+        said += " Left out %d: the list holds %d favorites." % (count["full"], FAV_MAX)
     if count["other"]:
         said += " Left out %d for other modes." % count["other"]
     if count["bad"]:
@@ -6061,6 +6355,23 @@ def keep_net():
     return True
 
 
+def keep_units():
+    if not hotspot_complete() or job_now()["running"]:
+        return False
+    old = {name: text for name, text in hotspot_units().items() if file_old(os.path.join(UNIT_DIR, name), text)}
+    if (not old and os.path.exists(REPORT_TOOL) and not file_old(REPORT_TOOL, RADIO_READER)) or WATCH.refresh(settings_now()["radio"]["limit"])["now"]:
+        return False
+    with HOTSPOT_LOCK:
+        write_reader()
+        for name, text in old.items():
+            atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
+        if old:
+            _systemctl("daemon-reload")
+            _systemctl("try-restart", *old)
+            log_event("The hotspot's services are updated.")
+    return True
+
+
 def keep_rooms():
     settings = settings_now()
     if settings_missing(settings) or job_now()["running"]:
@@ -6088,7 +6399,7 @@ def job_told():
 def keeper_loop():
     beat, said = 0, {}
     while True:
-        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("Rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("Rooms", keep_rooms, 5), ("Hotspot services", keep_units, 5), ("Radio report", report_told, 5), ("User IDs", ids_keep, 100)):
             if beat % every:
                 continue
             try:
@@ -6408,11 +6719,14 @@ def log_all():
             "Handheld: %s" % ("last keyed up on %s at %s%s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"]), ", signal lost after %.1f seconds" % s["lost"]["secs"]
                                                                if s["lost"] and s["lost"]["at"] == tune["keyed"]["at"] else "") if tune["keyed"] else "no key-up heard yet"),
             "Network in use: %s" % ("none, disconnected" if tune["silent"] else s["open"] or "all of them")]
+    rows += report_text(s["report"])
     rows += ["Other services: %s" % ", ".join("%s %s" % (row["name"], row["text"].lower()) for row in others if row["found"]) for others in (others_view(False),) if others]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
     parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), *[(bridge.keys[0], bridge.mode + " log") for bridge in BRIDGES if bridge_wanted(settings_now(), bridge)], ("page", "This page's log"))]
+    if radio_report():
+        parts.insert(-1, ("The DM-1701's own log", report_log(radio_report())))
     return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
 
 
@@ -10720,6 +11034,12 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere}
 dl:last-child>div:last-child{border-bottom:0}
 #next,.say{border:1px solid var(--amber-dim);border-radius:5px;padding:11px 14px;color:var(--amber);background:rgba(255,208,64,.07)}
 #next{margin-bottom:12px}
+#picks,#notes{display:flex;flex-direction:column;gap:12px}
+.note>button{display:none}
+#notes .note{display:flex;align-items:center;gap:12px;padding:8px 10px 8px 14px;border:1px solid var(--border2);border-radius:5px;background:var(--surface2);cursor:pointer;scroll-margin:8px}
+#notes .note:has(>#next,>.say:not(.soft)){border-color:var(--amber-dim);background:rgba(255,208,64,.07)}
+#notes .note>div{position:static;flex:1 1 0;width:auto;min-width:0;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;box-shadow:none;overflow:visible;overflow-wrap:anywhere}
+#notes .note>button{display:block;flex:none}
 .say.soft{color:var(--text);border-color:var(--border2);background:var(--surface2)}
 #air{display:flex;flex-wrap:wrap;align-items:center;gap:4px 28px;min-height:84px;padding:12px 18px;border-radius:5px;border:1px solid var(--border2);background:var(--bg)}
 #air.out{border-color:#a02a3a;background:rgba(200,20,20,.22)}
@@ -10903,7 +11223,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone body{min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .phone header{flex:none;flex-wrap:wrap;gap:4px 16px}.phone header .up{display:block;margin-left:auto}.phone #logout{display:none}
 .phone main{flex:1 1 0;width:100%;max-width:none;display:flex;flex-direction:column;padding:10px 8px 0;overflow:hidden}
-.phone #next{flex:none;margin-bottom:10px;white-space:pre-line;max-height:40%;overflow:auto}
+.phone #app>.note{flex:none;margin-bottom:10px;max-height:40%;overflow:auto}
+.phone #next{margin:0;white-space:pre-line}
 .phone nav{order:1;flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:8px -8px 0;padding:4px 6px 8px;border-top:1px solid var(--border2)}
 .phone nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;padding:0 4px;font-size:13px;letter-spacing:.08em;color:var(--muted);background:transparent}
 .phone nav button[aria-selected=true]{color:var(--blue);background:rgba(34,212,255,.12);box-shadow:0 0 10px rgba(34,212,255,.35)}
@@ -10911,12 +11232,12 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone.typing nav,.phone #path,.phone #tstart,.phone #keyhint,.phone #tsave,.phone #hbad,.phone #hhint,.phone #callcard{display:none}
 .phone .panel{flex:1 1 0;gap:10px;padding:0;border:0;background:none;overflow:auto;overscroll-behavior:contain}
 .phone .panel>*{flex-shrink:0}
-.phone #pend{order:1}
 .phone #air{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 0;align-items:start}
 .phone #air>div:first-child{grid-area:1/1/2/3}.phone #airtime{grid-area:1/3}.phone #airwhat{grid-area:2/1/3/4}
 .phone #airname{min-height:1.45em}
-.phone #picks{flex:1 0 auto;display:flex}
-.phone #picks>.card{flex:1 1 0}
+.phone #picks{flex:1 0 auto;gap:10px}
+.phone #picks>.card{flex:1 0 auto}
+.phone #notes{flex:none;gap:10px}
 .phone #p-gateway [data-pwr]{order:2}.phone #p-gateway [data-pwr] .body{padding:10px}.phone #p-gateway [data-pwr] .hint{display:none}
 .phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
 .phone #tform.mods{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
@@ -10929,7 +11250,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone body:has(#p-edit:not([hidden]) #savebar.dirty) #toast{bottom:calc(var(--bar,70px) + 80px)}
 @media (orientation:landscape) and (min-width:600px){
   .phone #p-gateway{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:max-content 1fr max-content;align-items:start}
-  .phone #picks{grid-area:1/2/4/3;align-self:stretch}.phone #pend{grid-area:2/1}.phone #p-gateway [data-pwr]{grid-area:3/1}
+  .phone #picks{grid-area:1/2/4/3;align-self:stretch}.phone #p-gateway [data-pwr]{grid-area:3/1}
 }
 @media (orientation:landscape) and (min-width:600px) and (max-height:520px){
   .phone #picks h2{display:none}
@@ -10943,17 +11264,17 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="up"><div id="up"></div><div>v__VERSION__</div></div><button class="btn" type="button" id="logout">Log out</button></header>
 <div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">DMR_1701_Gateway</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit" id="login-btn">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div><div class="lg-note">__TLS_NOTE__</div></div><div class="lg-license">DMR_1701_Gateway · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
 <main id="app" hidden>
-<div id="next" role="status" hidden></div>
+<div class="note" id="nextnote" hidden><div id="next" role="status" hidden></div><button class="btn small" type="button">OK</button></div>
 <nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b><small id="airname"></small></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
-<div class="say" id="pend" role="status" hidden></div>
 <div id="picks">
 <section class="card col" style="gap:0"><h2>Favorites</h2>
 <form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><select id="tmod" aria-label="Module" hidden></select><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
 <div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 <p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></form>
 <div id="favs"></div></section>
+<div id="notes" hidden><div class="note" id="pendnote" hidden><div class="say" id="pend" role="status" hidden></div><button class="btn small" type="button">OK</button></div></div>
 </div>
 <section id="path" aria-label="Signal path"></section>
 <section class="card" data-pwr></section>
@@ -11001,7 +11322,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div><label for="limit">Longest transmission</label><select id="limit"></select></div></div>
 <div class="acts"><button class="btn green" type="submit" id="rsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="rundo">Undo</button></div>
 </form></section>
-<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button><button class="btn small" type="button" id="dmcopy" title="Copies everything on this card">Copy</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></div></section>
+<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button><button class="btn small" type="button" id="dmcopy" title="Copies everything on this card">Copy</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" id="dmhint" style="padding:12px 16px;border-top:1px solid var(--border)"></p></div></section>
 <div class="col" id="nets"></div>
 <div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
 <div class="acts"><button class="btn" type="button" id="nadd" style="flex:0 1 220px">Add a network</button></div>
@@ -11016,7 +11337,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <p class="hint" id="wordnote"></p>
 <div class="acts"><button class="btn green" type="submit" id="nsave" style="flex-grow:2">Save network</button><button class="btn" type="button" id="nclose">Close</button><button class="btn" type="button" id="nforget">Forget password</button><button class="btn red" type="button" id="ndrop">Remove</button></div>
 </form></section>
-<section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
+<section class="card" id="cpcard"><div class="cardhead"><h2 id="cphead">Copy from your node</h2><button class="btn small" type="button" data-fold="cpbody" aria-controls="cpbody" aria-describedby="cphead" aria-expanded="false">Show</button></div><div class="body" id="cpbody" style="display:none"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are on this page and follow what you change there. Copy talkgroups puts its DMR and STFU talkgroups under their networks here.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><p class="hint">Two networks on the same server, such as TGIF and TGIF 2, become one: the first keeps its name and password, and gets the talkgroups of both.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 <section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
 <div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF, NXDN, P25 and M17 rooms, and the NXDN IDs, come from the same site while DMR2YSF, DMR2NXDN, DMR2P25 or DMR2M17 is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
@@ -11071,7 +11392,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" data-pwr></section>
 </div>
 </main>
-<div id="toast" role="status" hidden></div>
+<div class="note" id="toastnote" hidden><div id="toast" role="status" hidden></div><button class="btn small" type="button">OK</button></div>
 <div id="uf-overlay" role="dialog" aria-modal="true" aria-labelledby="uf-title" hidden><div id="uf-box" tabindex="-1"><div id="uf-hdr"><h2 id="uf-title"></h2><div id="uf-hdr-right">
 <div class="find-bar"><input class="find-inp" id="uf-find-inp" type="text" placeholder="Find" aria-label="Find in this file" spellcheck="false" autocomplete="off" autocapitalize="none"><span class="find-count" id="uf-find-count" role="status"></span><button class="btn small" type="button" id="uf-find-prev" aria-label="Previous match" disabled>Prev</button><button class="btn small" type="button" id="uf-find-next" aria-label="Next match" disabled>Next</button></div>
 <button class="btn small green" type="button" id="uf-save" disabled>Save</button><button class="btn small" type="button" id="uf-copy">Copy</button><button class="btn small" type="button" id="uf-close">Close</button></div></div>
@@ -11179,8 +11500,25 @@ function pasteCmd(cmd) {
   if (c.indexOf('sudo ') === 0 && !/[;&|!<>(){}#\n]/.test(c)) return c;
   return 'sudo sh -c ' + "'" + c.split("'").join("'" + '"' + "'" + '"' + "'") + "'";
 }
-function liftToast(){const t=$("toast"),go=$("tstart").getBoundingClientRect();t.style.bottom="";const at=t.getBoundingClientRect();if(at.height&&go.height&&go.top<at.bottom&&go.bottom>at.top)t.style.bottom=innerHeight-go.top+8+"px";}
-function toast(text,bad){const t=$("toast");t.textContent=say(text);t.className=bad?"bad":"";t.hidden=false;liftToast();clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},bad?9000:5000);}
+const gone={next:"",pend:"",fail:""};
+function seen(n,on){n.hidden=!on;n.parentNode.hidden=!on;$("notes").hidden=![...$("notes").children].some((x)=>!x.hidden);}
+function tell(n,text,key){
+  if(tab==="gateway"&&gone[key]!==text)gone[key]="";
+  if(n.textContent!==text)n.textContent=text;
+  n.dataset.key=key;seen(n,!!text&&!(tab==="gateway"&&gone[key]));
+}
+function seat(){
+  if(tab==="gateway"){$("notes").prepend($("toastnote"),$("nextnote"));seen($("next"),false);}
+  else{document.querySelector("nav").before($("nextnote"));$("app").after($("toastnote"));}
+}
+function dismiss(e){
+  const note=e.currentTarget,n=note.firstElementChild;
+  if(tab!=="gateway"||e.target.tagName!=="BUTTON"&&String(getSelection()))return;
+  if(n.id==="toast")clearTimeout(toastTimer);else gone[n.dataset.key]=n.textContent;
+  const held=note.contains(document.activeElement);seen(n,false);
+  if(held)(document.querySelector("#notes .note:not([hidden])>button")||$("tab-gateway")).focus({preventScroll:true});
+}
+function toast(text,bad){const t=$("toast");t.textContent=say(text);t.className=bad?"bad":"";seen(t,true);if(tab==="gateway")setTimeout(()=>t.parentNode.scrollIntoView({block:"nearest"}),0);clearTimeout(toastTimer);toastTimer=setTimeout(()=>seen(t,false),bad?9000:5000);}
 async function api(path,body){
   const raw=body instanceof Blob,opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":raw?"application/octet-stream":"application/json","X-Requested-With":"XMLHttpRequest"},body:raw?body:JSON.stringify(body)};
   let r,d;
@@ -11199,6 +11537,7 @@ const pad=(n)=>String(n).padStart(2,"0");
 function span(s){s=Math.max(0,Math.floor(s));const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+" d "+pad(h)+":"+pad(m):h?h+" h "+m+" min":m?m+" min":s+" s";}
 function talk(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+" h "+m+" min":m?m+" min "+s%60+" s":s+" s";}
 function clock24(t){return new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});}
+function stamp(t){return new Date(t*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});}
 function clock(t){return new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
 function facts(node,rows){put(node,rows.map(([k,v,c])=>{const d=el("div");d.append(el("dt","",k),el("dd",c||"",v));return d;}));}
 function fill(sel,rows){put(sel,rows.map(([v,t])=>{const o=el("option","",t);o.value=v;return o;}));}
@@ -11333,7 +11672,7 @@ function drawCards(){
   put($("nets"),saved.nets.length?saved.nets.map(netCard):[el("p","hint","No networks yet.")]);
   applyEdCollapsed();foldMarks();placeForm();if(status)drawNets(status);editNote();
 }
-function showLists(){hotLine();keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));for(const o of $("tnet").options)o.dataset.mode=modeOf(o.value);drawCards();favKey="";if(status)drawFavs(status);}
+function showLists(){hotLine();const was=$("tnet").value;keep($("tnet"),saved.nets.filter((n)=>n.on&&n.has_password&&n.ready).map((n)=>[n.name,n.name]));if($("tnet").value!==was)favNet="";for(const o of $("tnet").options)o.dataset.mode=modeOf(o.value);drawCards();favKey="";if(status)drawFavs(status);}
 async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
 function bridgeSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
 function levelBox(n){
@@ -11639,7 +11978,7 @@ function drawPath(s){
   else if(phone&&t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9, then press Start or key up once.":"Press Start, or key up once on TG 9, to start it.");soft=false;}
   else if(t.silent)text="Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.";
   else if(t.dial)text="The handheld last keyed "+placeText(t.dial)+"."+(picked?" Go back to TG 9 for "+placeText(t)+".":"");
-  p.textContent=say(text);p.hidden=!text;p.className=soft?"say soft":"say";
+  p.className=soft?"say soft":"say";tell(p,say(text),"pend");
 }
 let favShown=["",""];
 const listTells=CSS.supports("selector(:open)");
@@ -11664,7 +12003,7 @@ function watchList(){
 function drawFavs(s){
   const sel=$("tnet");
   const used=s.open||s.tune.net,mark=[used,s.tune.net,s.tune.tg].join("|");
-  if(sel.length&&!keying&&mark!==favNet){if((!favNet||tab!=="gateway")&&[...sel.options].some((o)=>o.value===used))sel.value=used;favNet=mark;}
+  if(sel.length&&!keying&&mark!==favNet){const has=[...sel.options].some((o)=>o.value===used);if((!favNet||tab!=="gateway")&&has)sel.value=used;if(has||!used)favNet=mark;}
   const t=s.tune.dial||s.tune,name=sel.value,net=s.nets.find((n)=>n.name===name),ready=s.install.complete&&s.nets.some((n)=>n.used),on=ready&&!!net&&net.used,c=s.now&&s.now.place,live=!!c&&c.net===t.net&&c.tg===t.tg,key=JSON.stringify([t.net,t.tg,on,name,live]);
   $("tgo").disabled=!ready;drawOff();const rooms=!!roomsOf(name),words=byName(name),ask_=words?"M17-USA":rooms?"Room number":"TG number";if($("tnum").placeholder!==ask_){const i=$("tnum");i.placeholder=ask_;i.inputMode=words?"text":"numeric";i.value=typedNum(i.value,name);i.setAttribute("aria-label",words?"Reflector name":rooms?ask_:"Talkgroup number");$("tform").classList.toggle("mods",words);$("tmod").hidden=!words;$("tmod").value="";tmodLook();}
   if(key===favKey)return;favKey=key;
@@ -11714,7 +12053,6 @@ async function startPick(){
 function drawGate(s){
   drawStart(s);drawAir(s);drawPath(s);drawFavs(s);drawCalls(s);drawNets(s);
   $("txoff").textContent=s.host.on?"Transmit off":"Transmit on";$("txoff").className="btn "+(s.host.on?"amber":"green");
-  liftToast();
 }
 function trouble(s){
   if(tab==="heard")return heardNets.filter((n)=>n.tone==="bad").map((n)=>n.name+": "+n.text).join("\n");
@@ -11725,11 +12063,13 @@ function drawStatus(s){
   status=s;skew=s.time-Date.now()/1000;
   $("who").textContent=s.call?s.call+(s.id?" · "+s.id.slice(0,7)+"-"+s.id.slice(7):""):"";
   $("up").textContent="Up "+span(s.up);
-  const next=s.onpath&&!phone&&tab==="gateway"?"":say(s.next)||(phone?trouble(s):"");$("next").textContent=next;$("next").hidden=!next;
+  const next=s.onpath&&!phone&&tab==="gateway"?"":say(s.next)||(phone?trouble(s):"");gone.fail="";tell($("next"),next,"next");
   const rows=[["State",s.host.text,s.host.tone]];
   if(s.host.note)rows.push(["Last message",s.host.note,"bad"]);
   rows.push(["Connection",s.radio?"USB serial, "+s.radio.dev:"Not plugged in",s.radio?"":"bad"]);
   rows.push(["Firmware",s.firmware||"Not known yet",s.firmware?"":"off"]);
+  for(const [k,v,c,at] of s.report)rows.push([k,v+(at?", "+stamp(at):""),c]);
+  put($("dmhint"),[s.report.some((r)=>r[0]==="Battery")?"The battery is as it was when the hotspot started. To see it now, look on the radio.":"The hotspot connection doesn't report battery or temperature. Check those on the radio."]);
   const n=nowText(s);rows.push(["Now",n[0],n[1]]);
   if(s.last)rows.push(["Last call",[(s.last.way==="in"?"From ":"Sent ")+(s.last.from||"unknown"),placeText(s.last.place)].filter(Boolean).join(", ")+", "+talk(s.last.secs)+", "+clock(s.last.at)+(s.last.cut?", signal lost":""),s.last.cut?"warn":""]);
   if(s.lost)rows.push(["Signal lost","If the handheld is near the DM-1701, its signal may be too strong: set it to its lowest power, move it farther away, or update RadioFoundry (a fix came on December 26, 2026). If it is far away, its signal may be too weak.","warn"]);
@@ -11918,12 +12258,12 @@ async function tick(){
   if($("app").hidden)return;
   if(!document.hidden){
     try{const d=await api("/api/status");if(d.version!=="__VERSION__"&&["gateway","heard","system"].includes(tab)&&!unsaved()&&!ufName&&!$("ask").open){location.hash=tab;location.reload();return;}drawStatus(d);if(d.lists!==saved.lists&&!busy&&!(tab==="edit"&&(netOpen||$("nets").contains(document.activeElement))))await reload();if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
-    catch(e){if($("app").hidden)return;$("next").textContent=e.message+" Trying again.";$("next").hidden=false;}
+    catch(e){if($("app").hidden)return;tell($("next"),e.message+" Trying again.","fail");}
   }
   clearTimeout(timer);timer=setTimeout(tick,tab==="system"?(upBusy?1500:5000):tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
 const TABS=phone?["gateway","heard","edit"]:["gateway","heard","system","edit"];
-function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
+function show(name){tab=name;seat();for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 if(phone){
   document.documentElement.classList.add("phone");
@@ -11942,6 +12282,7 @@ if(phone){
   };
 }
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
+seat();for(const n of["nextnote","pendnote","toastnote"])$(n).addEventListener("click",dismiss);
 $("tnum").addEventListener("input",()=>{$("tnum").value=typedNum($("tnum").value,$("tnet").value);});
 tmodLook=modules($("tnum"),$("tmod"),()=>{});
 const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;

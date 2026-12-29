@@ -339,8 +339,8 @@
     "aslfav": {
      "enabled": true,
      "favs": [],
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "AllStar Favorites",
      "nc_lists": [
@@ -372,9 +372,9 @@
        "num": "91"
       }
      ],
-     "history": 10,
+     "history": 100,
      "join": "everything",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "STFU",
      "nc_lists": [
@@ -390,8 +390,8 @@
     },
     "dstar": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "D-STAR",
      "pause": true,
@@ -401,8 +401,8 @@
     },
     "fcs": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "FCS",
      "pause": true,
@@ -439,9 +439,9 @@
        "num": "91"
       }
      ],
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
@@ -456,8 +456,8 @@
     },
     "m17": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "M17",
      "pause": true,
@@ -467,8 +467,8 @@
     },
     "nxdn": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "NXDN",
      "pause": true,
@@ -478,8 +478,8 @@
     },
     "p25": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "P25",
      "pause": true,
@@ -490,8 +490,8 @@
     "svxlink": {
      "enabled": true,
      "favs": [],
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "SvxLink NA",
      "pause": true,
@@ -537,9 +537,9 @@
        "num": "31339"
       }
      ],
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "TGIF",
      "nc_lists": [
@@ -557,8 +557,8 @@
     },
     "ysf": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "YSF",
      "pause": true,
@@ -708,8 +708,8 @@
        "num": "9999"
       }
      ],
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "AllStar Favorites",
      "nc_lists": [
@@ -733,9 +733,9 @@
        "num": "91"
       }
      ],
-     "history": 10,
+     "history": 100,
      "join": "everything",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "STFU",
      "nc_lists": [
@@ -761,8 +761,8 @@
        "num": "REF001CL"
       }
      ],
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "REF001",
      "pause": true,
@@ -773,8 +773,8 @@
     },
     "fcs": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "FCS",
      "pause": true,
@@ -795,9 +795,9 @@
        "num": "31665"
       }
      ],
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
@@ -822,8 +822,8 @@
        "num": "M17-USA"
       }
      ],
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "M17-USA",
      "pause": true,
@@ -834,8 +834,8 @@
     },
     "nxdn": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "NXDN",
      "pause": true,
@@ -845,8 +845,8 @@
     },
     "p25": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "P25",
      "pause": true,
@@ -866,8 +866,8 @@
        "num": "240"
       }
      ],
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "SvxLink NA",
      "pause": true,
@@ -897,9 +897,9 @@
        "num": "9990"
       }
      ],
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "TGIF",
      "nc_lists": [
@@ -927,8 +927,8 @@
        "num": "US-AMERICA"
       }
      ],
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "America Link",
      "pause": true,
@@ -1745,19 +1745,24 @@
      "favs_filled": false,
      "favs_more": [],
      "feeds": {
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "pause": true,
       "poll": 3
+     },
+     "feeds_set": true,
+     "filter": {
+      "lines": [],
+      "on": false
      },
      "follow": false,
      "nc_skip": [],
      "networks": {
       "aslfav": {
        "enabled": false,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "AllStar Favorites",
        "nc_lists": [
@@ -1781,9 +1786,9 @@
          "num": "3100"
         }
        ],
-       "history": 10,
+       "history": 100,
        "join": "everything",
-       "keep": 10,
+       "keep": 50,
        "low": false,
        "name": "STFU",
        "nc_lists": [
@@ -1799,8 +1804,8 @@
       },
       "dstar": {
        "enabled": false,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "D-STAR",
        "pause": true,
@@ -1810,8 +1815,8 @@
       },
       "fcs": {
        "enabled": false,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "FCS",
        "pause": true,
@@ -1832,9 +1837,9 @@
          "num": "31665"
         }
        ],
-       "history": 10,
+       "history": 100,
        "join": "",
-       "keep": 10,
+       "keep": 50,
        "low": false,
        "name": "Ham United",
        "path": "/socket.io",
@@ -1849,8 +1854,8 @@
       },
       "m17": {
        "enabled": true,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "M17",
        "pause": true,
@@ -1860,8 +1865,8 @@
       },
       "nxdn": {
        "enabled": false,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "NXDN",
        "pause": true,
@@ -1871,8 +1876,8 @@
       },
       "p25": {
        "enabled": false,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "P25",
        "pause": true,
@@ -1882,8 +1887,8 @@
       },
       "svxlink": {
        "enabled": false,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "SvxLink NA",
        "pause": true,
@@ -1913,9 +1918,9 @@
          "num": "31665"
         }
        ],
-       "history": 10,
+       "history": 100,
        "join": "",
-       "keep": 10,
+       "keep": 50,
        "low": false,
        "name": "TGIF",
        "nc_lists": [
@@ -1933,8 +1938,8 @@
       },
       "ysf": {
        "enabled": false,
-       "history": 10,
-       "keep": 10,
+       "history": 100,
+       "keep": 50,
        "low": false,
        "name": "YSF",
        "pause": true,
@@ -2583,19 +2588,24 @@
     "favs_filled": false,
     "favs_more": [],
     "feeds": {
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "pause": true,
      "poll": 3
+    },
+    "feeds_set": true,
+    "filter": {
+     "lines": [],
+     "on": false
     },
     "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "AllStar Favorites",
       "nc_lists": [
@@ -2619,9 +2629,9 @@
         "num": "3100"
        }
       ],
-      "history": 10,
+      "history": 100,
       "join": "everything",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "STFU",
       "nc_lists": [
@@ -2637,8 +2647,8 @@
      },
      "dstar": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "D-STAR",
       "pause": true,
@@ -2648,8 +2658,8 @@
      },
      "fcs": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "FCS",
       "pause": true,
@@ -2670,9 +2680,9 @@
         "num": "31665"
        }
       ],
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
@@ -2687,8 +2697,8 @@
      },
      "m17": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "M17",
       "pause": true,
@@ -2698,8 +2708,8 @@
      },
      "nxdn": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "NXDN",
       "pause": true,
@@ -2709,8 +2719,8 @@
      },
      "p25": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "P25",
       "pause": true,
@@ -2720,8 +2730,8 @@
      },
      "svxlink": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "SvxLink NA",
       "pause": true,
@@ -2751,9 +2761,9 @@
         "num": "31665"
        }
       ],
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "TGIF",
       "nc_lists": [
@@ -2771,8 +2781,8 @@
      },
      "ysf": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "YSF",
       "pause": true,
@@ -2814,7 +2824,7 @@
     "numberAtRightEdge": true
    },
    "actLab": [
-    "Active nowPause"
+    "Active nowFilterPause"
    ],
    "actPage": {
     "callerInFull": true,
@@ -2892,7 +2902,7 @@
     "17:55:25TGIFW8ABCTG 31665TGIF \u00b7 TG 31665"
    ],
    "paused": [
-    "Active nowResumepaused"
+    "Active nowFilterResumepaused"
    ],
    "pausedEverywhere": [
     "true:Resume",
@@ -2901,7 +2911,7 @@
     "true:Resume"
    ],
    "pgTools": [
-    "Resumepaused"
+    "FilterResumepaused"
    ],
    "pgname": [
     "Active now"
@@ -2988,6 +2998,8 @@
     "1 row",
     "",
     "From normal to twice the size, as far as the time, the caller and the number still fit on one row. Active now takes half of Overview, and all of its own page.",
+    "No lines yet",
+    "Show only this list",
     "",
     "Column",
     "Hide the Favorites column on Overview",
@@ -2995,7 +3007,7 @@
     "Auto",
     "Text size",
     "100 %",
-    "Every 3 s, 10 rows, paused off screen",
+    "Every 3 s, 50 rows, paused off screen",
     "Check every (seconds)",
     "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, SvxLink and AllStar 5 seconds (the AllStar keyed list also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.",
     "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, SvxLink and AllStar 5 seconds (the AllStar keyed list also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.",
@@ -3006,9 +3018,9 @@
     "Rows each network table keeps.",
     "Rows each network table keeps.",
     "Off screen",
-    "Pause what is not on screen Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
+    "Pause what is not on screen Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked, except that BrandMeister and TGIF favorites are read for 15 more minutes (not with Low bandwidth on). Coming back later, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
     "Pause what is not on screen",
-    "Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
+    "Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked, except that BrandMeister and TGIF favorites are read for 15 more minutes (not with Low bandwidth on). Coming back later, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
     "Follow",
     "Follow Node Controller When Node Controller changes tabs, Last Heard opens that network's page: a reflector mode's page (XLX opens D-STAR), STFU, AllStar Favorites for AllStar and EchoLink, and the Favorites page for Phone. On DMR it waits until a network is picked. A tune from Overview, Active now or Favorites opens that network's page too. It never leaves this Settings tab. Off, Last Heard stays where you put it.",
     "Follow Node Controller",
@@ -3188,7 +3200,7 @@
     "numberAtRightEdge": true
    },
    "actLab": [
-    "Active nowPause"
+    "Active nowFilterPause"
    ],
    "actPage": {
     "callerInFull": true,
@@ -3287,7 +3299,7 @@
     "17:55:25TGIFW8ABCTG 31665TGIF \u00b7 TG 31665"
    ],
    "paused": [
-    "Active nowResumepaused"
+    "Active nowFilterResumepaused"
    ],
    "pausedEverywhere": [
     "true:Resume",
@@ -3296,7 +3308,7 @@
     "true:Resume"
    ],
    "pgTools": [
-    "Resumepaused"
+    "FilterResumepaused"
    ],
    "pgname": [
     "Active now"
@@ -3628,19 +3640,24 @@
     "favs_filled": false,
     "favs_more": [],
     "feeds": {
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "pause": true,
      "poll": 3
+    },
+    "feeds_set": true,
+    "filter": {
+     "lines": [],
+     "on": false
     },
     "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "AllStar Favorites",
       "nc_lists": [
@@ -3654,9 +3671,9 @@
      },
      "brandmeister": {
       "enabled": true,
-      "history": 10,
+      "history": 100,
       "join": "everything",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "STFU",
       "nc_lists": [
@@ -3672,8 +3689,8 @@
      },
      "dstar": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "D-STAR",
       "pause": true,
@@ -3683,8 +3700,8 @@
      },
      "fcs": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "FCS",
       "pause": true,
@@ -3695,9 +3712,9 @@
      "hamsunited": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
@@ -3712,8 +3729,8 @@
      },
      "m17": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "M17",
       "pause": true,
@@ -3723,8 +3740,8 @@
      },
      "nxdn": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "NXDN",
       "pause": true,
@@ -3734,8 +3751,8 @@
      },
      "p25": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "P25",
       "pause": true,
@@ -3745,8 +3762,8 @@
      },
      "svxlink": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "SvxLink NA",
       "pause": true,
@@ -3758,9 +3775,9 @@
      "tgif": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "TGIF",
       "nc_lists": [
@@ -3778,8 +3795,8 @@
      },
      "ysf": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "YSF",
       "pause": true,
@@ -3827,19 +3844,24 @@
    "favs_filled": false,
    "favs_more": [],
    "feeds": {
-    "history": 10,
-    "keep": 10,
+    "history": 100,
+    "keep": 50,
     "low": false,
     "pause": true,
     "poll": 3
+   },
+   "feeds_set": true,
+   "filter": {
+    "lines": [],
+    "on": false
    },
    "follow": false,
    "nc_skip": [],
    "networks": {
     "aslfav": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "AllStar Favorites",
      "nc_lists": [
@@ -3853,9 +3875,9 @@
     },
     "brandmeister": {
      "enabled": true,
-     "history": 10,
+     "history": 100,
      "join": "everything",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "STFU",
      "nc_lists": [
@@ -3871,8 +3893,8 @@
     },
     "dstar": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "D-STAR",
      "pause": true,
@@ -3882,8 +3904,8 @@
     },
     "fcs": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "FCS",
      "pause": true,
@@ -3894,9 +3916,9 @@
     "hamsunited": {
      "enabled": true,
      "event": "",
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
@@ -3911,8 +3933,8 @@
     },
     "m17": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "M17",
      "pause": true,
@@ -3922,8 +3944,8 @@
     },
     "nxdn": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "NXDN",
      "pause": true,
@@ -3933,8 +3955,8 @@
     },
     "p25": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "P25",
      "pause": true,
@@ -3944,8 +3966,8 @@
     },
     "svxlink": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "SvxLink NA",
      "pause": true,
@@ -3957,9 +3979,9 @@
     "tgif": {
      "enabled": true,
      "event": "",
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "TGIF",
      "nc_lists": [
@@ -3977,8 +3999,8 @@
     },
     "ysf": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "YSF",
      "pause": true,
@@ -4020,19 +4042,24 @@
     "favs_filled": false,
     "favs_more": [],
     "feeds": {
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "pause": true,
      "poll": 3
+    },
+    "feeds_set": true,
+    "filter": {
+     "lines": [],
+     "on": false
     },
     "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "AllStar Favorites",
       "nc_lists": [
@@ -4046,9 +4073,9 @@
      },
      "brandmeister": {
       "enabled": true,
-      "history": 10,
+      "history": 100,
       "join": "everything",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "STFU",
       "nc_lists": [
@@ -4064,8 +4091,8 @@
      },
      "dstar": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "D-STAR",
       "pause": true,
@@ -4075,8 +4102,8 @@
      },
      "fcs": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "FCS",
       "pause": true,
@@ -4087,9 +4114,9 @@
      "hamsunited": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
@@ -4104,8 +4131,8 @@
      },
      "m17": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "M17",
       "pause": true,
@@ -4115,8 +4142,8 @@
      },
      "nxdn": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "NXDN",
       "pause": true,
@@ -4126,8 +4153,8 @@
      },
      "p25": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "P25",
       "pause": true,
@@ -4137,8 +4164,8 @@
      },
      "svxlink": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "SvxLink NA",
       "pause": true,
@@ -4150,9 +4177,9 @@
      "tgif": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "TGIF",
       "nc_lists": [
@@ -4170,8 +4197,8 @@
      },
      "ysf": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "YSF",
       "pause": true,
@@ -4214,19 +4241,24 @@
     "favs_filled": false,
     "favs_more": [],
     "feeds": {
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "pause": true,
      "poll": 3
+    },
+    "feeds_set": true,
+    "filter": {
+     "lines": [],
+     "on": false
     },
     "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "AllStar Favorites",
       "nc_lists": [
@@ -4240,9 +4272,9 @@
      },
      "brandmeister": {
       "enabled": true,
-      "history": 10,
+      "history": 100,
       "join": "everything",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "STFU",
       "nc_lists": [
@@ -4258,8 +4290,8 @@
      },
      "dstar": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "D-STAR",
       "pause": true,
@@ -4269,8 +4301,8 @@
      },
      "fcs": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "FCS",
       "pause": true,
@@ -4281,9 +4313,9 @@
      "hamsunited": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
@@ -4298,8 +4330,8 @@
      },
      "m17": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "M17",
       "pause": true,
@@ -4309,8 +4341,8 @@
      },
      "nxdn": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "NXDN",
       "pause": true,
@@ -4320,8 +4352,8 @@
      },
      "p25": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "P25",
       "pause": true,
@@ -4331,8 +4363,8 @@
      },
      "svxlink": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "SvxLink NA",
       "pause": true,
@@ -4344,9 +4376,9 @@
      "tgif": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "TGIF",
       "nc_lists": [
@@ -4364,8 +4396,8 @@
      },
      "ysf": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "YSF",
       "pause": true,
@@ -4410,19 +4442,24 @@
    "favs_filled": false,
    "favs_more": [],
    "feeds": {
-    "history": 10,
-    "keep": 10,
+    "history": 100,
+    "keep": 50,
     "low": false,
     "pause": true,
     "poll": 3
+   },
+   "feeds_set": true,
+   "filter": {
+    "lines": [],
+    "on": false
    },
    "follow": false,
    "nc_skip": [],
    "networks": {
     "aslfav": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "AllStar Favorites",
      "nc_lists": [
@@ -4436,9 +4473,9 @@
     },
     "brandmeister": {
      "enabled": true,
-     "history": 10,
+     "history": 100,
      "join": "everything",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "STFU",
      "nc_lists": [
@@ -4454,8 +4491,8 @@
     },
     "dstar": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "D-STAR",
      "pause": true,
@@ -4465,8 +4502,8 @@
     },
     "fcs": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "FCS",
      "pause": true,
@@ -4477,9 +4514,9 @@
     "hamsunited": {
      "enabled": true,
      "event": "",
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
@@ -4494,8 +4531,8 @@
     },
     "m17": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "M17",
      "pause": true,
@@ -4505,8 +4542,8 @@
     },
     "nxdn": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "NXDN",
      "pause": true,
@@ -4516,8 +4553,8 @@
     },
     "p25": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "P25",
      "pause": true,
@@ -4527,8 +4564,8 @@
     },
     "svxlink": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "SvxLink NA",
      "pause": true,
@@ -4540,9 +4577,9 @@
     "tgif": {
      "enabled": true,
      "event": "",
-     "history": 10,
+     "history": 100,
      "join": "",
-     "keep": 10,
+     "keep": 50,
      "low": false,
      "name": "TGIF",
      "nc_lists": [
@@ -4560,8 +4597,8 @@
     },
     "ysf": {
      "enabled": true,
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "name": "YSF",
      "pause": true,
@@ -4599,19 +4636,24 @@
     "favs_filled": false,
     "favs_more": [],
     "feeds": {
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "pause": true,
      "poll": 3
+    },
+    "feeds_set": true,
+    "filter": {
+     "lines": [],
+     "on": false
     },
     "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "AllStar Favorites",
       "nc_lists": [
@@ -4625,9 +4667,9 @@
      },
      "brandmeister": {
       "enabled": true,
-      "history": 10,
+      "history": 100,
       "join": "everything",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "STFU",
       "nc_lists": [
@@ -4643,8 +4685,8 @@
      },
      "dstar": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "D-STAR",
       "pause": true,
@@ -4654,8 +4696,8 @@
      },
      "fcs": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "FCS",
       "pause": true,
@@ -4666,9 +4708,9 @@
      "hamsunited": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
@@ -4683,8 +4725,8 @@
      },
      "m17": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "M17",
       "pause": true,
@@ -4694,8 +4736,8 @@
      },
      "nxdn": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "NXDN",
       "pause": true,
@@ -4705,8 +4747,8 @@
      },
      "p25": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "P25",
       "pause": true,
@@ -4716,8 +4758,8 @@
      },
      "svxlink": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "SvxLink NA",
       "pause": true,
@@ -4729,9 +4771,9 @@
      "tgif": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "TGIF Live",
       "nc_lists": [
@@ -4749,8 +4791,8 @@
      },
      "ysf": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "YSF",
       "pause": true,
@@ -4793,19 +4835,24 @@
     "favs_filled": false,
     "favs_more": [],
     "feeds": {
-     "history": 10,
-     "keep": 10,
+     "history": 100,
+     "keep": 50,
      "low": false,
      "pause": true,
      "poll": 3
+    },
+    "feeds_set": true,
+    "filter": {
+     "lines": [],
+     "on": false
     },
     "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "AllStar Favorites",
       "nc_lists": [
@@ -4819,9 +4866,9 @@
      },
      "brandmeister": {
       "enabled": true,
-      "history": 10,
+      "history": 100,
       "join": "everything",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "STFU",
       "nc_lists": [
@@ -4837,8 +4884,8 @@
      },
      "dstar": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "D-STAR",
       "pause": true,
@@ -4848,8 +4895,8 @@
      },
      "fcs": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "FCS",
       "pause": true,
@@ -4860,9 +4907,9 @@
      "hamsunited": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
@@ -4877,8 +4924,8 @@
      },
      "m17": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "M17",
       "pause": true,
@@ -4888,8 +4935,8 @@
      },
      "nxdn": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "NXDN",
       "pause": true,
@@ -4899,8 +4946,8 @@
      },
      "p25": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "P25",
       "pause": true,
@@ -4910,8 +4957,8 @@
      },
      "svxlink": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "SvxLink NA",
       "pause": true,
@@ -4923,9 +4970,9 @@
      "tgif": {
       "enabled": true,
       "event": "",
-      "history": 10,
+      "history": 100,
       "join": "",
-      "keep": 10,
+      "keep": 50,
       "low": false,
       "name": "TGIF",
       "nc_lists": [
@@ -4943,8 +4990,8 @@
      },
      "ysf": {
       "enabled": true,
-      "history": 10,
-      "keep": 10,
+      "history": 100,
+      "keep": 50,
       "low": false,
       "name": "YSF",
       "pause": true,

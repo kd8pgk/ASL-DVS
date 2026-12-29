@@ -135,7 +135,7 @@ class SettingsCheck(unittest.TestCase):
 
     def test_all_networks_card_sets_every_network(self):
         cur = self.cur()
-        self.assertEqual(cur["feeds"], {"poll": 3, "history": 10, "keep": 10, "low": False, "pause": True})
+        self.assertEqual(cur["feeds"], {"poll": 3, "history": 100, "keep": 50, "low": False, "pause": True})
         new = lh._deepcopy(cur)
         new["feeds"] = {"poll": 7, "history": 0, "keep": 50, "low": True, "pause": False}
         new["networks"]["tgif"].update({"poll": 99, "keep": 400, "history": 300, "low": False})
@@ -1017,7 +1017,7 @@ class TgBoardCase(unittest.TestCase):
 
 class RowsKeptCase(unittest.TestCase):
     def test_old_per_network_values_give_way_to_the_card(self):
-        self.assertEqual({nd["keep"] for nd in lh.default_settings()["networks"].values()}, {10})
+        self.assertEqual({nd["keep"] for nd in lh.default_settings()["networks"].values()}, {50})
         with open(lh.CONF_PATH, "w") as fh:
             json.dump({"feeds": {"keep": 40, "history": 25}, "networks": {
                 "tgif": {"keep": 200, "history": 200}, "brandmeister": {"keep": 50, "history": 50, "keep10": True}}}, fh)
@@ -1027,6 +1027,24 @@ class RowsKeptCase(unittest.TestCase):
             os.remove(lh.CONF_PATH)
         self.assertEqual({(nd["keep"], nd["history"]) for nd in n.values()}, {(40, 25)})
         self.assertNotIn("keep10", n["brandmeister"])
+
+    def test_the_old_numbers_move_once_and_yours_stay(self):
+        def load(**disk):
+            with open(lh.CONF_PATH, "w") as fh:
+                json.dump(dict({"networks": {}}, **disk), fh)
+            try:
+                s = lh.load_settings()
+            finally:
+                os.remove(lh.CONF_PATH)
+            self.assertIs(s["feeds_set"], True)
+            self.assertEqual({(nd["history"], nd["keep"]) for nd in s["networks"].values()}, {(s["feeds"]["history"], s["feeds"]["keep"])})
+            return s["feeds"]["history"], s["feeds"]["keep"]
+        self.assertEqual(load(feeds={"poll": 3, "history": 10, "keep": 10}), (100, 50))
+        self.assertEqual(load(), (100, 50))
+        self.assertEqual(load(feeds={"history": 0, "keep": 10}), (0, 50))
+        self.assertEqual(load(feeds={"history": 10, "keep": 30}), (100, 30))
+        self.assertEqual(load(feeds={"history": 10, "keep": 10}, feeds_set=True), (10, 10))
+        self.assertIs(lh.check_settings(lh.default_settings(), dict(lh.default_settings(), feeds_set=False))["feeds_set"], True)
 
     def test_bad_card_values_on_disk_fall_back(self):
         with open(lh.CONF_PATH, "w") as fh:
@@ -2378,7 +2396,7 @@ class FeedCase(unittest.TestCase):
 
     def test_page_drops_kerchunks(self):
         page = lh.page_html() if hasattr(lh, "page_html") else open(lh.__file__).read()
-        for s in ("KERCHUNK=2", "function shortR(r)", "!shortR(x.r)&&!young(x)", "if(shortR(r))return;", "if(!m.r){paintActive();return;}"):
+        for s in ("KERCHUNK=2", "function shortR(r)", "!shortR(x.r)).slice(0,FEED_MAX)", "if(shortR(r))return;", "if(!m.r){paintActive();return;}"):
             self.assertIn(s, page)
 
     def test_newest_first_and_capped(self):
@@ -2485,9 +2503,9 @@ class FeedCase(unittest.TestCase):
     def test_one_pause_on_every_page(self):
         page = lh.PAGE
         self.assertEqual(page.count('data-actp aria-pressed="false"'), 3)
-        self.assertIn('<span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actp', page)
+        self.assertIn('<span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actf aria-pressed="false" hidden>Filter</button><button type="button" class="btn small actp" data-actp', page)
         self.assertIn('<b id="soloname"></b><span class="actt"><button type="button" class="btn small actp" data-actp', page)
-        self.assertIn("'<div class=\"lab\"><span>Active now</span>'+PAUSE_BTN+'</div><div class=\"actdown\" hidden></div><div id=\"actl\"></div>'", page)
+        self.assertIn("'<div class=\"lab\"><span>Active now</span>'+FILTER_BTN+PAUSE_BTN+'</div><div class=\"actdown\" hidden></div><div id=\"actl\"></div>'", page)
         self.assertIn("$('pause').addEventListener('click',togglePause);", page)
         self.assertIn("const HOLD={add:1,upd:1,fd:1,air:1,bd:1},PAUSE_MAX=3000;", page)
         self.assertNotIn("pgtools').innerHTML", page)
@@ -3683,7 +3701,7 @@ class BandwidthCase(unittest.TestCase):
         s["feeds"]["low"] = True
         lh.tidy_all(s)
         self.assertTrue(all(nd["low"] is True for nd in s["networks"].values()))
-        self.assertEqual(lh.check_feeds({"low": 1}), {"poll": 3, "history": 10, "keep": 10, "low": False, "pause": True})
+        self.assertEqual(lh.check_feeds({"low": 1}), {"poll": 3, "history": 100, "keep": 50, "low": False, "pause": True})
 
     def test_svxlink_low_bandwidth_every_15s_and_keeps_a_gap(self):
         lh.HUB.settings = lh.default_settings()
@@ -3977,6 +3995,44 @@ class PauseCase(unittest.TestCase):
             lh.FEEDS.update(old)
             lh.HUB.settings = lh.default_settings()
 
+    def test_favorites_are_read_a_while_after_the_page_is_left(self):
+        self.s["networks"]["brandmeister"]["enabled"] = True
+        for nid in ("tgif", "svxlink"):
+            self.s["networks"][nid]["favs"] = [{"mode": "DMR", "num": "9050", "module": "", "net": "", "label": "ECR", "links": []}]
+        lh.tidy_all(self.s)
+        now, hub = [1000.0], lh.Hub()
+        hub.settings = self.s
+        with unittest.mock.patch.object(lh.time, "monotonic", lambda: now[0]):
+            q = hub.add_client(None)
+            now[0] += 7200
+            self.assertIsNone(hub.demand())
+            hub.set_view(q.sid, ("nets", ("ysf",)))
+            self.assertEqual(hub.demand(), {"ysf", "tgif"})
+            now[0] += 600
+            hub.set_view(q.sid, None)
+            hub.drop_client(q)
+            now[0] += lh.VIEW_GRACE_SEC + 1
+            self.assertEqual(hub.demand(), {"tgif"})
+            self.assertFalse(hub.lapsed())
+            now[0] += lh.LINGER_SEC
+            self.assertEqual(hub.demand(), set())
+            self.assertEqual((hub.lapsed(), hub.lapsed()), (True, False))
+            for change in ({"low": True}, {"pause": False}):
+                q = hub.add_client(None)
+                self.s["feeds"].update(dict({"low": False, "pause": True}, **change))
+                hub.drop_client(q)
+                self.assertEqual(hub.lately, {})
+                hub.leaving.clear()
+
+    def test_reading_stops_when_the_while_is_over(self):
+        runs = []
+        with unittest.mock.patch.object(lh, "views_changed", lambda: runs.append(1)), \
+                unittest.mock.patch.object(lh.HUB, "lapsed", unittest.mock.Mock(side_effect=[False, True])), \
+                unittest.mock.patch.object(lh.time, "sleep", unittest.mock.Mock(side_effect=[None, None, KeyboardInterrupt])):
+            with self.assertRaises(KeyboardInterrupt):
+                lh.housekeeping_loop()
+        self.assertEqual(runs, [1])
+
     def test_page_reports_what_it_shows(self):
         page = lh.PAGE
         for bit in ("function viewOf(", "function sendView(", "if(document.hidden)return {view:'none'};",
@@ -3984,6 +4040,139 @@ class PauseCase(unittest.TestCase):
                     "new EventSource('api/stream?v='+encodeURIComponent(JSON.stringify(viewOf())))",
                     "if(m.e==='hi'){S.sid=String(m.sid||'');sendView(true);return;}", 'id="fepause"', ".dot.paused{"):
             self.assertIn(bit, page)
+
+
+class FilterCase(unittest.TestCase):
+    def setUp(self):
+        keep = lh.HUB.settings
+        self.addCleanup(lambda: setattr(lh.HUB, "settings", keep))
+        self.s = lh.default_settings()
+        fav = {"mode": "DMR", "num": "31665", "module": "", "net": "", "label": "TGIF Main", "links": []}
+        self.s["networks"]["tgif"]["favs"] = [fav]
+        self.s["networks"]["brandmeister"]["favs"] = [dict(fav, mode="STFU", num="3100", label="USA")]
+        self.s["networks"]["ysf"]["favs"] = [dict(fav, mode="YSF", num="44444", label="US-East Coast Ref")]
+        lh.tidy_all(self.s)
+
+    def on(self, *lines, on=True):
+        self.s["filter"] = lh.check_filter({"on": on, "lines": [{"text": t, "net": n} for t, n in lines]}, self.s["networks"], strict=True)
+        return self.s
+
+    def test_the_list_is_checked(self):
+        s = self.on(("09050", "tgif"), ("9050", "tgif"), ("East  Coast\tReflector", "tgif"), ("east coast REFLECTOR", "tgif"),
+                    ("9050", "brandmeister"), ("9050", "gone"), ("ECR", "ysf"), ("ECR", "*ysf"), ("ECR", "*bm"))
+        self.assertEqual(s["filter"], {"on": True, "lines": [
+            {"text": "9050", "net": "tgif"}, {"text": "East Coast Reflector", "net": "tgif"}, {"text": "9050", "net": "brandmeister"},
+            {"text": "ECR", "net": "*ysf"}]})
+        self.assertEqual(self.on()["filter"], {"on": False, "lines": []})
+        bad = [{"on": 1}, {"on": None}, {"lines": "9050"}, {"lines": ["9050"]}, {"lines": [{"net": "tgif"}]},
+               {"lines": [{"text": "EC", "net": "tgif"}]}, {"lines": [{"text": "000", "net": "tgif"}]},
+               {"lines": [{"text": str(i + 1), "net": "tgif"} for i in range(lh.FILTER_MAX + 1)]}]
+        for one in bad:
+            with self.assertRaises(lh.SettingsError):
+                lh.check_filter(one, self.s["networks"], strict=True)
+            self.assertIn(len(lh.check_filter(one, self.s["networks"])["lines"]), (0, lh.FILTER_MAX))
+
+    def test_it_is_kept_with_the_settings(self):
+        cur = self.on(("9050", "tgif"))
+        new = json.loads(json.dumps(lh.public_settings(cur)))
+        self.assertEqual(lh.check_settings(new, cur)["filter"], cur["filter"])
+        del new["filter"]
+        self.assertEqual(lh.check_settings(new, cur)["filter"], cur["filter"])
+        new["filter"] = {"on": True, "lines": [{"text": "EC", "net": "tgif"}]}
+        with self.assertRaises(lh.SettingsError):
+            lh.check_settings(new, cur)
+        with unittest.mock.patch.object(lh, "nc_fill"):
+            self.assertEqual(lh.reset_settings(cur)["filter"], cur["filter"])
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump(cur, fh)
+        try:
+            self.assertEqual(lh.load_settings()["filter"], cur["filter"])
+        finally:
+            os.remove(lh.CONF_PATH)
+
+    def test_what_gets_through(self):
+        s = self.on(("9050", "tgif"), ("east coast", "tgif"), ("usa", "brandmeister"), ("coast ref", "*ysf"), ("KCW A", "*m17"))
+        hit = lambda nid, **row: lh.filter_hit(s, nid, row)
+        self.assertTrue(hit("tgif", tg="9050"))
+        self.assertTrue(hit("tgif", tg="777", tgname="The East Coast Reflector"))
+        self.assertTrue(hit("brandmeister", tg="3100"))
+        self.assertTrue(hit("ysf", tg="44444", name="US-East Coast Ref", tgname="Room"))
+        self.assertTrue(hit("m17", tg="M17-KCW", mod="A", name="Kansas"))
+        self.assertFalse(hit("m17", tg="M17-KCW", mod="B", name="Kansas"))
+        self.assertFalse(hit("tgif", tg="31665"))
+        self.assertFalse(hit("tgif", tg="90500", tgname="9050"))
+        self.assertFalse(hit("tgif", tg="1", name="Joe East Coast"))
+        self.assertFalse(hit("brandmeister", tg="9050", tgname="East Coast Reflector"))
+        self.assertFalse(hit("gone", tg="9050"))
+        self.assertEqual(lh.filter_nets(s), {"tgif", "brandmeister", "ysf", "m17"})
+        self.on(("9050", "tgif"), on=False)
+        self.assertFalse(hit("tgif", tg="9050"))
+        self.assertIsNone(lh.filter_nets(s))
+
+    def test_only_its_networks_are_read_for_overview_and_active_now(self):
+        s = self.on(("9050", "tgif"))
+        for view in (None, ("act", ())):
+            self.assertEqual(lh.view_demand(s, [view]), {"tgif"})
+        self.assertEqual(lh.view_demand(s, [("favs", ())]), {"tgif", "brandmeister", "ysf"})
+        self.assertEqual(lh.view_demand(s, [("nets", ("ysf",)), None]), {"tgif", "ysf"})
+        self.assertEqual(lh.view_demand(s, [("none", ())]), set())
+        hub = lh.Hub()
+        hub.settings = s
+        hub.drop_client(hub.add_client(None))
+        self.assertEqual(set(hub.lately), {"tgif"})
+
+    def test_brandmeister_sends_the_listed_talkgroups_too(self):
+        rooms = lambda: lh.SocketIOFeed("brandmeister", lh.CALLERS.feed("brandmeister", lh.HUB.settings["networks"]["brandmeister"], True)).rooms()
+        lh.HUB.settings = self.on(("3172", "brandmeister"), ("northeast", "brandmeister"), ("9050", "tgif"))
+        with unittest.mock.patch.dict(lh.HUB.tgnames, {"brandmeister": {"3172": "Northeast US", "31720": "NorthEast Net", "91": "World"}}):
+            self.assertEqual(rooms(), ["dst_3100", "dst_3172", "dst_31720"])
+            nd = lh.HUB.settings["networks"]["brandmeister"]
+            self.assertIs(lh.CALLERS.feed("brandmeister", nd, False), nd)
+            self.on(("3172", "brandmeister"), on=False)
+            self.assertEqual(rooms(), ["dst_3100"])
+
+    def test_calls_on_the_list_reach_active_now(self):
+        hub = lh.Hub()
+        hub.settings = self.on(("9050", "tgif"))
+        q = hub.add_client(None)
+        row = lambda k, tg, **more: dict({"k": k, "t": int(time.time()), "call": "K8" + k.upper(), "tg": tg, "live": True}, **more)
+        with unittest.mock.patch.object(lh, "HUB", hub):
+            hub.ingest("tgif", row("aa", "9050"))
+            hub.ingest("tgif", row("bb", "31665"))
+            hub.ingest("tgif", row("cc", "777"))
+        got = []
+        while not q.empty():
+            got.append(json.loads(q.get()))
+        self.assertEqual([(m["e"], m["r"]["call"], m.get("m")) for m in got],
+                         [("air", "K8AA", None), ("fd", "K8AA", 1), ("add", "K8BB", None), ("fd", "K8BB", None)])
+        snap = hub.snapshot()
+        self.assertEqual({x["r"]["call"]: x.get("m") for x in snap["feed"]}, {"K8AA": 1, "K8BB": None})
+        self.assertEqual([r["call"] for r in snap["nets"]["tgif"]["rows"]], ["K8BB"])
+        off = json.loads(json.dumps(self.s))
+        off["filter"]["on"] = False
+        hub.forget(off)
+        self.assertEqual([x["r"]["call"] for x in hub.active.list()], ["K8BB"])
+
+    def test_the_favorites_on_the_list_are_marked(self):
+        items = lh.net_fav_items(self.on(("east coast", "*ysf"), ("3100", "brandmeister")))
+        self.assertEqual({it["num"] for it in items if it.get("m")}, {"44444", "3100"})
+        self.assertFalse(any("m" in it for it in lh.net_fav_items(self.on(("3100", "brandmeister"), on=False))))
+
+    def test_the_switch(self):
+        lh.HUB.settings = self.on(("9050", "tgif"), on=False)
+        saved = []
+        with unittest.mock.patch.multiple(lh, write_settings=lambda s: bool(saved.append(s["filter"]["on"])) or True, start_feeds=lambda: None,
+                                          nc_fill=lambda s: False):
+            for on, code in ((True, 200), (False, 200), (None, 400), ("yes", 400)):
+                h = unittest.mock.Mock()
+                lh.Handler.post_filter(h, {} if on is None else {"on": on})
+                self.assertEqual(h._json.call_args[0][0], code, on)
+            self.assertEqual(saved, [True, False])
+            self.assertEqual(lh.HUB.settings["filter"]["lines"], [{"text": "9050", "net": "tgif"}])
+            lh.HUB.settings = self.on()
+            lh.Handler.post_filter(h, {"on": True})
+            self.assertEqual(h._json.call_args[0], (400, {"ok": False, "error": "The filter list is empty. Add a line in Settings."}))
+        self.assertEqual(lh.POST_ROUTES["/api/filter"], ("auth", "post_filter"))
 
 
 class LocalCallers(unittest.TestCase):

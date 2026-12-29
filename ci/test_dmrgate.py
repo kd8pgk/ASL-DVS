@@ -11,6 +11,7 @@ import json
 import os
 import pwd
 import re
+import select
 import shutil
 import signal
 import socket
@@ -798,29 +799,100 @@ class NodeController(Base):
         self.m.node_sync()
         self.assertEqual([row[0::2] for row in self.nets()][1:], [("My TGIF", "new-word", True), ("DMR+", "passw0rd", False)])
 
-    def test_two_brandmeister_networks_do_not_take_turns(self):
+    def test_two_brandmeister_networks_are_one(self):
         self.conf(("TGIF|tgif-word", "BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word"))
         self.m.node_sync()
         self.assertEqual([row[:4] + row[5:] for row in self.nets() if row[0].startswith("B")], [
-            ("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, "BM USA"),
-            ("BM UK", "2341.master.brandmeister.network:62031", "uk-word", 0, "BM UK")])
+            ("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, "BM USA")])
         self.assertFalse(self.m.node_sync(force=True))
 
-    def test_two_networks_on_one_server_are_both_taken_over(self):
+    TWO = (("TGIF|tgif-word|tgif.network:62031|\n", "BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|word-2|tgif.network:62031|\n"),
+           ("[DMR_DMRPLUS]", "[DMR_TGIF_2]\nECR|9050\nMothership again|31665\n[DMR_BM_UK]\nUK calling|235\n[DMR_DMRPLUS]"))
+
+    def test_a_second_network_on_a_server_is_not_added(self):
         self.net("BrandMeister", password=WORD)
-        two = ("BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|tgif-word|tgif.network:62031|\n")
-        self.conf(("TGIF|tgif-word|tgif.network:62031|\n", two), ("[DMR_DMRPLUS]", "[DMR_TGIF_2]\nECR|9050\n[DMR_BM_UK]\nUK calling|235\n[DMR_DMRPLUS]"))
+        self.conf(*self.TWO)
         self.m.node_sync()
-        self.assertEqual([(row[0], row[3], row[4]) for row in self.nets()], [("BrandMeister", 0, True), ("TGIF", 5, True), ("BM UK", 0, True), ("TGIF 2", 5, True), ("DMR+", 8, False)])
+        self.assertEqual([(row[0], row[2], row[3], row[4]) for row in self.nets()], [("BrandMeister", WORD, 0, True), ("TGIF", "tgif-word", 5, True), ("DMR+", "passw0rd", 8, False)])
         self.assertFalse(self.m.node_sync(force=True))
-        self.m.load_conf({"node": True})
-        self.assertEqual([(f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]],
-                         [("3148", "BrandMeister"), ("31665", "TGIF"), ("235", "BM UK"), ("9050", "TGIF 2")])
-        text = read(self.path("asl_dvs.conf"))
-        write(self.path("asl_dvs.conf"), text.replace("tgif.network", "prime.tgif.network"))
+        self.assertEqual(self.m.load_conf({"node": True}), (200, "Added 4 favorites and 0 networks. BM UK is the same network as BrandMeister, so its talkgroups are under BrandMeister. "
+                                                                 "TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here. 1 was listed twice. Left out 1 for other modes."))
+        self.assertEqual([(f["label"], f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]],
+                         [("Texas", "3148", "BrandMeister"), ("UK calling", "235", "BrandMeister"), ("Mothership", "31665", "TGIF"), ("ECR", "9050", "TGIF")])
+        self.assertEqual(len(self.nets()), 3)
+        write(self.path("asl_dvs.conf"), read(self.path("asl_dvs.conf")).replace("tgif.network", "prime.tgif.network"))
         self.assertTrue(self.m.node_sync(force=True))
-        self.assertEqual([row[:4] for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "prime.tgif.network:62031", "tgif-word", 5), ("TGIF 2", "prime.tgif.network:62031", "tgif-word", 5)])
+        self.assertEqual([row[:4] for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "prime.tgif.network:62031", "tgif-word", 5)])
         self.assertFalse(self.m.node_sync(force=True))
+
+    def test_the_first_is_on_when_only_the_second_has_talkgroups(self):
+        self.net("TGIF", "remove")
+        self.conf(*self.TWO, ("[DMR_TGIF]\nMothership|31665\n", ""))
+        self.m.load_conf({"node": True})
+        self.assertEqual([row for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "tgif.network:62031", "tgif-word", 5, True, "TGIF")])
+        self.assertEqual([f["num"] for f in self.m.load_settings()["favs"] if f["net"] == "TGIF"], ["9050", "31665"])
+
+    def test_a_removed_or_forgotten_network_does_not_return_as_its_twin(self):
+        self.conf(*self.TWO)
+        self.m.node_sync()
+        self.net("TGIF", "remove")
+        self.net("BrandMeister", "forget")
+        self.assertFalse(self.m.node_sync(force=True))
+        self.assertEqual([row[0::2] for row in self.nets()], [("BrandMeister", "", True), ("DMR+", "passw0rd", False)])
+
+    def test_a_network_renamed_there_keeps_following(self):
+        self.conf(*self.TWO)
+        self.m.node_sync()
+        self.conf(*self.TWO, ("TGIF|tgif-word", "TGIF Main|newer-word"), ("[DMR_TGIF]", "[DMR_TGIF_MAIN]"))
+        self.assertTrue(self.m.node_sync())
+        self.assertEqual([row for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "tgif.network:62031", "newer-word", 5, True, "TGIF Main")])
+        self.assertFalse(self.m.node_sync(force=True))
+
+    def older_cards(self, **more):
+        nets = [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "prefix": 0},
+                {"name": "TGIF", "address": "tgif.network:62031", "password": "", "prefix": 5, "on": False},
+                {"name": "System X", "address": "sysx.example.com:62031", "password": "passw0rd", "prefix": 8},
+                {"name": "TGIF 2", "address": "tgif.network:62031", "password": "word-2", "prefix": 5, "node": "TGIF 2"},
+                {"name": "System Y", "address": "sysx.example.com:62031", "password": "passw0rd", "prefix": 8}, self.bridges(True)[0]]
+        favs = [("Mothership", "31665", "TGIF"), ("One", "101", "TGIF"), ("Mine", "31665", "TGIF 2"), ("ECR", "9050", "TGIF 2"), ("Y", "7", "System Y")]
+        write(self.m.CONF_PATH, json.dumps(dict({"radio": GOOD_RADIO, "nets": nets, "favs": [dict(zip(("label", "num", "net"), row)) for row in favs],
+                                                 "tunes": [{"net": "TGIF 2", "tg": "9050", "at": 5}], "open": "TGIF 2"}, **more)))
+        self.m._SETTINGS["now"] = None
+
+    def test_an_import_joins_the_cards_that_are_here(self):
+        self.older_cards()
+        text = "[DMR_SERVERS]\nTGIF|tgif-word|tgif.network:62031|\nTGIF 2|word-2|tgif.network:62031|\n[DMR_TGIF_2]\nLast|3\n[DMR_TGIF]\nNext|2\nOne|101\n"
+        said = self.m.load_conf({"text": text})[1]
+        self.assertEqual(said, "Added 2 favorites and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here.")
+        s = self.m.load_settings()
+        self.assertEqual([(n["name"], n["password"], n["prefix"], n["on"], n["node"]) for n in s["nets"] if not self.m.bridge_of(n)],
+                         [("BrandMeister", WORD, 0, True, ""), ("TGIF", "word-2", 5, True, "TGIF 2"), ("System X", "passw0rd", 8, True, ""), ("System Y", "passw0rd", 8, True, "")])
+        self.assertEqual([(f["label"], f["num"], f["net"]) for f in s["favs"]],
+                         [("Mothership", "31665", "TGIF"), ("One", "101", "TGIF"), ("ECR", "9050", "TGIF"), ("Next", "2", "TGIF"), ("Last", "3", "TGIF"), ("Y", "7", "System Y")])
+        self.assertEqual((s["open"], s["tunes"]), ("TGIF", [{"net": "TGIF", "tg": "9050", "at": 5}]))
+        self.assertEqual((self.m.look(s).tune["tg"], self.m.open_net(s)), ("9050", "TGIF"))
+        self.assertEqual(self.m.load_conf({"text": text})[1], "Added 0 favorites and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 3 were already here.")
+        self.conf(*self.TWO)
+        self.m.node_sync()
+        self.assertEqual([row[0] for row in self.nets()], ["BrandMeister", "TGIF", "System X", "System Y", "DMR+"])
+
+    def test_following_alone_removes_no_card(self):
+        self.older_cards()
+        self.conf(*self.TWO)
+        self.assertTrue(self.m.node_sync())
+        self.assertEqual([(row[0], row[2], row[5]) for row in self.nets() if row[0].startswith("TGIF")], [("TGIF", "tgif-word", "TGIF"), ("TGIF 2", "word-2", "TGIF 2")])
+
+    def test_a_file_without_talkgroups_joins_nothing(self):
+        self.older_cards()
+        with self.assertRaisesRegex(self.m.SettingsError, "no DMR favorites"):
+            self.m.load_conf({"text": "[DMR_SERVERS]\nTGIF|tgif-word|tgif.network:62031|\n"})
+        self.assertEqual(len([n for n in self.m.settings_now()["nets"] if n["name"].startswith("TGIF")]), 2)
+
+    def test_a_full_list_says_what_did_not_fit(self):
+        self.older_cards(favs=[{"label": "x", "num": str(n), "net": ("TGIF", "TGIF 2")[n > 60]} for n in range(1, 120)])
+        text = "[DMR_SERVERS]\nTGIF|tgif-word|tgif.network:62031|\n[DMR_TGIF]\nA|200\nB|201\nC|202\nD|5\n"
+        self.assertEqual(self.m.load_conf({"text": text})[1], "Added 1 favorite and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here. "
+                                                              "Left out 2: the list holds 120 favorites.")
 
     def test_its_talkgroups_are_copied_on_request(self):
         self.conf()
@@ -1235,6 +1307,225 @@ class Radio(Base):
         self.assertEqual(self.calls, [("try-restart", "mmdvmhost.service")])
         with unittest.mock.patch.object(self.m, "_last_port", lambda: self.path("dev", "ttyACM1")):
             self.assertFalse(self.m.keep_port())
+
+
+def link_crc(data):
+    value = 0xFFFF
+    for byte in data:
+        value ^= byte << 8
+        for _ in range(8):
+            value = ((value << 1) ^ 0x1021) & 0xFFFF if value & 0x8000 else (value << 1) & 0xFFFF
+    return bytes((value & 0xFF, value >> 8))
+
+
+FIRMWARE = "proto=1\nview=10\ngit=0123456789abcdef0123\ngit_time=1766966400\nrelease=v1.9.0\nsource=official\nboard=dm1701\nfeatures=DEBUGLINK,HOSTLINK,USB\nuptime_ms=7200000\npreset=full\noff=\n"
+VIEWS = {5: "section=hotspot\nhostlink=idle\nhostlink.left=closed\nhs.starts=4\n",
+         7: "section=features\nbattery=low\nbattery_pct=18\nbattery_mv=7300\ncharging=1\n",
+         21: "section=crash\ncrash.built=1\ncrash.valid=1\ncrash.kind=5\ncrash.uptime_ms=5400000\ncrash.build=aabbccddeeff0011\n",
+         23: "section=reset\nreset.built=1\nreset.cause=watchdog\nreset.why=none\nreset.uptime_ms=5400000\n"}
+
+
+class UsbRadio(threading.Thread):
+    def __init__(self, version=FIRMWARE, views=None, log=("7000000 hotspot closed\n", "7100000 key up\n"), lost=3, noise=b"", answers=True):
+        super().__init__(daemon=True)
+        self.fd, self.port_fd = os.openpty()
+        self.port = os.ttyname(self.port_fd)
+        self.version, self.views, self.log, self.lost, self.noise, self.answers = version, VIEWS if views is None else views, list(log), lost, noise, answers
+        self.asked, self.bad, self.on = [], [], True
+
+    def say(self, command, seq, payload):
+        body = bytes((command, seq)) + len(payload).to_bytes(2, "little") + payload
+        os.write(self.fd, self.noise + b"\xa5\x5a" + body + link_crc(body))
+
+    def reply(self, command, seq, payload):
+        if command == 0x02 and self.version is not None:
+            return b"\0" + self.version.encode()
+        if command == 0x09 and payload[0] in self.views:
+            return b"\0" + (7200000).to_bytes(4, "little") + b"\xff" + self.views[payload[0]].encode()
+        if command == 0x08 and self.log is not None:
+            said, lost = self.log.pop(0) if self.log else "", self.lost
+            self.lost = 0
+            return b"\0" + lost.to_bytes(4, "little") + bytes((bool(self.log),)) + said.encode()
+        return b"\x02" if command == 0x09 else b"\x01"
+
+    def run(self):
+        buf = b""
+        while self.on:
+            if not select.select([self.fd], [], [], 0.05)[0]:
+                continue
+            buf += os.read(self.fd, 4096)
+            while len(buf) >= 8 and len(buf) >= 8 + buf[4]:
+                size = buf[4] + 256 * buf[5]
+                body, tail, head, buf = buf[2:6 + size], buf[6 + size:8 + size], buf[:2], buf[8 + size:]
+                if head != b"\xa5\x5a" or link_crc(body) != tail:
+                    self.bad.append(body)
+                self.asked.append((body[0], body[4:]))
+                if self.answers:
+                    self.say(body[0] | 0x80, body[1], self.reply(body[0], body[1], body[4:]))
+
+    def stop(self):
+        self.on = False
+        self.join(2)
+        os.close(self.fd)
+        os.close(self.port_fd)
+
+
+class RadioReport(Base):
+    def setUp(self):
+        super().setUp()
+        self.kept, self.m.REPORT_PATH = self.m.REPORT_PATH, self.path("report.json")
+        self.m.write_reader()
+
+    def read(self, radio, port=""):
+        radio.start()
+        self.addCleanup(radio.stop)
+        write(self.path("host.ini"), "[Modem]\nUARTPort=%s\n" % (port or radio.port))
+        began = time.monotonic()
+        said = subprocess.run([self.m.REPORT_TOOL, self.path("host.ini"), self.m.REPORT_PATH], capture_output=True, text=True, timeout=20)
+        self.took = time.monotonic() - began
+        self.assertEqual(said.stderr, "")
+        return said.returncode
+
+    def rows(self):
+        return {name: (text, tone) for name, text, tone, _at in self.m.report_rows(self.m.radio_report())}
+
+    def test_the_check_value_of_the_documentation(self):
+        reader = {"__name__": "reader"}
+        exec(compile(self.m.RADIO_READER, "reader", "exec"), reader)
+        self.assertEqual((reader["crc"](b"123456789"), link_crc(b"123456789")), (b"\xb1\x29", b"\xb1\x29"))
+
+    def test_everything_the_radio_can_say(self):
+        radio = UsbRadio()
+        self.assertEqual(self.read(radio), 0)
+        self.assertEqual(radio.bad, [])
+        self.assertEqual(radio.asked, [(2, b""), (9, b"\x05"), (9, b"\x07"), (9, b"\x15"), (9, b"\x17"), (8, b""), (8, b"")])
+        self.assertEqual(self.rows(), {
+            "Firmware build": ("v1.9.0, official build, 0123456789, 2025-12-29", ""),
+            "Battery": ("Low, 18%, 7.3 V, charging", "warn"),
+            "Hotspot last ended": ("Closed by the Pi, for a stop or a restart", ""),
+            "Radio last started": ("Restarted by its watchdog: the firmware had stopped answering", "warn"),
+            "Last crash": ("A hang, 90 minutes after a start, build aabbccddee", ""),
+            "Radio report": ("Read when the hotspot started", "")})
+        at = {name: at for name, _text, _tone, at in self.m.report_rows(self.m.radio_report())}
+        self.assertAlmostEqual(at["Radio report"], time.time(), delta=5)
+        self.assertAlmostEqual(at["Radio last started"], time.time() - 7200, delta=5)
+        log = self.m.report_log(self.m.radio_report())
+        self.assertEqual(log[0], "(3 older lines were lost)")
+        self.assertEqual([line.partition("  ")[2] for line in log[1:]], ["hotspot closed", "key up"])
+        self.assertAlmostEqual(time.mktime(time.strptime(time.strftime("%Y-%m-%d ") + log[2][:8], "%Y-%m-%d %H:%M:%S")) % 86400, (time.time() - 100) % 86400, delta=5)
+
+    def test_only_questions_that_change_nothing_are_in_the_reader(self):
+        self.assertEqual(re.findall(r"^VERSION, LOG, VIEW = (.+)$", self.m.RADIO_READER, re.M), ["0x02, 0x08, 0x09"])
+        self.assertEqual(sorted(set(re.findall(r"\.ask\((\w+)", self.m.RADIO_READER))), ["LOG", "VERSION", "VIEW"])
+
+    def test_a_radio_that_says_nothing_does_not_hold_up_the_hotspot(self):
+        for radio in (UsbRadio(answers=False), UsbRadio(version=None)):
+            self.assertEqual(self.read(radio), 0)
+            self.assertLess(self.took, 3)
+            self.assertEqual({command for command, _payload in radio.asked}, {2})
+            self.assertEqual(self.rows(), {"Radio report": ("The radio gave none when the hotspot started. An older RadioFoundry may not have it", "off")})
+
+    def test_a_radio_that_is_unplugged_while_it_is_asked(self):
+        radio = UsbRadio()
+        radio.reply = lambda command, seq, payload: os.close(radio.fd) or setattr(radio, "on", False)
+        radio.say = lambda command, seq, payload: None
+        radio.stop = lambda: os.close(radio.port_fd)
+        self.assertEqual(self.read(radio), 1)
+        self.assertLess(self.took, 0.9)
+        self.assertIsNone(self.m.radio_report())
+
+    def test_a_radio_that_talks_without_end_is_left(self):
+        radio = UsbRadio(log=["%d line\n" % n for n in range(100000)])
+        radio.reply = lambda command, seq, payload, reply=radio.reply: time.sleep(0.45) or reply(command, seq, payload)
+        self.assertEqual(self.read(radio), 0)
+        self.assertLess(self.took, 6)
+        self.assertIn("Firmware build", self.rows())
+
+    def test_noise_on_the_line_is_passed_over(self):
+        radio = UsbRadio(noise=b"\xe0\x03\x00\xa5\xa5\x5a\x82\x01\x02\x00\x00\x41\x00\x00")
+        self.assertEqual(self.read(radio), 0)
+        self.assertEqual(self.rows()["Battery"], ("Low, 18%, 7.3 V, charging", "warn"))
+
+    def test_a_radio_with_less_to_say(self):
+        self.read(UsbRadio(version="proto=1\ngit=abc\n", views={7: "section=features\nbattery=none\nbattery_pct=0\nbattery_mv=0\n", 23: "section=reset\nreset.cause=software\nreset.why=crash\n"}, log=()))
+        self.assertEqual(self.rows(), {"Firmware build": ("abc", ""), "Radio last started": ("Restarted after a crash", "warn"), "Radio report": ("Read when the hotspot started", "")})
+        self.assertNotIn("warn", {tone for text, tone in self.m.WHY_SAYS.values() if "USB" in text})
+
+    def test_lines_the_radio_gave_before_are_kept(self):
+        self.read(UsbRadio(log=("1000 first\n",), lost=0))
+        self.read(UsbRadio(log=("2000 second\n",), lost=0))
+        self.read(UsbRadio(answers=False))
+        self.assertEqual([line.partition("  ")[2] for line in self.m.report_log(self.m.radio_report())], ["first", "second"])
+        for n in range(4):
+            self.read(UsbRadio(log=["%d %s\n" % (n, "x" * 900)] * 8, lost=0))
+        with open(self.m.REPORT_PATH, encoding="utf-8") as fh:
+            self.assertLess(sum(len(row[3]) for row in json.load(fh)["log"]), 12001)
+
+    def test_no_radio_leaves_the_last_report(self):
+        self.read(UsbRadio())
+        before = self.rows()
+        self.assertEqual(self.read(UsbRadio(), self.path("dev", "gone").replace(self.tmp, "/dev")), 1)
+        self.assertEqual(self.rows(), before)
+
+    def test_a_damaged_report_is_no_report(self):
+        self.assertIsNone(self.m.radio_report())
+        for text in ("", "{", "[]", "{\"mono\": 1}", json.dumps({"mono": "x", "version": "", "views": {}, "log": []}), json.dumps({"mono": 1, "version": "", "views": {}, "log": [[1, 2]]}), " " * 300000,
+                     *('{"mono": %s, "version": "git=1", "views": {}, "log": [[%s, %s, 0, "1 x"]]}' % row for row in (("NaN", "1", "1"), ("Infinity", "1", "1"), ("-5", "1", "1"), ("1e300", "1", "1"), ("1", "NaN", "1"), ("1", "1", "1" + "0" * 400)))):
+            write(self.m.REPORT_PATH, text)
+            self.assertIsNone(self.m.radio_report(), text[:40])
+        self.assertEqual(self.m.report_rows(None), [])
+        write(self.path("other"), json.dumps({"mono": 1, "version": "git=1", "views": {}, "log": []}))
+        os.remove(self.m.REPORT_PATH)
+        os.symlink(self.path("other"), self.m.REPORT_PATH)
+        self.assertIsNone(self.m.radio_report())
+
+    def test_copy_all_and_the_page_log_have_it(self):
+        self.fill()
+        self.installed()
+        self.m._run = lambda cmd, timeout=0: ""
+        self.assertNotIn("DM-1701's own log", self.m.log_view("all"))
+        self.read(UsbRadio())
+        self.m.status_view()
+        self.m.report_told()
+        self.m.report_told()
+        text = self.m.log_view("all")
+        self.assertRegex(text, r"\nBattery: Low, 18%, 7\.3 V, charging, [A-Z][a-z]{2} [0-9]{2} [0-9:]{8}\n")
+        self.assertRegex(text, r"\n== The DM-1701's own log ==\n\(3 older lines were lost\)\n[0-9:]{8}  hotspot closed\n[0-9:]{8}  key up\n")
+        self.assertEqual(text.count("DM-1701: Firmware build: "), 1)
+
+    def test_an_older_install_gets_the_new_service_once(self):
+        self.fill()
+        self.installed()
+        self.m.WATCH.read = lambda args: None
+        unit = self.path("units", "mmdvmhost.service")
+        self.assertFalse(self.m.keep_units())
+        text = self.m.hotspot_units()["mmdvmhost.service"]
+        write(unit, "".join(line for line in text.splitlines(True) if not line.startswith(("ExecStartPre", "RuntimeDirectory"))))
+        os.remove(self.m.REPORT_TOOL)
+        with unittest.mock.patch.object(self.m, "job_now", lambda: {"running": True}):
+            self.assertFalse(self.m.keep_units())
+        with unittest.mock.patch.object(self.m.WATCH, "refresh", lambda limit: {"now": {"way": "in"}}):
+            self.assertFalse(self.m.keep_units())
+        self.assertEqual(self.calls, [])
+        self.assertTrue(self.m.keep_units())
+        self.assertEqual(self.calls, [("daemon-reload",), ("try-restart", "mmdvmhost.service")])
+        with open(unit, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), text)
+        self.assertTrue(os.access(self.m.REPORT_TOOL, os.X_OK))
+        self.assertFalse(self.m.keep_units())
+        self.assertEqual(len(self.calls), 2)
+
+    def test_the_service_reads_the_radio_first_and_starts_without_it(self):
+        text = self.m.hotspot_units()["mmdvmhost.service"]
+        self.assertIn("RuntimeDirectory=dmrgate-radio\nRuntimeDirectoryPreserve=yes\nExecStartPre=-/usr/bin/timeout 10 %s ${CREDENTIALS_DIRECTORY}/MMDVM-Host.ini %s\nExecStart=" % (self.m.REPORT_TOOL, self.m.REPORT_PATH), text)
+        self.assertEqual(self.kept, "/run/dmrgate-radio/report.json")
+        self.assertNotIn("ExecStartPre", self.m.hotspot_units()["dmrgateway.service"])
+        if shutil.which("systemd-analyze"):
+            self.fill()
+            self.installed()
+            path = self.path("units", "mmdvmhost.service")
+            got = subprocess.run(["systemd-analyze", "verify", path], capture_output=True, text=True, timeout=60)
+            self.assertEqual([line for line in (got.stderr + got.stdout).splitlines() if path in line], [])
 
 
 class Units(Base):
@@ -3195,12 +3486,12 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       const field = (what) => page.getByLabel(what, { exact: true });
       await page.click("#tab-gateway");
       out.air = await page.textContent("#air");
-      out.under = await page.evaluate(() => [...document.querySelectorAll("#picks > .card")].every((n) => n.getBoundingClientRect().bottom < document.getElementById("path").getBoundingClientRect().top) && document.getElementById("pend").compareDocumentPosition(document.getElementById("picks")) === 4);
+      out.under = await page.evaluate(() => [...document.querySelectorAll("#picks > .card")].every((n) => n.getBoundingClientRect().bottom < document.getElementById("path").getBoundingClientRect().top) && document.querySelector("#picks > .card").nextElementSibling.id === "notes" && document.getElementById("picks").nextElementSibling.id === "path");
       out.path = await page.$$eval(".stop", (x) => x.map((n) => n.textContent));
       const list = async () => [await page.inputValue("#tnet"), ...await page.$$eval("#favs > :not(.blank)", (x) => x.map((n) => n.className === "fav" ? n.textContent : "(" + n.textContent + ")"))];
       out.lists = [await list()];
       out.favrows = await page.evaluate(() => {
-        const box = document.getElementById("favs"), cards = [...document.querySelectorAll("#picks > *")].map((n) => n.getBoundingClientRect()), rows = [...box.children].map((n) => n.getBoundingClientRect());
+        const box = document.getElementById("favs"), cards = [...document.querySelectorAll("#picks > .card")].map((n) => n.getBoundingClientRect()), rows = [...box.children].map((n) => n.getBoundingClientRect());
         return [rows.length, new Set(rows.map((r) => r.width + "x" + r.height)).size, cards.length, Math.abs(cards[0].width - document.getElementById("air").getBoundingClientRect().width) < 1, box.scrollHeight > box.clientHeight, getComputedStyle(box).overflowY === "scroll"];
       });
       await page.selectOption("#tnet", "TGIF");
@@ -3222,7 +3513,8 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.setViewportSize({ width: size.width, height: await page.evaluate(() => Math.ceil(document.getElementById("tstart").getBoundingClientRect().bottom + scrollY) + 20) });
       await page.evaluate(() => scrollTo(0, 0));
       await said(() => page.click("#tstart"));
-      out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toast"), b = at("tstart"); return [b.top > 0 && b.bottom < innerHeight, t.bottom <= b.top && t.top >= 8, innerHeight - b.bottom < 60]; });
+      await page.waitForTimeout(100);
+      out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toastnote"), b = at("tstart"); return [t.top >= 0 && t.bottom <= innerHeight, t.top >= at("favs").bottom, b.bottom <= t.top]; });
       await page.setViewportSize(size);
       out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); const row = ["tstart", "toff", "txoff"].map(at), net = at("tnet"), end = at("tsave"); return [row.every((b) => b.top >= net.bottom && b.top - net.bottom < 12 && b.bottom <= at("favs").top), row[0].right < row[1].left && row[1].right < row[2].left, Math.abs(row[0].left - net.left) < 1 && Math.abs(row[2].right - end.right) < 1]; });
       const off = (is) => page.waitForFunction((want) => document.getElementById("toff").disabled === want, is);
@@ -3668,7 +3960,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   for (const [width, height] of [[390, 844], [360, 640], [320, 480], [844, 390], [667, 375], [1024, 700]]) {
     await phone.setViewportSize({ width, height });
     const pwr = phone.locator("#p-gateway [data-pwr]");
-    await pwr.locator("button").last().scrollIntoViewIfNeeded();
+    await pwr.evaluate((n) => n.scrollIntoView({ block: "end" }));
     if (await phone.evaluate(() => { const at = (q) => document.querySelector(q).getBoundingClientRect(), a = at("#p-gateway [data-pwr]"), nav = at("nav"); return a.bottom > nav.top + 1 || ["#air", "#picks", "#pend"].map(at).some((n) => n.height && a.top < n.bottom - 1 && a.bottom > n.top + 1 && a.left < n.right - 1 && a.right > n.left + 1); })) out.phone.over.push([width, height]);
     if (input.shots) await phone.screenshot({ path: input.shots + "/pwrphone-" + width + ".png" });
   }
@@ -4561,7 +4853,8 @@ class Ysf(Rooms):
         self.assertIn("\nPartOf=dmrgate-ysf.service\n", units["dmrgate-dmr2ysf.service"])
         self.assertNotIn("PartOf", units["dmrgate-ysf.service"])
         self.assertIn("\nLoadCredential=ysf_rooms.json:%s\nRuntimeDirectory=dmrgate-ysf\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/ysf_rooms.json /run/dmrgate-ysf/rooms.json\nExecStart=" % self.m.YSF.json, units["dmrgate-ysf.service"])
-        self.assertNotIn("ExecStartPre", units["dmrgate-dmr2ysf.service"] + "".join(self.m.hotspot_units().values()))
+        self.assertNotIn("ExecStartPre", units["dmrgate-dmr2ysf.service"] + self.m.hotspot_units()["dmrgateway.service"])
+        self.assertEqual(self.m.hotspot_units()["mmdvmhost.service"].count("ExecStartPre"), 1)
         self.assertFalse(set(units) & set(self.m.DVS_UNITS))
         self.assertEqual(len({self.m.HOST_UDP, self.m.GATE_UDP, *[getattr(bridge, port) for bridge in self.m.BRIDGES for port in ("udp", "back", "link", "gate", "out")]}), 22)
         if shutil.which("systemd-analyze"):
@@ -5167,6 +5460,157 @@ class P25(Rooms):
         self.assertIn("\nVoiceLevel=9\n", self.m.ini_text("DMR2NXDN.ini", self.m.load_settings(), None))
         self.m._systemctl = lambda *args, timeout=0: done(1, err="no such unit")
         self.assertEqual(level(3)[0], 500)
+
+
+REPORT_JS = r"""
+const fs = require("fs"), input = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }), out = { errors: [], wide: {} };
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  const names = ["Firmware build", "Battery", "Hotspot last ended", "Radio last started", "Last crash", "Radio report"];
+  const read = () => page.evaluate((names) => [[...document.querySelectorAll("#facts > div")].map((d) => [d.querySelector("dt").textContent, d.querySelector("dd").textContent, d.querySelector("dd").className]).filter((x) => names.includes(x[0])), document.querySelector("#dmhint").textContent], names);
+  await page.goto(input.url);
+  await page.waitForSelector("#favs .fav");
+  await page.click("#tab-edit");
+  await page.click("[data-fold=dmbody]");
+  await page.waitForFunction(() => document.querySelectorAll("#facts > div").length > 3);
+  out.none = await read();
+  fs.writeFileSync(input.path, input.full);
+  await page.waitForFunction(() => /Battery/.test(document.querySelector("#facts").textContent));
+  out.full = await read();
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
+  await page.click("#dmcopy");
+  await page.waitForFunction(() => window.copied);
+  out.copied = await page.evaluate(() => window.copied);
+  for (const w of [1280, 390, 320]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    out.wide[w] = await page.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, document.querySelector("#facts").scrollWidth - document.querySelector("#facts").clientWidth));
+    if (input.shots) await (await page.$("section:has(#dmhead)")).screenshot({ path: input.shots + "/report" + w + ".png" });
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+NOTES_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], under: {}, seen: {}, after: {}, other: {} };
+  const app = "Mozilla/5.0 (Linux; Android 15) GatewayApp/0.1.0";
+  const sizes = [[1280, 900], [1280, 640], [390, 844], [320, 300], [390, 844, app], [360, 640, app], [844, 390, app]];
+  const one = async ([width, height, userAgent]) => {
+    const name = width + "x" + height + (userAgent ? " app" : "");
+    const page = await (await browser.newContext({ viewport: { width, height }, ...(userAgent ? { userAgent } : {}) })).newPage();
+    page.setDefaultTimeout(9000);
+    page.on("pageerror", (e) => out.errors.push(name + ": " + e));
+    let words = "The first notice.", down = false;
+    await page.route("**/api/status", async (r) => {
+      if (down) return r.fulfill({ status: 500, json: { ok: false, message: "The gateway did not answer." } });
+      const d = await (await r.fetch()).json();
+      d.next = words; d.onpath = false; d.tune.dial = { net: "TGIF", tg: "31665", name: "" }; d.tune.keyed = { on: "TG 5031665", at: d.time }; d.tune.silent = false;
+      return r.fulfill({ json: d });
+    });
+    await page.goto(input.url);
+    await page.waitForSelector("#notes #next:not([hidden])");
+    await page.waitForSelector("#notes #pend:not([hidden])");
+    const top = () => page.evaluate(() => document.querySelector("#favs").getBoundingClientRect().top + (document.scrollingElement.scrollTop || document.querySelector("#p-gateway").scrollTop));
+    const where = () => page.evaluate(() => {
+      const list = document.querySelector("#favs").closest(".card").getBoundingClientRect(), notes = [...document.querySelectorAll("#notes .note:not([hidden])")];
+      return [notes.map((n) => n.firstElementChild.id), notes.every((n) => n.getBoundingClientRect().top >= list.bottom), notes.every((n) => { const b = n.querySelector("button").getBoundingClientRect(), r = n.getBoundingClientRect(); return b.width > 20 && b.right <= r.right && b.left >= r.left && n.scrollWidth <= n.clientWidth; }), document.documentElement.scrollWidth - innerWidth];
+    });
+    const first = await top();
+    await page.click("#tform button[type=submit]");
+    await page.waitForSelector("#notes #toast:not([hidden])");
+    await page.waitForTimeout(100);
+    out.under[name] = await where();
+    out.seen[name] = await page.evaluate(() => { const r = document.querySelector("#toastnote").getBoundingClientRect(), nav = document.querySelector("nav").getBoundingClientRect(), end = nav.top > 100 && document.documentElement.classList.contains("phone") ? nav.top : innerHeight; return r.top >= 0 && r.bottom <= end + 1; });
+    const same = Math.abs(await top() - first) < 1;
+    if (input.shots) await page.screenshot({ path: input.shots + "/notes-" + name.replace(" ", "-") + ".png" });
+    await page.click("#toastnote button");
+    await page.click("#nextnote #next");
+    const asked = page.waitForResponse("**/api/status"); await asked; await page.waitForResponse("**/api/status"); await page.waitForTimeout(150);
+    const left = (await where())[0];
+    await page.focus("#pendnote button");
+    await page.keyboard.press("Enter");
+    const none = [await page.isHidden("#notes"), await page.evaluate(() => document.activeElement.id)];
+    words = "Another notice.";
+    await page.waitForSelector("#notes #next:not([hidden])");
+    const again = await page.textContent("#next");
+    await page.click("#nextnote button");
+    down = true;
+    await page.waitForFunction(() => /Trying again/.test(document.querySelector("#next").textContent) && !document.querySelector("#nextnote").hidden);
+    await page.click("#nextnote button");
+    down = false;
+    await page.waitForFunction(() => document.querySelector("#next").textContent === "Another notice.");
+    out.after[name] = [same, left, none, again, (await where())[0]];
+    await page.click("#tab-edit");
+    await page.waitForSelector("#next:not([hidden])");
+    out.other[name] = await page.evaluate(() => { const n = document.querySelector("#nextnote"), nav = document.querySelector("nav"); return [n.nextElementSibling === nav, getComputedStyle(n.querySelector("button")).display, !!document.querySelector("#notes #toast")]; });
+    await page.click("#tab-gateway");
+    await page.waitForResponse("**/api/status"); await page.waitForTimeout(150);
+    out.after[name].push((await where())[0]);
+    await page.context().close();
+  };
+  await Promise.all([1, 2, 3].map(async () => { while (sizes.length) await one(sizes.shift()); }));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+JOIN_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], wide: {} };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  let hold = false, old = null;
+  await page.route("**/api/status", async (r) => { if (!hold || !old) old = await (await r.fetch()).json(); await r.fulfill({ json: old }); });
+  await page.goto(input.url);
+  await page.waitForSelector("#favs .fav");
+  const cards = () => page.$$eval("#nets [id^=eds-TGS-]:not([id$=-name])", (x) => x.filter((n) => /TGIF/.test(n.id)).map((n) => [n.id.slice(8), n.querySelectorAll(".slot").length, n.querySelectorAll(".slot:not(.blank)").length]));
+  const pick = () => page.evaluate(() => [document.querySelector("#tnet").value, [...document.querySelector("#tnet").options].map((o) => o.value).filter((v) => /TGIF/.test(v)), document.querySelectorAll("#favs .fav:not(.blank)").length]);
+  out.before = [await cards(), await pick()];
+  await page.click("#tab-edit");
+  await page.click("[data-fold=eds-TGS-TGIF]");
+  await page.click("[data-fold='eds-TGS-TGIF 2']");
+  await page.click("[data-net='TGIF 2']");
+  out.open = await page.isVisible("#nform");
+  await page.click("[data-fold=cpbody]");
+  hold = true;
+  await page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from(input.text) });
+  await page.waitForFunction(() => !document.getElementById("eds-TGS-TGIF 2"));
+  out.after = [await cards(), await page.isVisible("#nform"), await page.isDisabled("#esave")];
+  out.said = await page.$$eval(".toast, #toast", (x) => x.map((n) => n.textContent).join(" "));
+  out.rows = await page.$$eval("#eds-TGS-TGIF .slot", (x) => x.map((n) => n.querySelector("span").textContent + " " + n.querySelector("input.n").value + " " + n.querySelector("input.t").value));
+  if (input.shots) await page.screenshot({ path: input.shots + "/join-edit.png", fullPage: true });
+  for (const width of [1280, 390, 320]) { await page.setViewportSize({ width, height: 800 }); out.wide[width] = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)); }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.click("#tab-gateway");
+  hold = false;
+  await page.waitForSelector("#favs .fav[aria-pressed=true]");
+  out.shown = await pick();
+  out.tuned = await page.$eval("#favs .fav[aria-pressed=true]", (n) => n.textContent);
+  if (input.shots) await page.screenshot({ path: input.shots + "/join-gateway.png" });
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
 
 
 FAVS_JS = r"""
@@ -5816,9 +6260,9 @@ class Page(Web):
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Power"])
-        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off", "Restart Pi", "Shut down"])
+        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off", "OK", "Restart Pi", "Shut down"])
         self.assertEqual(out["plainBack"], ["undefined", ""])
-        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "Restart Pi", "Shut down"]})
+        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "OK", "Restart Pi", "Shut down"]})
         self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
         self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "Text size", "Install", "Credits", "Power"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
@@ -6085,6 +6529,68 @@ class Page(Web):
         if out.get("skip"):
             self.skipTest(out["skip"])
         return out
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_notices_are_under_the_favorites(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.Watch.read = lambda watch, args: None
+        self.m._gh_fetch_impl = lambda url, _limit, head=None: HOST_LIST
+        self.m.save_favs({"favs": [{"num": "9050", "net": "TGIF", "label": "ECR"}, {"num": "31665", "net": "TGIF", "label": ""}]})
+        out = self.browse(NOTES_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(len(out["under"]), 7)
+        for size in out["under"]:
+            self.assertEqual(out["under"][size], [["toast", "next", "pend"], True, True, 0], size)
+            self.assertEqual((size, out["seen"][size]), (size, True))
+            self.assertEqual(out["after"][size], [True, ["pend"], [True, "tab-gateway"], "Another notice.", [], []], size)
+            self.assertEqual(out["other"][size], [True, "none", False], size)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_radio_report_on_its_card(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.plug_in()
+        self.m.Watch.read = lambda watch, args: None
+        self.m._gh_fetch_impl = lambda url, _limit, head=None: HOST_LIST
+        self.m.REPORT_PATH = self.path("report.json")
+        views = {str(section): text for section, text in VIEWS.items()}
+        full = json.dumps({"mono": time.monotonic(), "version": FIRMWARE, "views": views, "log": []})
+        out = self.browse(REPORT_JS, full=full, path=self.m.REPORT_PATH, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual((out["none"][0], out["none"][1]), ([], "The hotspot connection doesn't report battery or temperature. Check those on the radio."))
+        self.assertEqual([row[0] for row in out["full"][0]], ["Firmware build", "Battery", "Hotspot last ended", "Radio last started", "Last crash", "Radio report"])
+        self.assertRegex(out["full"][0][1][1], r"^Low, 18%, 7\.3 V, charging, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{2}:[0-9]{2}")
+        self.assertEqual([row[2] for row in out["full"][0]], ["", "warn", "", "warn", "", ""])
+        self.assertEqual(out["full"][1], "The battery is as it was when the hotspot started. To see it now, look on the radio.")
+        self.assertIn("\nBattery: Low, 18%", out["copied"])
+        self.assertEqual(out["wide"], {"1280": 0, "390": 0, "320": 0})
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_an_import_makes_one_card_of_two(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.net("TGIF 2", was="", address="tgif.network:62031", password="key-of-tgif")
+        self.m.Watch.read = lambda watch, args: None
+        self.m.HOSTS_LEAST = 3
+        self.m._gh_fetch_impl = lambda url, _limit, head=None: HOST_LIST
+        self.m.save_favs({"favs": [{"num": str(100 * n + i), "net": net, "label": "%s %d" % (net, i)} for n, net in ((1, "TGIF"), (2, "TGIF 2")) for i in range(1, 10)]})
+        self.m.tune({"net": "TGIF 2", "tg": "203"})
+        text = "[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\nTGIF 2|x|tgif.network:62031|\n[DMR_TGIF]\nNew 1|110\n[DMR_TGIF_2]\nNew 2|210\nTGIF 1|101\n"
+        out = self.browse(JOIN_JS, text=text, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["before"], [[["TGIF", 10, 9], ["TGIF 2", 10, 9]], ["TGIF 2", ["TGIF", "TGIF 2"], 9]])
+        self.assertTrue(out["open"])
+        self.assertEqual(out["after"], [[["TGIF", 20, 20]], False, True])
+        self.assertEqual(out["shown"], ["TGIF", ["TGIF"], 20])
+        self.assertIn("Added 2 favorites and 0 networks. TGIF 2 is the same network as TGIF, so its talkgroups are under TGIF. 1 was already here.", out["said"])
+        self.assertEqual(out["rows"], ["%d %s" % (i + 1, row) for i, row in enumerate(
+            ["TGIF %d %d" % (i, 100 + i) for i in range(1, 10)] + ["TGIF 2 %d %d" % (i, 200 + i) for i in range(1, 10)] + ["New 1 110", "New 2 210"])])
+        self.assertEqual(out["wide"], {"1280": 0, "390": 0, "320": 0})
+        self.assertIn("TGIF 2 3", out["tuned"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_a_handheld_that_is_not_on_tg_9_is_told(self):
