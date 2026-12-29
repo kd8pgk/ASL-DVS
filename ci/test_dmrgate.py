@@ -8778,7 +8778,7 @@ class RealAll(RealRooms):
     names = ("YSF", "NXDN", "P25", "DSTAR", "M17")
 
     def test_from_ysf_to_nxdn_to_p25_to_m17_to_d_star_and_back(self):
-        ysf, nxdn, p25, m17, dstar = every = self.rooms[0::2]
+        ysf, nxdn, p25, m17, dstar = every = self.rooms[:10:2]
         for net, tg, name, room, other, left in (("DMR2YSF", "52", "GB-Echo", ysf, "NXDN", None), ("DMR2NXDN", "22022", "PA Parrot", nxdn, "YSF", ysf), ("DMR2P25", "22022", "US-PA Parrot", p25, "NXDN", nxdn), ("DMR2M17", "440484", "M17-M17 C", m17, "P25", p25), ("DMR2DSTAR", "10312", "XRF012 A", dstar, "M17", m17), ("DMR2YSF", "52", "GB-Echo", ysf, "DSTAR", dstar)):
             for one in every:
                 one.gone = 0
