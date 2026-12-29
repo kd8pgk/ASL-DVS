@@ -1,0 +1,781 @@
+diff --git a/DMR2M17/Conf.cpp b/DMR2M17/Conf.cpp
+index 730723c..e9d6e1d 100644
+--- a/DMR2M17/Conf.cpp
++++ b/DMR2M17/Conf.cpp
+@@ -46,6 +46,7 @@ m_dmrRptPort(0U),
+ m_dmrLocalAddress(),
+ m_dmrLocalPort(0U),
+ m_dmrDebug(false),
++m_voiceLevel(0U),
+ m_m17DstId(0U),
+ m_m17DstName(),
+ m_m17DstAddress(),
+@@ -111,7 +112,6 @@ bool CConf::read()
+       value[len - 1U] = '\0';
+       value++;
+     }
+-	::fprintf(stderr, "CConf key:val:section == %s:%s:%d\n", key, value, section);
+ 	if (section == SECTION_M17_NETWORK) {
+ 		if (::strcmp(key, "Callsign") == 0)
+ 			m_callsign = value;
+@@ -144,6 +144,8 @@ bool CConf::read()
+ 			m_dmrLocalPort = (unsigned int)::atoi(value);
+ 		else if (::strcmp(key, "Debug") == 0)
+ 			m_dmrDebug = ::atoi(value) == 1;
++		else if (::strcmp(key, "VoiceLevel") == 0)
++			m_voiceLevel = (unsigned int)::atoi(value);
+ 	} else if (section == SECTION_DMRID_LOOKUP) {
+ 		if (::strcmp(key, "File") == 0)
+ 			m_dmrIdLookupFile = value;
+@@ -236,6 +238,11 @@ unsigned int CConf::getDMRLocalPort() const
+ 	return m_dmrLocalPort;
+ }
+ 
++unsigned int CConf::getVoiceLevel() const
++{
++	return m_voiceLevel;
++}
++
+ bool CConf::getDMRDebug() const
+ {
+ 	return m_dmrDebug;
+diff --git a/DMR2M17/Conf.h b/DMR2M17/Conf.h
+index d68ae18..1daf313 100644
+--- a/DMR2M17/Conf.h
++++ b/DMR2M17/Conf.h
+@@ -51,6 +51,7 @@ public:
+   std::string  getDMRLocalAddress() const;
+   unsigned int getDMRLocalPort() const;
+   bool         getDMRDebug() const;
++  unsigned int getVoiceLevel() const;
+ 
+   // The DMR Id section
+   std::string  getDMRIdLookupFile() const;
+@@ -73,6 +74,7 @@ private:
+   std::string  m_dmrLocalAddress;
+   unsigned int m_dmrLocalPort;
+   bool         m_dmrDebug;
++  unsigned int m_voiceLevel;
+   
+   unsigned int m_m17DstId;
+   std::string  m_m17DstName;
+diff --git a/DMR2M17/DMR2M17.cpp b/DMR2M17/DMR2M17.cpp
+index 78b1fd2..6b55771 100644
+--- a/DMR2M17/DMR2M17.cpp
++++ b/DMR2M17/DMR2M17.cpp
+@@ -43,6 +43,7 @@ const char* HEADER4 = "Copyright(C) 2018 by AD8DP, CA6JAU, G4KLX and others";
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <ctime>
+ #include <clocale>
+ #include <cctype>
+ 
+@@ -96,6 +97,58 @@ void decode_callsign(uint8_t *callsign)
+ 	}
+ }
+ 
++static const std::string ROOM_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
++
++static std::string roomOf(unsigned int id)
++{
++	if (id == 4000U)
++		return "UNLINK";
++	if (id == 1U)
++		return "ECHO";
++	if (id < 10000U || id > 1223055U)
++		return "";
++
++	id -= 10000U;
++	return std::string("M17-") + ROOM_CHARS[id / 33696U] + ROOM_CHARS[id / 936U % 36U] + ROOM_CHARS[id / 26U % 36U] + ' ' + ROOM_CHARS[id % 26U];
++}
++
++static unsigned int numberOf(const std::string& name)
++{
++	if (name == "ECHO")
++		return 1U;
++	if (name.size() != 9U || name.compare(0U, 4U, "M17-") != 0 || name[8U] < 'A' || name[8U] > 'Z')
++		return 0U;
++
++	unsigned int id = 0U;
++	for (unsigned int i = 4U; i < 7U; i++) {
++		size_t at = ROOM_CHARS.find(name[i]);
++		if (at == std::string::npos)
++			return 0U;
++		id = id * 36U + at;
++	}
++	return 10000U + id * 26U + (name[8U] - 'A');
++}
++
++static std::string nameOf(const unsigned char* data)
++{
++	uint8_t cs[10U];
++	::memset(cs, 0, 10U);
++	::memcpy(cs, data, 6U);
++	decode_callsign(cs);
++	return std::string((char*)cs);
++}
++
++static unsigned int crc17(const unsigned char* in, unsigned int length)
++{
++	unsigned int crc = 0xFFFFU;
++	for (unsigned int i = 0U; i < length; i++) {
++		crc ^= in[i] << 8;
++		for (unsigned int n = 0U; n < 8U; n++)
++			crc = ((crc << 1) ^ ((crc & 0x8000U) ? 0x5935U : 0U)) & 0xFFFFU;
++	}
++	return crc;
++}
++
+ int main(int argc, char** argv)
+ {
+ 	const char* iniFile = DEFAULT_INI_FILE;
+@@ -252,8 +305,7 @@ int CDMR2M17::run()
+ 	LogInfo(HEADER4);
+ 	
+ 	m_callsign = m_conf.getCallsign();
+-	m_m17Ref = m_conf.getM17DstName();
+-	char module = m_m17Ref.c_str()[m_m17Ref.find(' ')+1];
++	::srand(::time(NULL));
+ 
+ 	std::string m17_dstAddress   = m_conf.getM17DstAddress();
+ 	unsigned int m17_dstPort     = m_conf.getM17DstPort();
+@@ -261,7 +313,7 @@ int CDMR2M17::run()
+ 	unsigned int m17_localPort   = m_conf.getM17LocalPort();
+ 	bool m17_debug               = m_conf.getM17NetworkDebug();
+ 	
+-	m_conv.setM17GainAdjDb(m_conf.getM17GainAdjDb());
++	MBEVocoder::setLevel(m_conf.getVoiceLevel());
+ 	
+ 	uint16_t streamid = 0;
+ 	unsigned char m17_src[10];
+@@ -312,7 +364,14 @@ int CDMR2M17::run()
+ 
+ 	m_dmrflco = FLCO_GROUP;
+ 
+-	CTimer networkWatchdog(100U, 0U, 1500U);
++	CTimer networkWatchdog(1000U, 0U, 1500U);
++	CTimer callWatchdog(1000U, 0U, 500U);
++	bool netCall = false;
++	bool quietCall = false;
++	unsigned int netStream = 0U;
++	unsigned int rfSrc = 0U;
++	unsigned int rfDst = 0U;
++	m_dmrDst = 9U;
+ 	CTimer pollTimer(1000U, 8U);
+ 	CStopWatch stopWatch;
+ 	CStopWatch m17Watch;
+@@ -325,11 +384,9 @@ int CDMR2M17::run()
+ 	m17PingWatch.start();
+ 	dmrWatch.start();
+ 
+-	unsigned short m17_cnt = 0;
++	unsigned int m17_cnt = 0U;
+ 	unsigned char dmr_cnt = 0;
+ 	
+-	m_m17Network->writeLink(module);
+-	
+ 	LogMessage("Starting DMR2M17-%s", VERSION);
+ 
+ 	for (; m_killed == 0;) {
+@@ -339,6 +396,91 @@ int CDMR2M17::run()
+ 		CDMRData tx_dmrdata;
+ 		unsigned int ms = stopWatch.elapsed();
+ 		
++		if (m17Watch.elapsed() > M17_FRAME_PER) {
++			unsigned int m17FrameType = m_conv.getM17(m_m17Frame);
++
++			if (m17FrameType != TAG_NODATA) {
++				if (m17FrameType == TAG_HEADER) {
++					m17_cnt = 0U;
++					streamid = static_cast<uint16_t>((::rand() & 0xFFFF));
++					::memset(m17_dst, 0, 10U);
++					::memcpy(m17_dst, m_m17Ref.c_str(), m_m17Ref.size());
++					encode_callsign(m17_dst);
++				}
++				unsigned int number = (m17_cnt & 0x7FFFU) | (m17FrameType == TAG_EOT ? 0x8000U : 0U);
++				::memcpy(buffer, "M17 ", 4U);
++				::memcpy(buffer + 4U, &streamid, 2U);
++				::memcpy(buffer + 6U, m17_dst, 6U);
++				::memcpy(buffer + 12U, m17_src, 6U);
++				buffer[19U] = 0x05U;
++				buffer[34U] = number >> 8;
++				buffer[35U] = number & 0xFFU;
++				::memcpy(buffer + 36U, m_m17Frame, 16U);
++				unsigned int crc = crc17(buffer, 52U);
++				buffer[52U] = crc >> 8;
++				buffer[53U] = crc & 0xFFU;
++				m_m17Network->writeData(buffer, 54U);
++				m17_cnt++;
++				m17Watch.start();
++			}
++		}
++
++		while (m_m17Network->readData(m_m17Frame, 54U) > 0U) {
++			if (::memcmp(m_m17Frame, "M17 ", 4U) != 0)
++				continue;
++
++			unsigned int stream = (m_m17Frame[4U] << 8) | m_m17Frame[5U];
++			bool last = (m_m17Frame[34U] & 0x80U) != 0U;
++			if (netCall && stream != netStream) {
++				LogMessage("M17 call replaced, %.1f seconds", float(m_m17Frames) / 25.0F);
++				m_conv.putM17EOT();
++				netCall = false;
++			}
++			if (!netCall && last)
++				continue;
++			if (!netCall) {
++				std::string caller = nameOf(m_m17Frame + 12U);
++				unsigned int room = numberOf(nameOf(m_m17Frame + 6U));
++				unsigned int id = m_dmrlookup->findID(caller.substr(0U, caller.find_first_of(" -/.")));
++				if (room != 0U)
++					m_dmrDst = room;
++				m_dmrSrc = id != 0U ? id : m_dmrDst;
++				LogMessage("Received M17 audio: Src: %s (%u) Dst: %u", caller.c_str(), m_dmrSrc, m_dmrDst);
++				netCall = true;
++				netStream = stream;
++				m_m17Frames = 0U;
++				m_conv.putM17Header();
++			}
++			callWatchdog.start();
++			m_m17Frames++;
++			m_conv.putM17(m_m17Frame);
++			if (last) {
++				LogMessage("M17 received end of voice transmission, %.1f seconds", float(m_m17Frames) / 25.0F);
++				m_conv.putM17EOT();
++				netCall = false;
++				callWatchdog.stop();
++			}
++		}
++
++		callWatchdog.clock(ms);
++		if (callWatchdog.isRunning() && callWatchdog.hasExpired()) {
++			LogMessage("M17 call broke off, %.1f seconds", float(m_m17Frames) / 25.0F);
++			callWatchdog.stop();
++			netCall = false;
++			m_conv.putM17EOT();
++		}
++
++		networkWatchdog.clock(ms);
++		if (networkWatchdog.isRunning() && networkWatchdog.hasExpired()) {
++			LogMessage("DMR call broke off, %.1f seconds", float(m_dmrFrames) / 16.667F);
++			networkWatchdog.stop();
++			if (m_dmrinfo)
++				m_conv.putDMREOT();
++			m_dmrFrames = 0U;
++			m_dmrinfo = false;
++		}
++
++#if 0
+ 		if(m17PingWatch.elapsed() > M17_PING_TIMEOUT){
+ 			LogMessage("M17 reflector stopped responding, sending CONN...");
+ 			pollTimer.stop();
+@@ -437,6 +579,7 @@ int CDMR2M17::run()
+ 			}
+ 		}
+ 
++#endif
+ 		if (dmrWatch.elapsed() > DMR_FRAME_PER) {
+ 			unsigned int dmrFrameType = m_conv.getDMR(m_dmrFrame);
+ 			if(dmrFrameType == TAG_HEADER) {
+@@ -594,14 +737,22 @@ int CDMR2M17::run()
+ 		}
+ 
+ 		while (m_dmrNetwork->read(tx_dmrdata) > 0U) {
+-			m_dmrSrc = tx_dmrdata.getSrcId();
+-			m_dmrDst = tx_dmrdata.getDstId();
+-			
+-			memset(m17_src, 0, 10);
+-			std::string css = m_dmrlookup->findCS(m_dmrSrc);
+-			memcpy(m17_src, css.c_str(), css.size());
+-			m17_src[css.size()] = ' ';
+-			m17_src[css.size()+1] = 'D';
++			rfSrc = tx_dmrdata.getSrcId();
++			if (tx_dmrdata.getDstId() != rfDst || !m_dmrinfo) {
++				rfDst = tx_dmrdata.getDstId();
++				std::string room = roomOf(rfDst);
++				quietCall = room.empty();
++				if (!quietCall)
++					m_m17Ref = room;
++			}
++			if (quietCall)
++				continue;
++
++			::memset(m17_src, 0, 10U);
++			std::string css = m_dmrlookup->exists(rfSrc) ? m_dmrlookup->findCS(rfSrc) : m_callsign;
++			size_t dash = m_callsign.find('-');
++			css = dash != std::string::npos && css.substr(0U, dash) == m_callsign.substr(0U, dash) ? m_callsign.substr(0U, 9U) : css.substr(0U, 7U) + " D";
++			::memcpy(m17_src, css.c_str(), css.size());
+ 			encode_callsign(m17_src);
+ 			//fprintf(stderr, "M17 Callsign info %s : %s : %d\n", m17_src, css.c_str(), m_dmrSrc);
+ 			
+@@ -621,8 +772,8 @@ int CDMR2M17::run()
+ 				}
+ 
+ 				if((DataType == DT_VOICE_LC_HEADER) && (DataType != m_dmrLastDT)) {
+-					std::string netSrc = m_dmrlookup->findCS(m_dmrSrc);
+-					std::string netDst = (netflco == FLCO_GROUP ? "TG " : "") + m_dmrlookup->findCS(m_dmrDst);
++					std::string netSrc = m_dmrlookup->findCS(rfSrc);
++					std::string netDst = (netflco == FLCO_GROUP ? "TG " : "") + m_dmrlookup->findCS(rfDst);
+ 
+ 					m_conv.putDMRHeader();
+ 					LogMessage("DMR header received from %s to %s", netSrc.c_str(), netDst.c_str());
+@@ -635,6 +786,11 @@ int CDMR2M17::run()
+ 				if(DataType == DT_VOICE_SYNC || DataType == DT_VOICE) {
+ 					unsigned char dmr_frame[50];
+ 					tx_dmrdata.getData(dmr_frame);
++					if (!m_dmrinfo) {
++						LogMessage("DMR late entry from %s to TG %u", m_dmrlookup->findCS(rfSrc).c_str(), rfDst);
++						m_conv.putDMRHeader();
++						m_dmrinfo = true;
++					}
+ 					m_conv.putDMR(dmr_frame);
+ 					m_dmrFrames++;
+ 				}
+@@ -645,8 +801,8 @@ int CDMR2M17::run()
+ 					tx_dmrdata.getData(dmr_frame);
+ 
+ 					if (!m_dmrinfo) {
+-						std::string netSrc = m_dmrlookup->findCS(m_dmrSrc);
+-						std::string netDst = (netflco == FLCO_GROUP ? "TG " : "") + m_dmrlookup->findCS(m_dmrDst);
++						std::string netSrc = m_dmrlookup->findCS(rfSrc);
++						std::string netDst = (netflco == FLCO_GROUP ? "TG " : "") + m_dmrlookup->findCS(rfDst);
+ 
+ 						m_conv.putDMRHeader();
+ 						LogMessage("DMR late entry from %s to %s", netSrc.c_str(), netDst.c_str());
+@@ -658,8 +814,7 @@ int CDMR2M17::run()
+ 					m_dmrFrames++;
+ 				}
+ 
+-				networkWatchdog.clock(ms);
+-				if (networkWatchdog.hasExpired()) {
++				if (false) {
+ 					LogDebug("Network watchdog has expired, %.1f seconds", float(m_dmrFrames) / 16.667F);
+ 					networkWatchdog.stop();
+ 					m_dmrFrames = 0U;
+@@ -674,10 +829,6 @@ int CDMR2M17::run()
+ 
+ 		m_dmrNetwork->clock(ms);
+ 		pollTimer.clock(ms);
+-		if (pollTimer.isRunning() && pollTimer.hasExpired()) {
+-			m_m17Network->writePoll();
+-			pollTimer.start();
+-		}
+ 
+ 		if (ms < 5U) CThread::sleep(5U);
+ 	}
+diff --git a/DMR2M17/M17Network.cpp b/DMR2M17/M17Network.cpp
+index 9d197dc..bcf6801 100644
+--- a/DMR2M17/M17Network.cpp
++++ b/DMR2M17/M17Network.cpp
+@@ -28,8 +28,7 @@
+ CM17Network::CM17Network(const std::string& localAddress, unsigned int localPort, const std::string& gatewayAddress, unsigned int gatewayPort, unsigned char* callsign, bool debug) :
+ m_address(),
+ m_port(gatewayPort),
+-//m_socket(localAddress, localPort),
+-m_socket(localPort),
++m_socket(localAddress, localPort),
+ m_debug(debug)
+ {
+ 	memcpy(m_callsign, callsign, 6);
+diff --git a/DMR2M17/MBEVocoder.cpp b/DMR2M17/MBEVocoder.cpp
+index 8373c7b..519c501 100644
+--- a/DMR2M17/MBEVocoder.cpp
++++ b/DMR2M17/MBEVocoder.cpp
+@@ -1,50 +1,137 @@
+-/* 
+-*   Copyright (C) 2016,2017 by Jonathan Naylor G4KLX
+-*   Copyright (C) 2018 by Andy Uribe CA6JAU
+-* 	Copyright (C) 2020 by Doug McLain AD8DP
+-*
+-*   This program is free software; you can redistribute it and/or modify
+-*   it under the terms of the GNU General Public License as published by
+-*   the Free Software Foundation; either version 2 of the License, or
+-*   (at your option) any later version.
+-*
+-*   This program is distributed in the hope that it will be useful,
+-*   but WITHOUT ANY WARRANTY; without even the implied warranty of
+-*   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-*   GNU General Public License for more details.
+-*
+-*   You should have received a copy of the GNU General Public License
+-*   along with this program; if not, write to the Free Software
+-*   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+-*/
++#include <cmath>
++#include <cstdint>
+ #include <cstring>
+-#include <md380_vocoder.h>
++#include <ambe_encoder.cc>
++#include "imbe_vocoder/imbe_vocoder.h"
++#include "codec2/codec2.h"
++#include "codec2/lpc.h"
+ #include "MBEVocoder.h"
+ 
++static const float BASE_LEVEL = 7.0F;
++static const float TURN = 6.2831853F;
++static const int BITS[9][9] = {
++	{ 0, 1, 2, 3, 37, 38, 39, -1 }, { 4, 5, 6, 7, 35, -1 }, { 8, 9, 10, 11, 36, -1 }, { 12, 13, 14, 15, 16, 17, 18, 19, 40 },
++	{ 20, 21, 22, 23, 41, 42, 43, -1 }, { 24, 25, 26, 27, 44, -1 }, { 28, 29, 30, 45, -1 }, { 31, 32, 33, 46, -1 }, { 34, 47, 48, -1 } };
++static float voiceLevel = BASE_LEVEL;
+ 
+-const uint8_t  BIT_MASK_TABLE8[]  = { 0x80U, 0x40U, 0x20U, 0x10U, 0x08U, 0x04U, 0x02U, 0x01U };
+-#define WRITE_BIT8(p,i,b)   p[(i)>>3] = (b) ? (p[(i)>>3] | BIT_MASK_TABLE8[(i)&7]) : (p[(i)>>3] & ~BIT_MASK_TABLE8[(i)&7])
+-#define READ_BIT8(p,i)     (p[(i)>>3] & BIT_MASK_TABLE8[(i)&7])
++struct State {
++	State() { mbe_initMbeParms(&cur, &prev, &enhanced); mbe_initErrParms(&errors); }
+ 
+-MBEVocoder::MBEVocoder(void)
++	mbe_parms cur, prev, enhanced;
++	mbe_errs errors;
++};
++
++struct ToM17 : State {
++	ToM17() : codec(true), voiced(0) {}
++
++	void turn(const uint8_t bits[49], uint8_t* out)
++	{
++		int b[9];
++		for (int k = 0; k < 9; k++) {
++			b[k] = 0;
++			for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
++				b[k] = (b[k] << 1) | bits[BITS[k][i]];
++		}
++		if (mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b) >= 2)
++			mbe_useLastMbeParms(&cur, &prev);
++
++		float power[58], R[LPC_ORD + 1] = { 0.0F }, yes = 0.0F, no = 0.0F;
++		for (int n = 1; n <= cur.L; n++) {
++			power[n] = ::powf(cur.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) + 1e-9F;
++			if (n * cur.w0 < TURN / 8.0F)
++				(cur.Vl[n] ? yes : no) += power[n];
++		}
++		for (int s = 0; s < FFT_ENC / 2; s++) {
++			float angle = (s + 0.5F) * TURN / FFT_ENC, at = angle / cur.w0;
++			if (at < 0.5F || at > cur.L + 0.5F)
++				continue;
++			at = ::fminf(::fmaxf(at, 1.0F), float(cur.L));
++			int low = int(at), high = low < cur.L ? low + 1 : low;
++			float part = ::powf(power[low], 1.0F - at + low) * ::powf(power[high], at - low) * TURN / FFT_ENC / cur.w0;
++			for (int i = 0; i <= LPC_ORD; i++)
++				R[i] += part * ::cosf(i * angle);
++		}
++		R[0] = R[0] * 1.0001F + 1e-6F;
++
++		float ak[LPC_ORD + 1], lsp[LPC_ORD], energy = 0.0F;
++		Clpc().levinson_durbin(R, ak, LPC_ORD);
++		for (int i = 0; i <= LPC_ORD; i++) {
++			energy += ak[i] * R[i];
++			ak[i] *= ::powf(0.994F, float(i));
++		}
++		if (codec.qt.lpc_to_lsp(ak, LPC_ORD, lsp, 5, 0.01F) != LPC_ORD) {
++			for (int i = 0; i < LPC_ORD; i++)
++				lsp[i] = i * TURN / 2.0F / LPC_ORD;
++		}
++
++		int now = yes > no, index[LPC_ORD];
++		unsigned int at = 0U;
++		::memset(out, 0, 8U);
++		codec.qt.pack(out, &at, voiced | now, 1);
++		codec.qt.pack(out, &at, now, 1);
++		codec.qt.pack(out, &at, codec.qt.encode_Wo(&codec.c2.c2const, cur.w0, WO_BITS), WO_BITS);
++		codec.qt.pack(out, &at, codec.qt.encode_energy(::fmaxf(energy, 1e-6F), E_BITS), E_BITS);
++		codec.qt.encode_lspds_scalar(index, lsp, LPC_ORD);
++		for (int i = 0; i < LPC_ORD; i++)
++			codec.qt.pack(out, &at, index[i], codec.qt.lspd_bits(i));
++		voiced = now;
++		mbe_moveMbeParms(&cur, &prev);
++	}
++
++	CCodec2 codec;
++	int voiced;
++};
++
++struct ToDMR : State {
++	ToDMR() { ::memset(b, 0, sizeof(b)); }
++
++	void turn(int16_t* pcm, uint8_t bits[49])
++	{
++		int16_t frame[8];
++		voice.imbe_encode(frame, pcm);
++		encode_ambe(voice.param(), b, &cur, &prev, &errors, false, 3.0F);
++		encode_49bit(bits, b);
++	}
++
++	imbe_vocoder voice;
++	int b[9];
++};
++
++struct MBEVocoder::Parts {
++	ToM17 up;
++	ToDMR down;
++};
++
++MBEVocoder::MBEVocoder() :
++m_parts(new Parts)
++{
++}
++
++MBEVocoder::~MBEVocoder()
+ {
+-	m_mbeenc = new MBEEncoder();
+-	m_mbeenc->set_dmr_mode();
+-	m_mbeenc->set_gain_adjust(2.5);
+-	md380_init();
++	delete m_parts;
+ }
+ 
+-void MBEVocoder::decode_2450(int16_t *pcm, uint8_t *ambe49)
++void MBEVocoder::setLevel(unsigned int level)
+ {
+-	md380_decode(ambe49, pcm);
++	voiceLevel = BASE_LEVEL * ::powf(10.0F, float(level) / 20.0F);
+ }
+ 
+-void MBEVocoder::encode_2450(int16_t *pcm, uint8_t *ambe49)
++void MBEVocoder::toM17(uint8_t* codec2, uint8_t* ambe)
+ {
+-	md380_encode(ambe49, pcm);
++	uint8_t bits[49];
++	for (int i = 0; i < 49; i++)
++		bits[i] = (ambe[i >> 3] >> (7 - (i & 7))) & 1;
++
++	m_parts->up.turn(bits, codec2);
+ }
+ 
+-void MBEVocoder::encode_dmr(int16_t *pcm, uint8_t *ambe)
++void MBEVocoder::encode_2450(int16_t* pcm, uint8_t* ambe)
+ {
+-	m_mbeenc->encode(pcm, ambe);
++	uint8_t bits[49];
++	m_parts->down.turn(pcm, bits);
++
++	::memset(ambe, 0, 7U);
++	for (int i = 0; i < 49; i++)
++		ambe[i >> 3] |= (bits[i] & 1) << (7 - (i & 7));
+ }
+diff --git a/DMR2M17/MBEVocoder.h b/DMR2M17/MBEVocoder.h
+index aa9c701..fc7b3aa 100644
+--- a/DMR2M17/MBEVocoder.h
++++ b/DMR2M17/MBEVocoder.h
+@@ -1,38 +1,21 @@
+-/* 
+-*   Copyright (C) 2016,2017 by Jonathan Naylor G4KLX
+-*   Copyright (C) 2018 by Andy Uribe CA6JAU
+-* 	Copyright (C) 2020 by Doug McLain AD8DP
+-*
+-*   This program is free software; you can redistribute it and/or modify
+-*   it under the terms of the GNU General Public License as published by
+-*   the Free Software Foundation; either version 2 of the License, or
+-*   (at your option) any later version.
+-*
+-*   This program is distributed in the hope that it will be useful,
+-*   but WITHOUT ANY WARRANTY; without even the implied warranty of
+-*   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-*   GNU General Public License for more details.
+-*
+-*   You should have received a copy of the GNU General Public License
+-*   along with this program; if not, write to the Free Software
+-*   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+-*/
++#if !defined(MBEVOCODER_H)
++#define MBEVOCODER_H
+ 
+-#ifndef INCLUDED_AMBE_ENCODER_H
+-#define INCLUDED_AMBE_ENCODER_H
+-
+-#include "mbeenc.h"
+ #include <stdint.h>
+ 
+ class MBEVocoder {
+ public:
+-	void decode_2450(int16_t *, uint8_t *);
+-	void encode_2450(int16_t *, uint8_t *);
+-	void encode_dmr(int16_t *, uint8_t *);
+-	MBEVocoder(void);
++	MBEVocoder();
++	~MBEVocoder();
++
++	static void setLevel(unsigned int level);
++
++	void toM17(uint8_t* codec2, uint8_t* ambe);
++	void encode_2450(int16_t* pcm, uint8_t* ambe);
+ 
+ private:
+-	MBEEncoder *m_mbeenc;
++	struct Parts;
++	Parts* m_parts;
+ };
+ 
+-#endif /* INCLUDED_AMBE_ENCODER_H */
++#endif
+diff --git a/DMR2M17/MMDVMNetwork.cpp b/DMR2M17/MMDVMNetwork.cpp
+index 8ae8318..8d8e1a8 100644
+--- a/DMR2M17/MMDVMNetwork.cpp
++++ b/DMR2M17/MMDVMNetwork.cpp
+@@ -330,6 +330,11 @@ void CMMDVMNetwork::clock(unsigned int ms)
+ 			::memcpy(ack + 0U, "RPTACK", 6U);
+ 			::memcpy(ack + 6U, m_netId, 4U);
+ 			m_socket.write(ack, 10U, m_rptAddress, m_rptPort);
++		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0 && m_configLen == 0U) {
++			unsigned char nak[10U];
++			::memcpy(nak + 0U, "MSTNAK", 6U);
++			::memcpy(nak + 6U, m_buffer + 7U, 4U);
++			m_socket.write(nak, 10U, m_rptAddress, m_rptPort);
+ 		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0) {
+ 			unsigned char pong[11U];
+ 			::memcpy(pong + 0U, "MSTPONG", 7U);
+diff --git a/DMR2M17/Makefile b/DMR2M17/Makefile
+index d223ef4..e785287 100644
+--- a/DMR2M17/Makefile
++++ b/DMR2M17/Makefile
+@@ -1,19 +1,33 @@
+ CC      ?= gcc
+ CXX     ?= g++
+ CFLAGS  ?= -g -O3 -Wall -std=c++0x -pthread
+-LIBS    = -lm -lpthread -lmd380_vocoder -lmbe -limbe_vocoder
++LIBS    = -lm -lpthread
++VOICE   = ../../op25/op25/gr-op25_repeater/lib
++VOICES  = ambe.o mbelib.o p25p2_vf.o rs.o $(patsubst $(VOICE)/imbe_vocoder/%.cc,imbe_%.o,$(wildcard $(VOICE)/imbe_vocoder/*.cc))
+ LDFLAGS ?= -g
+ 
+ OBJECTS = 	BPTC19696.o Conf.o CRC.o DelayBuffer.o DMRData.o DMREMB.o DMREmbeddedData.o \
+ 			DMRFullLC.o DMRLC.o DMRLookup.o DMRSlotType.o  MMDVMNetwork.o  M17Network.o Golay2087.o \
+-			Golay24128.o Hamming.o Log.o mbeenc.o ambe.o MBEVocoder.o ModeConv.o Mutex.o QR1676.o RS129.o SHA256.o StopWatch.o \
++			Golay24128.o Hamming.o Log.o MBEVocoder.o ModeConv.o Mutex.o QR1676.o RS129.o SHA256.o StopWatch.o \
+ 			Sync.o Thread.o Timer.o UDPSocket.o Utils.o codec2/codebooks.o codec2/kiss_fft.o \
+ 			codec2/lpc.o codec2/nlp.o codec2/pack.o codec2/qbase.o codec2/quantise.o codec2/codec2.o DMR2M17.o 
+ 
+ all:		DMR2M17
+ 
+-DMR2M17:	$(OBJECTS)
+-		$(CXX) $(OBJECTS) $(CFLAGS) $(LIBS) -o DMR2M17 -Xlinker --section-start=.firmware=0x0800C000 -Xlinker  --section-start=.sram=0x20000000
++DMR2M17:	$(OBJECTS) $(VOICES)
++		$(CXX) $(OBJECTS) $(VOICES) $(CFLAGS) $(LIBS) -o DMR2M17
++
++MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h
++		$(CXX) $(CFLAGS) -w -fno-access-control -I$(VOICE) -c -o $@ $<
++
++imbe_%.o: $(VOICE)/imbe_vocoder/%.cc
++		$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<
++
++%.o: $(VOICE)/%.cc
++		$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<
++
++%.o: $(VOICE)/%.c
++		$(CC) -O2 -w -c -o $@ $<
+ 
+ %.o: %.cpp
+ 		$(CXX) $(CFLAGS) -c -o $@ $<
+diff --git a/DMR2M17/ModeConv.cpp b/DMR2M17/ModeConv.cpp
+index b923e69..9d9e113 100644
+--- a/DMR2M17/ModeConv.cpp
++++ b/DMR2M17/ModeConv.cpp
+@@ -495,6 +495,11 @@ void CModeConv::putDMREOT()
+ {
+ 	const uint8_t quiet[] = { 0x00u, 0x01u, 0x43u, 0x09u, 0xe4u, 0x9cu, 0x08u, 0x21u };
+ 
++	if ((m_m17N & 1U) == 0U) {
++		m_M17.addData(&TAG_DATA, 1U);
++		m_M17.addData(quiet, 8U);
++		m_m17N += 1U;
++	}
+ 	m_M17.addData(&TAG_EOT, 1U);
+ 	m_M17.addData(quiet, 8U);
+ 	m_m17N += 1U;
+@@ -513,10 +518,9 @@ void CModeConv::putDMR(unsigned char* data)
+ 	::memset(ambe, 0, sizeof(ambe));
+ 	::memset(v_ambe, 0, sizeof(v_ambe));
+ 	::memset(codec2, 0, sizeof(codec2));
+-	
++
+ 	decode(data, ambe, 0U);
+-	m_mbe->decode_2450(audio, ambe);
+-	m_c2->codec2_encode(codec2, audio);
++	m_mbe->toM17(codec2, ambe);
+ 	m_M17.addData(&TAG_DATA, 1U);
+ 	m_M17.addData(codec2, 8U);
+ 	m_m17N += 1U;
+@@ -532,16 +536,14 @@ void CModeConv::putDMR(unsigned char* data)
+ 		v_ambe[i + 5U] = data[i + 11U];
+ 
+ 	decode(v_ambe, ambe, 0U);
+-	m_mbe->decode_2450(audio, ambe);
+-	m_c2->codec2_encode(codec2, audio);
++	m_mbe->toM17(codec2, ambe);
+ 	m_M17.addData(&TAG_DATA, 1U);
+ 	m_M17.addData(codec2, 8U);
+ 	m_m17N += 1U;
+ 	
+-	data += 15U;;
++	data += 15U;
+ 	decode(data, ambe, 0U);
+-	m_mbe->decode_2450(audio, ambe);
+-	m_c2->codec2_encode(codec2, audio);
++	m_mbe->toM17(codec2, ambe);
+ 	m_M17.addData(&TAG_DATA, 1U);
+ 	m_M17.addData(codec2, 8U);
+ 	m_m17N += 1U;
+@@ -576,6 +578,33 @@ void CModeConv::putM17EOT()
+ 	m_dmrN += 1U;
+ }
+ 
++void CModeConv::put(int16_t* audio)
++{
++	uint8_t bits[7U], vch[9U];
++	m_mbe->encode_2450(audio, bits);
++	::memset(vch, 0, 9U);
++	encode(bits, vch, 0U);
++	m_DMR.addData(&TAG_DATA, 1U);
++	m_DMR.addData(vch, 9U);
++	m_dmrN += 1U;
++}
++
++void CModeConv::putM17(unsigned char* data)
++{
++	assert(data != NULL);
++
++	int16_t audio[320U];
++	bool full = (data[19U] & 0x06U) == 0x04U;
++	m_c2->codec2_set_mode(full);
++	m_c2->codec2_decode(audio, data + 36U);
++	if (full)
++		m_c2->codec2_decode(audio + 160U, data + 44U);
++
++	put(audio);
++	put(audio + 160U);
++}
++
++#if 0
+ void CModeConv::putM17(unsigned char* data)
+ {
+ 	assert(data != NULL);
+@@ -635,6 +664,8 @@ void CModeConv::putM17(unsigned char* data)
+ 	m_c2->codec2_set_mode(true);
+ }
+ 
++#endif
++
+ unsigned int CModeConv::getDMR(unsigned char* data)
+ {
+ 	unsigned char tmp[9U];
+@@ -693,7 +724,6 @@ unsigned int CModeConv::getM17(unsigned char* data)
+ 		m_M17.getData(data, 8U);
+ 		m_M17.getData(tag+1, 1U);
+ 		m_M17.getData(data+8, 8U);
+-		fprintf(stderr, "getM17() m_m17N:tag1:tag2 == %d:%d:%d\n", m_m17N, tag[0U], tag[1U]);
+ 		m_m17N -= 2U;
+ 	}
+ 	return (tag[1U] == TAG_EOT) ? tag[1U] : tag[0];
+diff --git a/DMR2M17/ModeConv.h b/DMR2M17/ModeConv.h
+index fcf4151..d6449e7 100644
+--- a/DMR2M17/ModeConv.h
++++ b/DMR2M17/ModeConv.h
+@@ -37,6 +37,7 @@ public:
+ 	void putDMREOT();
+ 
+ 	void putM17(unsigned char* data);
++	void put(int16_t* audio);
+ 	void putM17Header();
+ 	void putM17EOT();
+ 

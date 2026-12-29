@@ -1,0 +1,29 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=M17Gateway: joins the M17 rooms (DMR_1701_Gateway)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+ConditionPathExists=/etc/asl_dvs/dmrgate/M17Gateway.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=M17Gateway.ini:/etc/asl_dvs/dmrgate/M17Gateway.ini
+LoadCredential=m17_rooms.txt:/var/lib/asl_dvs/dmrgate/m17_rooms.txt
+RuntimeDirectory=dmrgate-m17
+ExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/m17_rooms.txt /run/dmrgate-m17/rooms.txt
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/M17Gateway ${CREDENTIALS_DIRECTORY}/M17Gateway.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

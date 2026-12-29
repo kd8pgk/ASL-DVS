@@ -1,0 +1,206 @@
+diff --git a/DMR2NXDN/Conf.cpp b/DMR2NXDN/Conf.cpp
+index 2dd98e7..42fa03b 100644
+--- a/DMR2NXDN/Conf.cpp
++++ b/DMR2NXDN/Conf.cpp
+@@ -51,6 +51,7 @@ m_dmrRptPort(0U),
+ m_dmrLocalAddress(),
+ m_dmrLocalPort(0U),
+ m_dmrDebug(false),
++m_voiceLevel(0U),
+ m_dmrIdLookupFile(),
+ m_dmrIdLookupTime(0U),
+ m_nxdnIdLookupFile(),
+@@ -144,6 +145,8 @@ bool CConf::read()
+ 			m_dmrLocalPort = (unsigned int)::atoi(value);
+ 		else if (::strcmp(key, "Debug") == 0)
+ 			m_dmrDebug = ::atoi(value) == 1;
++		else if (::strcmp(key, "VoiceLevel") == 0)
++			m_voiceLevel = (unsigned int)::atoi(value);
+ 	} else if (section == SECTION_DMRID_LOOKUP) {
+ 		if (::strcmp(key, "File") == 0)
+ 			m_dmrIdLookupFile = value;
+@@ -231,6 +234,11 @@ unsigned int CConf::getDMRLocalPort() const
+ 	return m_dmrLocalPort;
+ }
+ 
++unsigned int CConf::getVoiceLevel() const
++{
++	return m_voiceLevel;
++}
++
+ bool CConf::getDMRDebug() const
+ {
+ 	return m_dmrDebug;
+diff --git a/DMR2NXDN/Conf.h b/DMR2NXDN/Conf.h
+index 47e9c52..7e58b0e 100644
+--- a/DMR2NXDN/Conf.h
++++ b/DMR2NXDN/Conf.h
+@@ -47,6 +47,7 @@ public:
+   std::string  getDMRLocalAddress() const;
+   unsigned int getDMRLocalPort() const;
+   bool         getDMRDebug() const;
++  unsigned int getVoiceLevel() const;
+ 
+   // The DMR Id section
+   std::string  getDMRIdLookupFile() const;
+@@ -78,6 +79,7 @@ private:
+   std::string  m_dmrLocalAddress;
+   unsigned int m_dmrLocalPort;
+   bool         m_dmrDebug;
++  unsigned int m_voiceLevel;
+ 
+   std::string  m_dmrIdLookupFile;
+   unsigned int m_dmrIdLookupTime;
+diff --git a/DMR2NXDN/DMR2NXDN.cpp b/DMR2NXDN/DMR2NXDN.cpp
+index 97e3f29..f6ad369 100644
+--- a/DMR2NXDN/DMR2NXDN.cpp
++++ b/DMR2NXDN/DMR2NXDN.cpp
+@@ -237,6 +237,7 @@ int CDMR2NXDN::run()
+ 	unsigned int localPort     = m_conf.getLocalPort();
+ 
+ 	m_defaultID = m_conf.getDefaultID();
++	m_conv.setLevel(m_conf.getVoiceLevel());
+ 
+ 	m_nxdnNetwork = new CNXDNNetwork(localAddress, localPort, gatewayAddress, gatewayPort, false);
+ 	m_nxdnNetwork->enable(true);
+@@ -744,7 +745,7 @@ unsigned int CDMR2NXDN::findDMRID(unsigned int nxdnid)
+ 	unsigned int dmrID = m_dmrlookup->findID(nxdnCS);
+ 
+ 	if (dmrID == 0)
+-		dmrID = m_defsrcid;
++		dmrID = m_nxdnDst;
+ 	else
+ 		LogMessage("DMR ID of %s: %u", nxdnCS.c_str(), dmrID);
+ 
+diff --git a/DMR2NXDN/MMDVMNetwork.cpp b/DMR2NXDN/MMDVMNetwork.cpp
+index 11af70b..6414a85 100644
+--- a/DMR2NXDN/MMDVMNetwork.cpp
++++ b/DMR2NXDN/MMDVMNetwork.cpp
+@@ -330,6 +330,11 @@ void CMMDVMNetwork::clock(unsigned int ms)
+ 			::memcpy(ack + 0U, "RPTACK", 6U);
+ 			::memcpy(ack + 6U, m_netId, 4U);
+ 			m_socket.write(ack, 10U, m_rptAddress, m_rptPort);
++		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0 && m_configLen == 0U) {
++			unsigned char nak[10U];
++			::memcpy(nak + 0U, "MSTNAK", 6U);
++			::memcpy(nak + 6U, m_buffer + 7U, 4U);
++			m_socket.write(nak, 10U, m_rptAddress, m_rptPort);
+ 		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0) {
+ 			unsigned char pong[11U];
+ 			::memcpy(pong + 0U, "MSTPONG", 7U);
+diff --git a/DMR2NXDN/ModeConv.cpp b/DMR2NXDN/ModeConv.cpp
+index d19efb8..fea7fb3 100644
+--- a/DMR2NXDN/ModeConv.cpp
++++ b/DMR2NXDN/ModeConv.cpp
+@@ -26,6 +26,7 @@
+ #include <cstdio>
+ #include <cassert>
+ #include <cstring>
++#include <cmath>
+ 
+ const unsigned char BIT_MASK_TABLE[] = { 0x80U, 0x40U, 0x20U, 0x10U, 0x08U, 0x04U, 0x02U, 0x01U };
+ 
+@@ -457,7 +458,10 @@ CModeConv::CModeConv() :
+ m_nxdnN(0U),
+ m_dmrN(0U),
+ m_NXDN(5000U, "DMR2NXDN"),
+-m_DMR(5000U, "NXDN2DMR")
++m_DMR(5000U, "NXDN2DMR"),
++m_level(0.0F),
++m_was(0.0F),
++m_now(0.0F)
+ {
+ }
+ 
+@@ -642,6 +646,7 @@ unsigned int CModeConv::getNXDN(unsigned char* data)
+ 			m_NXDN.getData(tag, 1U);
+ 			m_NXDN.getData(vch, 9U);
+ 			m_nxdnN -= 1U;
++			m_was = m_now = 0.0F;
+ 			return tag[0U];
+ 		}
+ 	}
+@@ -677,7 +682,48 @@ unsigned int CModeConv::getNXDN(unsigned char* data)
+ 		return TAG_NODATA;
+ }
+ 
+-void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset) const
++static const float GAINS[32U] = {
++	-2.0F, -0.67F, 0.297941F, 0.663728F, 1.036829F, 1.438136F, 1.890077F, 2.227970F, 2.478289F, 2.667544F, 2.793619F,
++	2.893261F, 3.020630F, 3.138586F, 3.237579F, 3.322570F, 3.432367F, 3.571863F, 3.696650F, 3.814917F, 3.920932F, 4.022503F,
++	4.123569F, 4.228291F, 4.370569F, 4.543700F, 4.707695F, 4.848879F, 5.056757F, 5.326468F, 5.777581F, 6.874496F };
++static const unsigned int TONE_BITS[7U] = { 0U, 1U, 2U, 3U, 37U, 38U, 39U };
++static const unsigned int GAIN_BITS[5U] = { 8U, 9U, 10U, 11U, 36U };
++
++void CModeConv::setLevel(unsigned int level)
++{
++	m_level = float(level) / 6.0206F;
++}
++
++void CModeConv::raise(unsigned char* out, unsigned int offset)
++{
++	if (m_level == 0.0F)
++		return;
++
++	unsigned int tone = 0U;
++	for (unsigned int i = 0U; i < 7U; i++)
++		tone = (tone << 1) | (READ_BIT(out, offset + TONE_BITS[i]) ? 1U : 0U);
++
++	unsigned int gain = 0U;
++	for (unsigned int i = 0U; i < 5U; i++)
++		gain = (gain << 1) | (READ_BIT(out, offset + GAIN_BITS[i]) ? 1U : 0U);
++
++	if (tone >= 120U && tone != 124U && tone != 125U)
++		return;
++
++	m_was = GAINS[gain] + 0.5F * m_was;
++	if (tone < 120U) {
++		float aim = m_was + m_level - 0.5F * m_now;
++		for (unsigned int i = 0U; i < 32U; i++) {
++			if (::fabsf(GAINS[i] - aim) < ::fabsf(GAINS[gain] - aim))
++				gain = i;
++		}
++		for (unsigned int i = 0U; i < 5U; i++)
++			WRITE_BIT(out, offset + GAIN_BITS[i], (gain >> (4U - i)) & 1U);
++	}
++	m_now = GAINS[gain] + 0.5F * m_now;
++}
++
++void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)
+ {
+ 	assert(in != NULL);
+ 	assert(out != NULL);
+@@ -725,6 +771,8 @@ void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int
+ 		unsigned int cPos = i + offset + 24U;
+ 		WRITE_BIT(out, cPos, c & MASK);
+ 	}
++
++	raise(out, offset);
+ }
+ 
+ void CModeConv::encode(const unsigned char* in, unsigned char* out, unsigned int offset) const
+diff --git a/DMR2NXDN/ModeConv.h b/DMR2NXDN/ModeConv.h
+index cf03d4e..f9d081a 100644
+--- a/DMR2NXDN/ModeConv.h
++++ b/DMR2NXDN/ModeConv.h
+@@ -28,6 +28,7 @@ public:
+ 	CModeConv();
+ 	~CModeConv();
+ 
++	void setLevel(unsigned int level);
+ 	void putDMR(unsigned char* data);
+ 	void putDMRHeader();
+ 	void putDMREOT();
+@@ -45,7 +46,11 @@ private:
+ 	CRingBuffer<unsigned char> m_NXDN;
+ 	CRingBuffer<unsigned char> m_DMR;
+ 	void encode(const unsigned char* in, unsigned char* out, unsigned int offset) const;
+-	void decode(const unsigned char* in, unsigned char* out, unsigned int offset) const;
++	void decode(const unsigned char* in, unsigned char* out, unsigned int offset);
++	void raise(unsigned char* out, unsigned int offset);
++	float m_level;
++	float m_was;
++	float m_now;
+ };
+ 
+ #endif

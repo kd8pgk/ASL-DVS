@@ -1,0 +1,26 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=DMRGateway: joins the DMR networks (DMR_1701_Gateway)
+After=network-online.target mosquitto.service dmrgate-dmr2ysf.service dmrgate-dmr2nxdn.service dmrgate-dmr2p25.service dmrgate-dmr2m17.service
+Wants=network-online.target
+ConditionPathExists=/etc/asl_dvs/dmrgate/DMRGateway.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=DMRGateway.ini:/etc/asl_dvs/dmrgate/DMRGateway.ini
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/DMRGateway ${CREDENTIALS_DIRECTORY}/DMRGateway.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

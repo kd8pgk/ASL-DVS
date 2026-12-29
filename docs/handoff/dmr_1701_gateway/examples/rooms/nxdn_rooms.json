@@ -1,0 +1,11 @@
+{
+ "reflectors": [
+  {
+   "designator": 10200,
+   "name": "Example room",
+   "port": 41400,
+   "ipv4": "192.0.2.10",
+   "ipv6": null
+  }
+ ]
+}

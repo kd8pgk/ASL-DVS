@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DMR_1701_Gateway Manual</title>
+<link rel="stylesheet" href="manual.css">
+<style>
+.shot{display:block;width:100%;border:1px solid var(--line);border-radius:6px}
+.tall{width:62%;margin:0 auto}
+.phone{float:right;width:2.15in;margin:0 0 .6em 1.2em;border:1px solid var(--line);border-radius:6px}
+.path{display:flex;align-items:stretch;gap:.35em;margin:.7em 0 1em}
+.path div{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.55em .5em;text-align:center;font-size:8.2pt}
+.path div b{display:block;font-size:8.8pt}
+.path i{align-self:center;font-style:normal;color:var(--yel);font-weight:700}
+td .mono,td code{white-space:nowrap}
+td.mono{padding:.45em .55em;border-bottom:1px solid var(--line)}
+.toc.two{columns:2;column-gap:2.2em}
+.toc.two li{break-inside:avoid}
+.mid{width:72%;margin:0 auto}
+section.flow{margin-top:1.8em}
+p,li{orphans:3;widows:3}
+table.keep{break-inside:avoid}
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <div class="band">
+    <div>
+      <div class="brand">NODE CONTROLLER</div>
+      <div class="brand-sub">ALLSTARLINK · DVSWITCH · RASPBERRY PI</div>
+    </div>
+    <div class="ed"><b>DMR_1701_Gateway 0.25.0</b><br>Gateway Mobile 0.1.0<br>Edition 2026-12-29</div>
+  </div>
+  <div class="body">
+    <h1>DMR_1701_Gateway<br><span>A DM-1701 as your DMR hotspot</span></h1>
+    <p class="lede">A Baofeng DM-1701 with RadioFoundry firmware, a Raspberry Pi and a USB cable make a DMR hotspot. You
+      talk through it with a second DMR handheld: on BrandMeister, TGIF and other DMR networks, and in YSF, NXDN, P25 and
+      M17 rooms. You pick where to talk on a web page, on a computer or a phone.</p>
+    <div class="chips">
+      <span class="chip c1">SET-UP</span><span class="chip c2">GATEWAY</span><span class="chip c3">NETWORKS</span>
+      <span class="chip c4">ROOMS</span><span class="chip c5">SYSTEM</span><span class="chip c1">MOBILE</span>
+    </div>
+    <div class="kicker" style="margin-top:1.2em">Covered by this edition</div>
+    <table>
+      <tr><th>Tool</th><th>File</th><th>Version</th></tr>
+      <tr><td>DMR_1701_Gateway</td><td class="mono">dmrgate_v0_25_0_20261229.py</td><td>0.25.0</td></tr>
+      <tr><td>Gateway Mobile</td><td class="mono">GatewayMobile-0.1.0.apk</td><td>0.1.0 (Android)</td></tr>
+    </table>
+    <p style="font-size:8pt;color:var(--muted)">The pictures show made-up call signs and names. How the programs behind the
+      page were changed and are built is in a paper of its own, <code>docs/Node_Controller_DMR_1701_Gateway_Handoff.pdf</code>.</p>
+  </div>
+  <div class="foot">Node Controller · DMR_1701_Gateway Manual · port 8988</div>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Contents</div>
+  <h1 class="ch">In this manual</h1>
+  <ul class="toc two">
+    <li><span class="no">1</span>What it is and what you need</li>
+    <li><span class="no">2</span>Setting it up</li>
+    <li><span class="no">3</span>The Gateway tab: picking where to talk</li>
+    <li><span class="no">4</span>The Last Heard tab</li>
+    <li><span class="no">5</span>Networks and favorites</li>
+    <li><span class="no">6</span>YSF, NXDN, P25 and M17 rooms</li>
+    <li><span class="no">7</span>The other cards on the Edit tab</li>
+    <li><span class="no">8</span>The System tab</li>
+    <li><span class="no">9</span>On a phone: Gateway Mobile</li>
+    <li><span class="no">10</span>Next to a node</li>
+    <li><span class="no">11</span>When something does not work</li>
+    <li><span class="no">12</span>Files, services and commands</li>
+  </ul>
+
+  <h2><span class="n">1</span>What it is and what you need</h2>
+  <div class="path">
+    <div><b>Your handheld</b>any DMR radio, on TG 9</div><i>›</i>
+    <div><b>DM-1701</b>the hotspot's radio</div><i>›</i>
+    <div><b>Raspberry Pi</b>DMR_1701_Gateway</div><i>›</i>
+    <div><b>Internet</b>networks and rooms</div>
+  </div>
+  <p>The DM-1701 stays plugged into the Pi and does nothing else. You never key it. You carry the other handheld.</p>
+  <table>
+    <tr><th>You need</th><th>Note</th></tr>
+    <tr><td>A Baofeng DM-1701</td><td>With <a href="https://github.com/RadioFoundry/RadioFoundry">RadioFoundry</a> firmware. If the handheld is close to it, use a version
+      from December 26, 2026 or later: older ones can lose a strong signal.</td></tr>
+    <tr><td>A second DMR handheld</td><td>Any make. It needs its own channel for the hotspot (section 2).</td></tr>
+    <tr><td>A Raspberry Pi</td><td>A Pi Zero 2 W is enough. Best is a Pi of its own.</td></tr>
+    <tr><td>A USB data cable</td><td>From the DM-1701 to the Pi. A cable that only charges does not work.</td></tr>
+    <tr><td>A license and a DMR ID</td><td>The 7-digit ID from radioid.net, for your call sign.</td></tr>
+    <tr><td>Passwords</td><td>BrandMeister: you set one in SelfCare, under Hotspot Security. TGIF: the hotspot security key in your
+      profile on tgif.network.</td></tr>
+  </table>
+  <h3>Three rules that explain the rest</h3>
+  <ul>
+    <li><b>One frequency, one call at a time.</b> The handheld and the DM-1701 share a frequency. While you hear someone, you wait.</li>
+    <li><b>One network at a time is heard.</b> All networks stay signed in, but only the one you picked, or keyed up on last,
+      reaches the radio.</li>
+    <li><b>Leave the handheld on TG 9.</b> The page decides what TG 9 is. You never have to program another talkgroup.</li>
+  </ul>
+</section>
+
+<section class="chapter">
+  <h2><span class="n">2</span>Setting it up</h2>
+  <h3>The DM-1701</h3>
+  <ol class="steps">
+    <li>Put RadioFoundry on it, as its own site explains.</li>
+    <li>On the radio, turn on <b>Settings &gt; Connections &gt; Hotspot allowed</b>.</li>
+    <li>Fit an antenna. Never transmit without one.</li>
+    <li>Plug it into the Pi and leave it switched on.</li>
+  </ol>
+  <h3>The Pi</h3>
+  <p>DMR_1701_Gateway is new, so it comes from the Testing channel. In a terminal on the Pi:</p>
+  <pre>curl -fsSL https://raw.githubusercontent.com/kd8pgk/ASL-DVS/main/bootstrap.sh | sudo ASL_DVS_CHANNEL=testing bash -s -- --tools=dmrgate</pre>
+  <ol class="steps">
+    <li>Open <code>https://</code> and the Pi's address, then <code>:8988</code>. The browser warns about the certificate the first
+      time, because the Pi made it itself. Go on.</li>
+    <li>Log in with the Pi's root password. If root has none yet, set one with <code>sudo passwd root</code>.</li>
+    <li>On the <b>Edit</b> tab, find the <b>Install</b> card and press <b>Install</b>. The Pi downloads and builds the hotspot
+      programs. On a Pi Zero 2 W this takes a long time. You can close the page; the build goes on.</li>
+    <li>On the same tab, open <b>Hotspot settings</b>. Fill in the frequency, your call sign and your DMR ID, and save.</li>
+    <li>Under <b>BrandMeister</b> and <b>TGIF</b>, press <b>Settings</b>, type the password and save. A network without a password
+      is left out.</li>
+  </ol>
+  <p>The line at the top of the page, or below the favorites, always says what is still missing.</p>
+  <h3>The handheld</h3>
+  <table>
+    <tr><th>Channel setting</th><th>Value</th></tr>
+    <tr><td>Receive and transmit frequency</td><td>Both the same as in Hotspot settings, for example 438.800 MHz</td></tr>
+    <tr><td>Color code</td><td>The same as in Hotspot settings, 1 by default</td></tr>
+    <tr><td>Time slot</td><td>2</td></tr>
+    <tr><td>Contact, or transmit talkgroup</td><td>TG 9, as a group call</td></tr>
+    <tr><td>Receive group list</td><td>One with TG 9 in it</td></tr>
+    <tr><td>Power</td><td>The lowest. Close to the DM-1701, a strong signal is worse than a weak one.</td></tr>
+  </table>
+  <div class="call tip"><span class="t">FIRST TEST</span>On the Gateway tab, pick BrandMeister and press <b>Parrot (echo test)</b>. Key up on
+    TG 9, say something and let go. The parrot plays it back.</div>
+</section>
+
+<section class="chapter">
+  <h2><span class="n">3</span>The Gateway tab: picking where to talk</h2>
+  <figure><img class="shot" style="width:88%;margin:0 auto" src="img/gateway.jpg" alt="The Gateway tab">
+    <figcaption><b>Gateway.</b> On the air now at the top, then the favorites of one network. The row in gold is on the air.</figcaption></figure>
+  <ol class="steps">
+    <li>Pick a network in the menu. The list below shows its favorites.</li>
+    <li>Press a favorite. Or type a talkgroup or room number and press <b>Connect</b>.</li>
+    <li>Wait a few seconds. The gateway leaves the old place, switches, and keys up on the new one for you.</li>
+    <li>Talk on TG 9.</li>
+  </ol>
+  <table>
+    <tr><th>Button</th><th>What it does</th></tr>
+    <tr><td>Connect</td><td>Leaves what is connected, joins the number in the box and starts it.</td></tr>
+    <tr><td>Save</td><td>Adds the number in the box to this network's favorites.</td></tr>
+    <tr><td>Start</td><td>Sends the key-up again: one second of silence, to the network only. The radio does not transmit for it. Use
+      it when a network has gone quiet on you.</td></tr>
+    <tr><td>Disconnect</td><td>Leaves the talkgroup or room. After it, the Pi plays nothing until you pick again or key up.</td></tr>
+    <tr><td>Transmit off</td><td>Takes the hotspot off the air. It comes back when you press <b>Transmit on</b>, or when the Pi restarts.</td></tr>
+  </table>
+  <h3>Colors in the list</h3>
+  <p>The picked row has its network's color: blue for BrandMeister and TGIF, purple for YSF and M17, lime for NXDN and orange for
+    P25. It turns amber and gold while someone talks there. The green dot marks the row that is connected.</p>
+  <h3>Notices</h3>
+  <p>Notices show below the list. <b>OK</b>, or a click on the notice, takes it away. Below them, a chain of boxes follows the signal
+    from your handheld to the network, so you can see which part is not working.</p>
+  <h3>Dialing on the handheld instead</h3>
+  <p>Any other talkgroup you key up on goes straight through, without the page. BrandMeister takes the plain number. Every other
+    network has a <b>prefix</b>, one or two digits in front, and the number behind it is filled up with zeros to six digits.</p>
+  <table>
+    <tr><th>You want</th><th>Dial</th><th>To leave</th></tr>
+    <tr><td>TG 91 on BrandMeister</td><td class="mono">91</td><td class="mono">4000</td></tr>
+    <tr><td>TG 31665 on TGIF (prefix 5)</td><td class="mono">5031665</td><td class="mono">5004000</td></tr>
+    <tr><td>YSF room 52 (prefix 7)</td><td class="mono">7000052</td><td class="mono">7000000</td></tr>
+  </table>
+</section>
+
+<section class="flow">
+  <h2><span class="n">4</span>The Last Heard tab</h2>
+  <figure><img class="shot mid" src="img/heard.jpg" alt="The Last Heard tab">
+    <figcaption><b>Last Heard.</b> The top list is the whole network. The one below it is only this gateway.</figcaption></figure>
+  <p><b>Last heard</b> shows who is talking anywhere on your DMR networks, from the networks' own websites.</p>
+  <ul>
+    <li><b>My talkgroups</b> shows your favorites and the one picked now. <b>Everything</b> shows all calls.</li>
+    <li><b>Pause</b> holds the list still while you read. New calls are counted and come in when you go on.</li>
+    <li>Press a talkgroup to connect to it.</li>
+    <li>It is read only while this tab is open. YSF, NXDN, P25 and M17 rooms have no such list.</li>
+  </ul>
+  <p><b>Through this gateway</b> shows what went through your hotspot: green rows came from your handheld, the others from a
+    network.</p>
+</section>
+
+<section class="flow">
+  <h2><span class="n">5</span>Networks and favorites</h2>
+  <p>Each network has a card on the <b>Edit</b> tab. A new gateway has BrandMeister, TGIF and DMR2YSF on, and the other three
+    room networks off.</p>
+  <figure><img class="shot mid" src="img/edit.jpg" alt="The Edit tab">
+    <figcaption><b>Edit.</b> Everything is folded. <b>Show</b> opens a card.</figcaption></figure>
+  <h3>Favorites</h3>
+  <figure><img class="shot mid" src="img/tgif.jpg" alt="The favorites of a network">
+    <figcaption><b>A network's favorites.</b> A name and the plain number. The arrow moves a row up, the red cross removes it.</figcaption></figure>
+  <ul>
+    <li>Type the plain number, without the prefix. If you type it with the prefix, the page takes it off.</li>
+    <li>For a private call, put <code>#</code> after the number: <code>9990#</code> is BrandMeister's parrot.</li>
+    <li>Press <b>Save</b>. Nothing is kept before that. The card grows by 10 rows when it is full.</li>
+    <li>All networks together hold 120 favorites.</li>
+  </ul>
+  <h3>Adding a network</h3>
+  <figure><img class="shot mid" src="img/addnet.jpg" alt="Add a network">
+    <figcaption><b>Add a network.</b> The lists of names and servers come from Pi-Star's host file.</figcaption></figure>
+  <ol class="steps">
+    <li>Press <b>Add a network</b>, pick its name and then its server. <b>Type my own…</b> takes a name and an address that are not
+      in the list. A port other than 62031 goes behind the address, as in <code>example.net:55555</code>.</li>
+    <li>Check the password. Many networks use the same one for everybody and it is filled in. BrandMeister and TGIF want your own.</li>
+    <li>Keep the prefix that is offered, or pick another. It is what you put in front of a number on the handheld.</li>
+    <li>Press <b>Save network</b>.</li>
+  </ol>
+  <table class="keep">
+    <tr><th>Prefix</th><th>Used by</th></tr>
+    <tr><td>none</td><td>One network can work without a prefix. Talkgroups you dial go to it as they are. This is BrandMeister at first.</td></tr>
+    <tr><td>5</td><td>TGIF</td></tr>
+    <tr><td>7, 9, 1, 15</td><td>DMR2YSF, DMR2NXDN, DMR2P25 and DMR2M17, while they are on</td></tr>
+    <tr><td>2, 3, 4, 6, 8</td><td>Free for your networks</td></tr>
+    <tr><td>10 to 14</td><td>Free too, but to dial them the handheld has to take 8-digit talkgroups. Picking on the page works with any handheld.</td></tr>
+  </table>
+  <p>Two networks on the same server, such as two TGIF cards, share one sign-in and one prefix.</p>
+</section>
+
+<section class="flow">
+  <h2><span class="n">6</span>YSF, NXDN, P25 and M17 rooms</h2>
+  <p>Your DMR handheld can talk in rooms of four other digital modes. The Pi changes the voice from one mode to the other. The radios
+    only ever carry DMR.</p>
+  <table>
+    <tr><th>Card</th><th>Reaches</th><th>Prefix</th><th>Example on the handheld</th><th>To leave</th></tr>
+    <tr><td>DMR2YSF</td><td>YSF (System Fusion) rooms</td><td>7</td><td class="mono">7000052 = room 52</td><td class="mono">7000000</td></tr>
+    <tr><td>DMR2NXDN</td><td>NXDN rooms</td><td>9</td><td class="mono">9010200 = room 10200</td><td class="mono">9000000</td></tr>
+    <tr><td>DMR2P25</td><td>P25 rooms</td><td>1</td><td class="mono">1022022 = room 22022</td><td class="mono">1000000</td></tr>
+    <tr><td>DMR2M17</td><td>M17 reflectors, one module each</td><td>15</td><td class="mono">15000001 = ECHO</td><td class="mono">15000000</td></tr>
+  </table>
+  <h3>Using a room</h3>
+  <ol class="steps">
+    <li>On the Edit tab, press <b>Turn on</b> on the card. If the page then says that its programs are not built, press <b>Update</b> on the
+      Install card and wait.</li>
+    <li>Press <b>Show</b>. Type in <b>Find a room</b>: a name, a number or a country. Press the room you want.</li>
+    <li>Press <b>Save</b>. The room is now a favorite.</li>
+    <li>On the Gateway tab, pick DMR2YSF (or the other mode) in the menu and press the room.</li>
+  </ol>
+  <figure><img class="shot mid" src="img/m17.jpg" alt="The DMR2M17 card">
+    <figcaption><b>DMR2M17.</b> M17 rooms are a reflector's name and a module.</figcaption></figure>
+  <h3>Your ID in the rooms</h3>
+  <p>These are in <b>Hotspot settings</b>, and show while the mode is on.</p>
+  <table class="keep">
+    <tr><th>Setting</th><th>What it is for</th></tr>
+    <tr><td>NXDN ID</td><td>Leave it empty: it is found by your call sign. Type it if radioid.net gave you one that is not in the list yet.</td></tr>
+    <tr><td>NXDN name ending</td><td>Tells this gateway apart from your other node in the rooms' lists, for example <code>N0CALL 2</code>.</td></tr>
+    <tr><td>M17 call sign ending</td><td>Two letters, for example <code>N0CALL-AB</code>. It needs a call sign of up to 6 characters.</td></tr>
+  </table>
+  <h3>Good to know</h3>
+  <ul>
+    <li><b>Try an echo first.</b> M17 has <b>ECHO</b>, which runs on your Pi. The other modes have parrot rooms in their lists.</li>
+    <li><b>Too quiet?</b> The NXDN, P25 and M17 cards can raise your voice by 3, 6 or 9 dB. What you hear stays the same. YSF has no such setting.</li>
+    <li><b>M17 has no "all modules".</b> A hotspot joins one module at a time. A module that the reflector does not have shows as
+      turned away.</li>
+    <li><b>You are in one room at a time.</b> Picking another place leaves the room.</li>
+  </ul>
+</section>
+
+<section class="flow">
+  <h2><span class="n">7</span>The other cards on the Edit tab</h2>
+  <h3>Hotspot settings</h3>
+  <figure><img class="shot mid" src="img/hotspot.jpg" alt="Hotspot settings">
+    <figcaption><b>Hotspot settings.</b> Saving restarts the hotspot. It is off the air for a few seconds.</figcaption></figure>
+  <table class="keep">
+    <tr><th>Setting</th><th>Meaning</th></tr>
+    <tr><td>Frequency</td><td>One frequency for sending and receiving. The line below it warns about the satellite segments and
+      frequencies outside the US amateur bands. Check your local band plan as well.</td></tr>
+    <tr><td>Color code</td><td>0 to 15. The handheld has to have the same.</td></tr>
+    <tr><td>Transmit power</td><td>250 mW is enough in and near the house. More power makes the radio warmer.</td></tr>
+    <tr><td>Hotspot number</td><td>01 to 99, put behind your DMR ID. Every hotspot and node you have needs its own.</td></tr>
+    <tr><td>Send call sign in Morse</td><td>Off, or every 5, 10, 15 or 30 minutes. It goes out on the air only, never to a network.</td></tr>
+    <tr><td>Longest transmission</td><td>1, 2 or 3 minutes. Then the hotspot stops a call.</td></tr>
+  </table>
+</section>
+
+<section class="flow">
+  <h3>DM-1701</h3>
+  <figure><img class="shot tall" src="img/dm1701.jpg" alt="The DM-1701 card">
+    <figcaption><b>DM-1701.</b> What the radio does now, and what it says about itself.</figcaption></figure>
+  <p>The gateway asks the radio about itself each time the hotspot starts, never while it runs. So the battery is as it was then.
+    Lines the radio gives no answer to are left out. <b>Handheld error rate</b> tells how well the DM-1701 hears you: under 3% is
+    good. <b>Copy</b> takes the whole card.</p>
+  <h3>Copy from your node</h3>
+  <p>Brings over the DMR and STFU favorites of a node, with their networks and passwords.</p>
+  <ul>
+    <li><b>From another Pi:</b> in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here.</li>
+    <li><b>Node Controller on this Pi:</b> press <b>Copy talkgroups</b>.</li>
+    <li>Two networks on the same server become one. The first keeps its name and password and gets the talkgroups of both.</li>
+  </ul>
+  <h3>User IDs and servers</h3>
+  <p><b>Download</b> gets the list of DMR users (about 17 MB) from radioid.net, so that the page shows call signs and names instead of
+    numbers. The lists of servers and rooms come from pistar.uk and are fetched when they are needed. With <b>daily updates</b> on,
+    all lists are renewed at night, while nobody talks. <b>Remove</b> deletes them.</p>
+  <h3>Config files</h3>
+  <p>An editor for the files behind the page. A line you change in an <code>.ini</code> file stays that way until you change the same setting
+    on the page. A talkgroup you pick writes the picked network's rules again. You do not need this card in daily use.</p>
+  <h3>Text size</h3>
+  <p>A slider for each tab, from 25% to 100%. It is kept in the web browser, so a phone and a computer can differ.</p>
+</section>
+
+<section class="flow">
+  <h3>Install</h3>
+  <figure><img class="shot tall" src="img/install.jpg" alt="The Install card">
+    <figcaption><b>Install.</b> Each step has its own output, with Copy.</figcaption></figure>
+  <table>
+    <tr><th>Button</th><th>What it does</th></tr>
+    <tr><td>Install</td><td>Downloads and builds what is missing. After a stop it goes on where it was.</td></tr>
+    <tr><td>Update</td><td>Shows when a fix is out. It builds only what has changed. The hotspot keeps running until that is ready.</td></tr>
+    <tr><td>Build again</td><td>Builds everything from the start. You rarely need it.</td></tr>
+    <tr><td>Stop</td><td>Ends the build. What is finished is kept.</td></tr>
+    <tr><td>Reset</td><td>For a failed or stopped install. It lists what it would remove and asks first. Your settings, networks and
+      favorites stay, and so does a working install.</td></tr>
+    <tr><td>Slow internet</td><td><b>Auto</b> tests the line and switches by itself. <b>On</b> downloads in small pieces and waits out a line that
+      drops.</td></tr>
+  </table>
+  <h3>Credits</h3>
+  <p>The people behind the programs, the firmware, the lists and the font, with their licenses.</p>
+</section>
+
+<section class="flow">
+  <h2><span class="n">8</span>The System tab</h2>
+  <figure><img class="shot tall" src="img/system.jpg" alt="The System tab">
+    <figcaption><b>System.</b> The Pi, the services, the logs and updates.</figcaption></figure>
+  <table>
+    <tr><th>Card</th><th>What it does</th></tr>
+    <tr><td>Readings</td><td>Processor, temperature, memory and SD card. A warning above them tells of a weak power supply.</td></tr>
+    <tr><td>Services</td><td>Every program of the hotspot, with Restart and Stop.</td></tr>
+    <tr><td>Other services on this Pi</td><td>Only on a node: switches for its other services (section 10).</td></tr>
+    <tr><td>Logs</td><td>One log per part. <b>Copy all</b> takes every log and the state of each network in one go, without the passwords. Use it when
+      you ask someone for help.</td></tr>
+    <tr><td>Network</td><td>The Pi's connection, and whether the servers can be reached.</td></tr>
+    <tr><td>SD card</td><td>Its health, and a read test.</td></tr>
+    <tr><td>Updates</td><td><b>Check GitHub</b> looks for a new version of this page and <b>Update</b> installs it. The hotspot stays on the air. If the new
+      version does not run, the old one comes back by itself.</td></tr>
+    <tr><td>Power</td><td>Restart or shut down the Pi. Both ask first. Wait for its light to stop before you pull the plug.</td></tr>
+  </table>
+</section>
+
+<section class="flow">
+  <div class="call note"><span class="t">CHANNELS</span><b>Testing</b> gets a version as soon as it is out. <b>Stable</b> gets it after it has been in use for a while. As
+    long as there is no Stable version of DMR_1701_Gateway, choose Testing. The <b>Library</b> on the Updates card keeps older versions, so you
+    can go back to one.</div>
+
+  <h2><span class="n">9</span>On a phone: Gateway Mobile</h2>
+  <img class="phone" src="img/phone.jpg" alt="Gateway Mobile">
+  <p>Gateway Mobile is an Android app that shows the gateway's page in a phone layout, with three tabs along the bottom: Gateway, Last
+    Heard and Edit. The System tab is left out; use a web browser for it.</p>
+  <ol class="steps">
+    <li>Get <code>GatewayMobile-0.1.0.apk</code> from the Releases of the repository and install it.</li>
+    <li>Add your gateway: a name, its address, port 8988, HTTPS on.</li>
+    <li>Tap it, accept its certificate and log in.</li>
+  </ol>
+  <ul>
+    <li>Press and hold a gateway in the list for Edit, Delete and Forget its certificate.</li>
+    <li>It has no sound and no microphone. You talk and listen on the handheld.</li>
+    <li><b>Back</b> closes an open box, then goes to the Gateway tab, then to the list.</li>
+    <li>The app needs no update when the gateway gets one. The page comes from the gateway.</li>
+  </ul>
+  <p>A web browser on any other phone works as well.</p>
+  <div style="clear:both"></div>
+
+  <h2><span class="n">10</span>Next to a node</h2>
+  <h3>A node on another Pi</h3>
+  <p>This is the usual way. Both can be in the same home network, and the node's DVSwitch keeps running. Only the
+    <b>hotspot number</b> has to differ: a network keeps one sign-in for each DMR ID and hotspot number, so two with the same pair throw
+    each other out. The same goes for any other hotspot you have.</p>
+  <h3>A node on the same Pi</h3>
+  <ul>
+    <li><b>DVSwitch is turned off</b> while the hotspot runs, because both use the same ports and your DMR ID. AllStarLink keeps working.
+      Uninstalling the gateway turns DVSwitch back on.</li>
+    <li><b>Node Controller's DMR networks</b> are used by the gateway and follow what you change there. A server or password you change on the
+      gateway's page stays yours.</li>
+    <li><b>Other services on this Pi</b>, on the System tab, has switches for ASL3, Allmon3, DVSwitch, USRP2M17 and SvxLink. One you turn off
+      stays off after a restart, until you turn it on again.</li>
+  </ul>
+</section>
+
+<section class="flow">
+  <h2><span class="n">11</span>When something does not work</h2>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td>The page does not open</td><td>Use <code>https://</code> and port 8988. It opens only from your own network. Check it with
+      <code>systemctl status dmrgate</code>.</td></tr>
+    <tr><td>Radio not found</td><td>Is it switched on, and is the cable a data cable? Try another USB port or cable.</td></tr>
+    <tr><td>The radio does not answer</td><td>On the radio, turn on Settings &gt; Connections &gt; Hotspot allowed.</td></tr>
+    <tr><td>Needs its password</td><td>Edit tab, the network's <b>Settings</b>. BrandMeister wants the password from Hotspot Security, not your
+      SelfCare login.</td></tr>
+    <tr><td>The connection keeps dropping</td><td>Another hotspot or node uses the same DMR ID and hotspot number. Change the hotspot number.</td></tr>
+    <tr><td>You hear nothing after a pick</td><td>Press <b>Start</b>, or key up once on TG 9. A network sends nothing before a first key-up. Then
+      check on the Last Heard tab if anybody is talking there.</td></tr>
+    <tr><td>The handheld hears nothing at all</td><td>Compare frequency, color code, slot 2 and TG 9 in the receive group list. While someone talks,
+      the DM-1701 card says "Sending".</td></tr>
+    <tr><td>Your calls do not get in, or break off</td><td>Too close or too strong is the usual reason. Set the handheld to its lowest power, move it farther
+      away, or update RadioFoundry. Look at Handheld error rate.</td></tr>
+    <tr><td>An old talkgroup keeps coming back</td><td>Press <b>Disconnect</b>. If the network has not let go, key up once on TG 9.</td></tr>
+    <tr><td>A room is not linked</td><td>The card on the Edit tab says why. The room may be offline, or gone from the list. Try the mode's parrot
+      or ECHO: if that works, your side is fine.</td></tr>
+    <tr><td>Numbers instead of call signs</td><td>Press <b>Download</b> on the User IDs and servers card.</td></tr>
+    <tr><td>The install stops or fails</td><td>Press the button again: it goes on where it was. On a poor line set Slow internet to On. If it still
+      fails, press Copy at the step that failed, then Reset, and try again.</td></tr>
+  </table>
+  <div class="call tip"><span class="t">ASKING FOR HELP</span>System tab, Logs, <b>Copy all</b>. It has the versions, the state of each network and all logs. Passwords
+    are taken out. Your call sign and DMR ID are in it.</div>
+</section>
+
+<section class="flow">
+  <h2><span class="n">12</span>Files, services and commands</h2>
+  <table class="keep">
+    <tr><th>Item</th><th>Where</th></tr>
+    <tr><td>Program</td><td class="mono">/usr/local/bin/dmrgate.py</td></tr>
+    <tr><td>Web page</td><td class="port">8988 (HTTPS)</td></tr>
+    <tr><td>Settings</td><td><code>/etc/asl_dvs/dmrgate/dmrgate.json</code>, with the <code>.ini</code> files beside it. They hold the network passwords.</td></tr>
+    <tr><td>Hotspot programs</td><td class="mono">/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/</td></tr>
+    <tr><td>Lists and build folder</td><td class="mono">/var/lib/asl_dvs/dmrgate/</td></tr>
+    <tr><td>Certificate</td><td>The node's own (<code>/etc/asl_dvs/tls/node</code>), else one in <code>/etc/asl_dvs/dmrgate/tls</code></td></tr>
+  </table>
+  <table class="keep">
+    <tr><th>Service</th><th>What it does</th></tr>
+    <tr><td class="mono">dmrgate</td><td>This page</td></tr>
+    <tr><td class="mono">mmdvmhost</td><td>Runs the radio</td></tr>
+    <tr><td class="mono">dmrgateway</td><td>Joins the DMR networks</td></tr>
+    <tr><td class="mono">dmrgate-ysf, dmrgate-dmr2ysf</td><td>YSF rooms</td></tr>
+    <tr><td class="mono">dmrgate-nxdn, dmrgate-dmr2nxdn</td><td>NXDN rooms</td></tr>
+    <tr><td class="mono">dmrgate-p25, dmrgate-dmr2p25</td><td>P25 rooms</td></tr>
+    <tr><td class="mono">dmrgate-m17, dmrgate-dmr2m17</td><td>M17 rooms</td></tr>
+  </table>
+  <h3>Commands</h3>
+  <pre><span class="c"># the page's own log</span>
+journalctl -u dmrgate -n 100
+
+<span class="c"># the version</span>
+python3 /usr/local/bin/dmrgate.py --version
+
+<span class="c"># remove it, with the hotspot programs; the settings stay</span>
+sudo python3 /usr/local/bin/dmrgate.py --uninstall</pre>
+  <h3>Limits</h3>
+  <ul>
+    <li>DMR only on the air, one time slot, one frequency for both ways.</li>
+    <li>20 networks and 120 favorites.</li>
+    <li>D-Star, POCSAG and FM are not supported, nor are YSF's FCS rooms.</li>
+    <li>The page is for your own network. From elsewhere, use Tailscale or a VPN.</li>
+  </ul>
+</section>
+
+</body>
+</html>

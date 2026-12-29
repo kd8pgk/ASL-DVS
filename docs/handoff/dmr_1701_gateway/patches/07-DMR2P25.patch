@@ -1,0 +1,564 @@
+diff --git a/DMR2P25/Conf.cpp b/DMR2P25/Conf.cpp
+index 24d0949..11eb561 100644
+--- a/DMR2P25/Conf.cpp
++++ b/DMR2P25/Conf.cpp
+@@ -45,6 +45,7 @@ m_dmrRptPort(0U),
+ m_dmrLocalAddress(),
+ m_dmrLocalPort(0U),
+ m_dmrDebug(false),
++m_voiceLevel(0U),
+ m_p25DstId(0U),
+ m_p25DstAddress(),
+ m_p25DstPort(0U),
+@@ -108,7 +109,6 @@ bool CConf::read()
+       value[len - 1U] = '\0';
+       value++;
+     }
+-	::fprintf(stderr, "CConf key:val:section == %s:%s:%d\n", key, value, section);
+ 	if (section == SECTION_P25_NETWORK) {
+ 		if (::strcmp(key, "Callsign") == 0)
+ 			m_callsign = value;
+@@ -137,6 +137,8 @@ bool CConf::read()
+ 			m_dmrLocalPort = (unsigned int)::atoi(value);
+ 		else if (::strcmp(key, "Debug") == 0)
+ 			m_dmrDebug = ::atoi(value) == 1;
++		else if (::strcmp(key, "VoiceLevel") == 0)
++			m_voiceLevel = (unsigned int)::atoi(value);
+ 	} else if (section == SECTION_DMRID_LOOKUP) {
+ 		if (::strcmp(key, "File") == 0)
+ 			m_dmrIdLookupFile = value;
+@@ -219,6 +221,11 @@ unsigned int CConf::getDMRLocalPort() const
+ 	return m_dmrLocalPort;
+ }
+ 
++unsigned int CConf::getVoiceLevel() const
++{
++	return m_voiceLevel;
++}
++
+ bool CConf::getDMRDebug() const
+ {
+ 	return m_dmrDebug;
+diff --git a/DMR2P25/Conf.h b/DMR2P25/Conf.h
+index 389f462..9a14bbf 100644
+--- a/DMR2P25/Conf.h
++++ b/DMR2P25/Conf.h
+@@ -48,6 +48,7 @@ public:
+   std::string  getDMRLocalAddress() const;
+   unsigned int getDMRLocalPort() const;
+   bool         getDMRDebug() const;
++  unsigned int getVoiceLevel() const;
+ 
+   // The DMR Id section
+   std::string  getDMRIdLookupFile() const;
+@@ -70,6 +71,7 @@ private:
+   std::string  m_dmrLocalAddress;
+   unsigned int m_dmrLocalPort;
+   bool         m_dmrDebug;
++  unsigned int m_voiceLevel;
+   
+   unsigned int m_p25DstId;
+   std::string  m_p25DstAddress;
+diff --git a/DMR2P25/DMR2P25.cpp b/DMR2P25/DMR2P25.cpp
+index 949a9ef..d5a389b 100644
+--- a/DMR2P25/DMR2P25.cpp
++++ b/DMR2P25/DMR2P25.cpp
+@@ -277,7 +277,7 @@ int CDMR2P25::run()
+ 	std::string p25_localAddress = m_conf.getP25LocalAddress();
+ 	unsigned int p25_localPort   = m_conf.getP25LocalPort();
+ 	bool p25_debug               = m_conf.getP25NetworkDebug();
+-	::fprintf(stderr, "%s : %s\n", p25_dstAddress.c_str(), p25_localAddress.c_str());
++	MBEVocoder::setLevel(m_conf.getVoiceLevel());
+ 	 
+ 	m_p25Network = new CP25Network(p25_localAddress, p25_localPort, p25_dstAddress, p25_dstPort, m_callsign, p25_debug);
+ 
+@@ -329,7 +329,12 @@ int CDMR2P25::run()
+ 	p25Watch.start();
+ 	dmrWatch.start();
+ 
+-	unsigned char p25_cnt = 0;
++	CTimer callWatchdog(1000U, 0U, 500U);
++	bool netCall = false;
++	unsigned int rfSrc = 0U;
++	unsigned int netSrc = 0U;
++	unsigned int netDst = 0U;
++	unsigned int p25_cnt = 0U;
+ 	unsigned char dmr_cnt = 0;
+ 
+ 	LogMessage("Starting DMR2P25-%s", VERSION);
+@@ -342,7 +347,7 @@ int CDMR2P25::run()
+ 
+ 		if (p25Watch.elapsed() > P25_FRAME_PER) {
+ 			unsigned int p25FrameType = m_conv.getP25(m_p25Frame);
+-			m_p25Src = m_dmrSrc;
++			m_p25Src = rfSrc;
+ 			m_p25Dst = m_dmrDst;
+ 
+ 			if(p25FrameType == TAG_HEADER) {
+@@ -357,7 +362,7 @@ int CDMR2P25::run()
+ 				unsigned int p25step = p25_cnt % 18U;
+ 				//CUtils::dump(1U, "P25 Data", m_p25Frame, 11U);
+ 
+-				if (p25_cnt > 2U) {
++				{
+ 					switch (p25step) {
+ 					case 0x00U:
+ 						::memcpy(buffer, REC62, 22U);
+@@ -468,21 +473,28 @@ int CDMR2P25::run()
+ 		while (m_p25Network->readData(m_p25Frame, 22U) > 0U) {
+ 			//CUtils::dump(1U, "P25 Data", m_p25Frame, 22U);
+ 			if (m_p25Frame[0U] != 0xF0U && m_p25Frame[0U] != 0xF1U) {
+-				if (m_p25Frame[0U] == 0x62U && !m_p25info) {
++				callWatchdog.start();
++				if (!netCall && m_p25Frame[0U] != 0x80U) {
++					netCall = true;
++					netSrc = 0U;
++					m_p25info = false;
+ 					m_p25Frames = 0;
+ 					m_conv.putP25Header();
+-				} else if (m_p25Frame[0U] == 0x65U && !m_p25info) {
+-					m_p25Dst  = (m_p25Frame[1U] << 16) & 0xFF0000U;
+-					m_p25Dst |= (m_p25Frame[2U] << 8)  & 0x00FF00U;
+-					m_p25Dst |= (m_p25Frame[3U] << 0)  & 0x0000FFU;
++				}
++				if (m_p25Frame[0U] == 0x65U && !m_p25info) {
++					netDst  = (m_p25Frame[1U] << 16) & 0xFF0000U;
++					netDst |= (m_p25Frame[2U] << 8)  & 0x00FF00U;
++					netDst |= (m_p25Frame[3U] << 0)  & 0x0000FFU;
+ 				} else if (m_p25Frame[0U] == 0x66U && !m_p25info) {
+-					m_p25Src  = (m_p25Frame[1U] << 16) & 0xFF0000U;
+-					m_p25Src |= (m_p25Frame[2U] << 8)  & 0x00FF00U;
+-					m_p25Src |= (m_p25Frame[3U] << 0)  & 0x0000FFU;
+-					LogMessage("Received P25 audio: Src: %d Dst: %d", m_p25Src, m_p25Dst);
++					netSrc  = (m_p25Frame[1U] << 16) & 0xFF0000U;
++					netSrc |= (m_p25Frame[2U] << 8)  & 0x00FF00U;
++					netSrc |= (m_p25Frame[3U] << 0)  & 0x0000FFU;
++					LogMessage("Received P25 audio: Src: %u Dst: %u", netSrc, netDst);
+ 					m_p25info = true;
+ 				} else if (m_p25Frame[0U] == 0x80U) {
+ 					LogMessage("P25 received end of voice transmission, %.1f seconds", float(m_p25Frames) / 50.0F);
++					callWatchdog.stop();
++					netCall = false;
+ 					m_p25info = false;
+ 					m_conv.putP25EOT();
+ 				}
+@@ -491,10 +503,19 @@ int CDMR2P25::run()
+ 			}
+ 		}
+ 
+-		if (dmrWatch.elapsed() > DMR_FRAME_PER && m_p25Frames > 4U) {
++		callWatchdog.clock(ms);
++		if (callWatchdog.isRunning() && callWatchdog.hasExpired()) {
++			LogMessage("P25 call broke off, %.1f seconds", float(m_p25Frames) / 50.0F);
++			callWatchdog.stop();
++			netCall = false;
++			m_p25info = false;
++			m_conv.putP25EOT();
++		}
++
++		if (dmrWatch.elapsed() > DMR_FRAME_PER && (m_p25info || !netCall || m_p25Frames > 20U)) {
+ 			unsigned int dmrFrameType = m_conv.getDMR(m_dmrFrame);
+-			m_dmrSrc = m_p25Src;
+-			m_dstid = m_p25Dst;
++			m_dmrSrc = netSrc;
++			m_dstid = netDst;
+ 			if(dmrFrameType == TAG_HEADER) {
+ 				CDMRData rx_dmrdata;
+ 				dmr_cnt = 0U;
+@@ -651,6 +672,7 @@ int CDMR2P25::run()
+ 
+ 		while (m_dmrNetwork->read(tx_dmrdata) > 0U) {
+ 			m_dmrSrc = tx_dmrdata.getSrcId();
++			rfSrc = m_dmrSrc;
+ 			m_dmrDst = tx_dmrdata.getDstId();
+ 			
+ 			FLCO netflco = tx_dmrdata.getFLCO();
+@@ -721,6 +743,9 @@ int CDMR2P25::run()
+ 		stopWatch.start();
+ 
+ 		m_dmrNetwork->clock(ms);
++
++		if (ms < 5U)
++			CThread::sleep(5U);
+ 		
+ 	}
+ 
+diff --git a/DMR2P25/MBEVocoder.cpp b/DMR2P25/MBEVocoder.cpp
+index 3e2513c..867a836 100644
+--- a/DMR2P25/MBEVocoder.cpp
++++ b/DMR2P25/MBEVocoder.cpp
+@@ -1,125 +1,158 @@
+-/* 
+-*   Copyright (C) 2016,2017 by Jonathan Naylor G4KLX
+-*   Copyright (C) 2018 by Andy Uribe CA6JAU
+-* 	Copyright (C) 2020 by Doug McLain AD8DP
+-*
+-*   This program is free software; you can redistribute it and/or modify
+-*   it under the terms of the GNU General Public License as published by
+-*   the Free Software Foundation; either version 2 of the License, or
+-*   (at your option) any later version.
+-*
+-*   This program is distributed in the hope that it will be useful,
+-*   but WITHOUT ANY WARRANTY; without even the implied warranty of
+-*   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-*   GNU General Public License for more details.
+-*
+-*   You should have received a copy of the GNU General Public License
+-*   along with this program; if not, write to the Free Software
+-*   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+-*/
++#include <cmath>
++#include <cstdint>
+ #include <cstring>
+-#include <md380_vocoder.h>
++#include <ambe_encoder.cc>
++#include "imbe_vocoder/imbe_vocoder.h"
++#include "imbe_vocoder/aux_sub.h"
++#include "imbe_vocoder/ch_decode.h"
++#include "imbe_vocoder/ch_encode.h"
+ #include "MBEVocoder.h"
+ 
++static const float BASE_LEVEL = 8.0F;
++static const int PITCH_LAST = 207;
++static const int WORDS[8] = { 12, 12, 12, 12, 11, 11, 11, 7 };
++static const int BITS[9][9] = {
++	{ 0, 1, 2, 3, 37, 38, 39, -1 }, { 4, 5, 6, 7, 35, -1 }, { 8, 9, 10, 11, 36, -1 }, { 12, 13, 14, 15, 16, 17, 18, 19, 40 },
++	{ 20, 21, 22, 23, 41, 42, 43, -1 }, { 24, 25, 26, 27, 44, -1 }, { 28, 29, 30, 45, -1 }, { 31, 32, 33, 46, -1 }, { 34, 47, 48, -1 } };
++static float voiceLevel = BASE_LEVEL;
+ 
+-const uint8_t  BIT_MASK_TABLE8[]  = { 0x80U, 0x40U, 0x20U, 0x10U, 0x08U, 0x04U, 0x02U, 0x01U };
+-#define WRITE_BIT8(p,i,b)   p[(i)>>3] = (b) ? (p[(i)>>3] | BIT_MASK_TABLE8[(i)&7]) : (p[(i)>>3] & ~BIT_MASK_TABLE8[(i)&7])
+-#define READ_BIT8(p,i)     (p[(i)>>3] & BIT_MASK_TABLE8[(i)&7])
+-
+-MBEVocoder::MBEVocoder(void)
++static int within(int value, int low, int high)
+ {
+-	md380_init();
++	return value < low ? low : value > high ? high : value;
+ }
+ 
+-void MBEVocoder::decode_4400(int16_t *pcm, uint8_t *imbe)
++struct State {
++	State() { mbe_initMbeParms(&cur, &prev, &enhanced); mbe_initErrParms(&errors); }
++
++	imbe_vocoder voice;
++	mbe_parms cur, prev, enhanced;
++	mbe_errs errors;
++};
++
++struct ToDMR : State {
++	ToDMR() { ::memset(b, 0, sizeof(b)); }
++
++	void turn(int16_t frame[8], uint8_t bits[49])
++	{
++		IMBE_PARAM* p = &voice.my_imbe_param;
++		decode_frame_vector(p, frame);
++		v_uv_decode(p);
++		voice.sa_decode(p);
++		p->ref_pitch = Word16(within(p->b_vec[0], 0, PITCH_LAST) * 128 + 5056);
++		encode_ambe(p, b, &cur, &prev, &errors, false, 3.0F);
++		encode_49bit(bits, b);
++	}
++
++	int b[9];
++};
++
++struct ToP25 : State {
++	void turn(const uint8_t bits[49], int16_t frame[8])
++	{
++		int b[9];
++		for (int k = 0; k < 9; k++) {
++			b[k] = 0;
++			for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
++				b[k] = (b[k] << 1) | bits[BITS[k][i]];
++		}
++		if (mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b) >= 2)
++			mbe_useLastMbeParms(&cur, &prev);
++
++		IMBE_PARAM* p = &voice.my_imbe_param;
++		int pitch = within(int(::floorf(4.0F * float(M_PI) / cur.w0 - 39.0F)), 0, PITCH_LAST);
++		float w0 = 4.0F * float(M_PI) / (pitch + 39.5F);
++		int count = within(int((60647U * unsigned((2 * pitch + 81) >> 3)) >> 16), 9, 56);
++		p->b_vec[0] = pitch;
++		p->num_harms = count;
++		p->num_bands = count <= 36 ? (count + 2) / 3 : 12;
++
++		for (int n = 1; n <= count; n++) {
++			float at = ::fminf(::fmaxf(n * w0 / cur.w0, 1.0F), float(cur.L));
++			int low = int(at), high = low < cur.L ? low + 1 : low;
++			float part = at - low;
++			float level = ::expf((1.0F - part) * ::logf(cur.Ml[low] + 0.01F) + part * ::logf(cur.Ml[high] + 0.01F)) * voiceLevel;
++			p->sa[n - 1] = Word16(::fminf(::fmaxf(level, 1.0F), 32000.0F));
++		}
++
++		int voiced = 0;
++		for (int k = 0; k < p->num_bands; k++) {
++			int first = 3 * k + 1, last = k == p->num_bands - 1 ? count : 3 * k + 3;
++			float yes = 0.0F, no = 0.0F;
++			for (int n = first; n <= last; n++)
++				(cur.Vl[within(int(n * w0 / cur.w0 + 0.5F), 1, cur.L)] ? yes : no) += float(p->sa[n - 1]) * p->sa[n - 1];
++			voiced = (voiced << 1) | (yes > no);
++			for (int n = first; n <= last; n++)
++				p->v_uv_dsn[n - 1] = yes > no;
++		}
++		p->b_vec[1] = voiced;
++
++		voice.sa_encode(p);
++		encode_frame_vector(p, frame);
++		mbe_moveMbeParms(&cur, &prev);
++	}
++};
++
++struct MBEVocoder::Parts {
++	ToDMR down;
++	ToP25 up;
++};
++
++MBEVocoder::MBEVocoder() :
++m_parts(new Parts)
+ {
+-	int16_t frame[8U] = {0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000};
+-	unsigned int offset = 0U;
+-
+-	int16_t mask = 0x0800;
+-	for (unsigned int i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		frame[0U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	mask = 0x0800;
+-	for (unsigned int i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		frame[1U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	mask = 0x0800;
+-	for (unsigned int i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		frame[2U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	mask = 0x0800;
+-	for (unsigned int i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		frame[3U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	mask = 0x0400;
+-	for (unsigned int i = 0U; i < 11U; i++, mask >>= 1, offset++)
+-		frame[4U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	mask = 0x0400;
+-	for (unsigned int i = 0U; i < 11U; i++, mask >>= 1, offset++)
+-		frame[5U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	mask = 0x0400;
+-	for (unsigned int i = 0U; i < 11U; i++, mask >>= 1, offset++)
+-		frame[6U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	mask = 0x0040;
+-	for (unsigned int i = 0U; i < 7U; i++, mask >>= 1, offset++)
+-		frame[7U] |= READ_BIT8(imbe, offset) != 0x00U ? mask : 0x0000;
+-
+-	vocoder.imbe_decode(frame, pcm);
+ }
+ 
+-void MBEVocoder::encode_4400(int16_t *pcm, uint8_t *imbe)
++MBEVocoder::~MBEVocoder()
+ {
+-	int16_t frame_vector[8];
+-	memset(imbe, 0, 9);
+-
+-	vocoder.imbe_encode(frame_vector, pcm);
+-	//vocoder.set_gain_adjust(1.0);
+-	uint32_t offset = 0U;
+-	int16_t mask = 0x0800;
+-	
+-	for (uint32_t i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[0U] & mask) != 0);
+-
+-	mask = 0x0800;
+-	for (uint32_t i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[1U] & mask) != 0);
+-
+-	mask = 0x0800;
+-	for (uint32_t i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[2U] & mask) != 0);
+-
+-	mask = 0x0800;
+-	for (uint32_t i = 0U; i < 12U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[3U] & mask) != 0);
+-
+-	mask = 0x0400;
+-	for (uint32_t i = 0U; i < 11U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[4U] & mask) != 0);
+-
+-	mask = 0x0400;
+-	for (uint32_t i = 0U; i < 11U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[5U] & mask) != 0);
++	delete m_parts;
++}
+ 
+-	mask = 0x0400;
+-	for (uint32_t i = 0U; i < 11U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[6U] & mask) != 0);
++void MBEVocoder::setLevel(unsigned int level)
++{
++	voiceLevel = BASE_LEVEL * ::powf(10.0F, float(level) / 20.0F);
++}
+ 
+-	mask = 0x0040;
+-	for (uint32_t i = 0U; i < 7U; i++, mask >>= 1, offset++)
+-		WRITE_BIT8(imbe, offset, (frame_vector[7U] & mask) != 0);
++void MBEVocoder::decode_4400(int16_t* pcm, uint8_t* imbe)
++{
++	::memcpy(pcm, imbe, 11U);
++}
+ 
++void MBEVocoder::decode_2450(int16_t* pcm, uint8_t* ambe)
++{
++	::memcpy(pcm, ambe, 7U);
+ }
+ 
+-void MBEVocoder::decode_2450(int16_t *pcm, uint8_t *ambe49)
++void MBEVocoder::encode_2450(int16_t* pcm, uint8_t* ambe)
+ {
+-	md380_decode(ambe49, pcm);
++	const uint8_t* in = (const uint8_t*)pcm;
++	int16_t frame[8];
++	uint8_t bits[49];
++	for (int w = 0, at = 0; w < 8; w++) {
++		frame[w] = 0;
++		for (int i = 0; i < WORDS[w]; i++, at++)
++			frame[w] = (frame[w] << 1) | ((in[at >> 3] >> (7 - (at & 7))) & 1);
++	}
++
++	m_parts->down.turn(frame, bits);
++
++	::memset(ambe, 0, 7U);
++	for (int i = 0; i < 49; i++)
++		ambe[i >> 3] |= (bits[i] & 1) << (7 - (i & 7));
+ }
+ 
+-void MBEVocoder::encode_2450(int16_t *pcm, uint8_t *ambe49)
++void MBEVocoder::encode_4400(int16_t* pcm, uint8_t* imbe)
+ {
+-	md380_encode(ambe49, pcm);
++	const uint8_t* in = (const uint8_t*)pcm;
++	int16_t frame[8];
++	uint8_t bits[49];
++	for (int i = 0; i < 49; i++)
++		bits[i] = (in[i >> 3] >> (7 - (i & 7))) & 1;
++
++	m_parts->up.turn(bits, frame);
++
++	::memset(imbe, 0, 11U);
++	for (int w = 0, at = 0; w < 8; w++) {
++		for (int i = WORDS[w] - 1; i >= 0; i--, at++)
++			imbe[at >> 3] |= ((frame[w] >> i) & 1) << (7 - (at & 7));
++	}
+ }
+diff --git a/DMR2P25/MBEVocoder.h b/DMR2P25/MBEVocoder.h
+index 1201995..e5f6da2 100644
+--- a/DMR2P25/MBEVocoder.h
++++ b/DMR2P25/MBEVocoder.h
+@@ -1,39 +1,23 @@
+-/* 
+-*   Copyright (C) 2016,2017 by Jonathan Naylor G4KLX
+-*   Copyright (C) 2018 by Andy Uribe CA6JAU
+-* 	Copyright (C) 2020 by Doug McLain AD8DP
+-*
+-*   This program is free software; you can redistribute it and/or modify
+-*   it under the terms of the GNU General Public License as published by
+-*   the Free Software Foundation; either version 2 of the License, or
+-*   (at your option) any later version.
+-*
+-*   This program is distributed in the hope that it will be useful,
+-*   but WITHOUT ANY WARRANTY; without even the implied warranty of
+-*   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-*   GNU General Public License for more details.
+-*
+-*   You should have received a copy of the GNU General Public License
+-*   along with this program; if not, write to the Free Software
+-*   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+-*/
+-
+-#ifndef INCLUDED_AMBE_ENCODER_H
+-#define INCLUDED_AMBE_ENCODER_H
++#if !defined(MBEVOCODER_H)
++#define MBEVOCODER_H
+ 
+ #include <stdint.h>
+-#include <imbe_vocoder_api.h>
+ 
+ class MBEVocoder {
+ public:
+-	void decode_4400(int16_t *, uint8_t *);
+-	void encode_4400(int16_t *, uint8_t *);
+-	void decode_2450(int16_t *, uint8_t *);
+-	void encode_2450(int16_t *, uint8_t *);
+-	MBEVocoder(void);
++	MBEVocoder();
++	~MBEVocoder();
++
++	static void setLevel(unsigned int level);
++
++	void decode_4400(int16_t* pcm, uint8_t* imbe);
++	void decode_2450(int16_t* pcm, uint8_t* ambe);
++	void encode_4400(int16_t* pcm, uint8_t* imbe);
++	void encode_2450(int16_t* pcm, uint8_t* ambe);
+ 
+ private:
+-	imbe_vocoder vocoder;
++	struct Parts;
++	Parts* m_parts;
+ };
+ 
+-#endif /* INCLUDED_AMBE_ENCODER_H */
++#endif
+diff --git a/DMR2P25/MMDVMNetwork.cpp b/DMR2P25/MMDVMNetwork.cpp
+index 11af70b..6414a85 100644
+--- a/DMR2P25/MMDVMNetwork.cpp
++++ b/DMR2P25/MMDVMNetwork.cpp
+@@ -330,6 +330,11 @@ void CMMDVMNetwork::clock(unsigned int ms)
+ 			::memcpy(ack + 0U, "RPTACK", 6U);
+ 			::memcpy(ack + 6U, m_netId, 4U);
+ 			m_socket.write(ack, 10U, m_rptAddress, m_rptPort);
++		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0 && m_configLen == 0U) {
++			unsigned char nak[10U];
++			::memcpy(nak + 0U, "MSTNAK", 6U);
++			::memcpy(nak + 6U, m_buffer + 7U, 4U);
++			m_socket.write(nak, 10U, m_rptAddress, m_rptPort);
+ 		} else if (::memcmp(m_buffer, "RPTPING", 7U) == 0) {
+ 			unsigned char pong[11U];
+ 			::memcpy(pong + 0U, "MSTPONG", 7U);
+diff --git a/DMR2P25/Makefile b/DMR2P25/Makefile
+index cbfc790..1917649 100644
+--- a/DMR2P25/Makefile
++++ b/DMR2P25/Makefile
+@@ -1,7 +1,9 @@
+ CC      ?= gcc
+ CXX     ?= g++
+ CFLAGS  ?= -g -O3 -Wall -std=c++0x -pthread
+-LIBS    = -lm -lpthread -limbe_vocoder -lmd380_vocoder
++LIBS    = -lm -lpthread
++VOICE   = ../../op25/op25/gr-op25_repeater/lib
++VOICES  = ambe.o mbelib.o p25p2_vf.o rs.o $(patsubst $(VOICE)/imbe_vocoder/%.cc,imbe_%.o,$(wildcard $(VOICE)/imbe_vocoder/*.cc))
+ LDFLAGS ?= -g
+ 
+ OBJECTS = 	BPTC19696.o Conf.o CRC.o DelayBuffer.o DMRData.o DMREMB.o DMREmbeddedData.o \
+@@ -11,8 +13,20 @@ OBJECTS = 	BPTC19696.o Conf.o CRC.o DelayBuffer.o DMRData.o DMREMB.o DMREmbedded
+ 
+ all:		DMR2P25
+ 
+-DMR2P25:	$(OBJECTS)
+-		$(CXX) $(OBJECTS) $(CFLAGS) $(LIBS) -o DMR2P25  -Xlinker --section-start=.firmware=0x0800C000 -Xlinker  --section-start=.sram=0x20000000
++DMR2P25:	$(OBJECTS) $(VOICES)
++		$(CXX) $(OBJECTS) $(VOICES) $(CFLAGS) $(LIBS) -o DMR2P25
++
++MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h
++		$(CXX) $(CFLAGS) -w -fno-access-control -I$(VOICE) -c -o $@ $<
++
++imbe_%.o: $(VOICE)/imbe_vocoder/%.cc
++		$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<
++
++%.o: $(VOICE)/%.cc
++		$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<
++
++%.o: $(VOICE)/%.c
++		$(CC) -O2 -w -c -o $@ $<
+ 
+ %.o: %.cpp
+ 		$(CXX) $(CFLAGS) -c -o $@ $<

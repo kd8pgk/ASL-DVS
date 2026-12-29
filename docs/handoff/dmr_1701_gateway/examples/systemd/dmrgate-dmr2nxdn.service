@@ -1,0 +1,27 @@
+# Example made by DMR_1701_Gateway 0.25.0.
+[Unit]
+Description=DMR2NXDN: turns DMR into NXDN and back (DMR_1701_Gateway)
+After=network-online.target mosquitto.service dmrgate-nxdn.service
+Wants=network-online.target dmrgate-nxdn.service
+PartOf=dmrgate-nxdn.service
+ConditionPathExists=/etc/asl_dvs/dmrgate/DMR2NXDN.ini
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=DMR2NXDN.ini:/etc/asl_dvs/dmrgate/DMR2NXDN.ini
+ExecStart=/usr/local/lib/asl_dvs/dmrgate/hotspot/bin/DMR2NXDN ${CREDENTIALS_DIRECTORY}/DMR2NXDN.ini
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

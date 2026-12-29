@@ -1,0 +1,237 @@
+diff --git a/M17Gateway.cpp b/M17Gateway.cpp
+index de3bb81..f0ab282 100644
+--- a/M17Gateway.cpp
++++ b/M17Gateway.cpp
+@@ -327,6 +327,13 @@ int CM17Gateway::run()
+ 				break;
+ 			default:
+ 				LogMessage("Linking failed with %s, trying again", m_reflector.c_str());
++				{
++					CM17Reflector* refl = reflectors.find(m_reflector);
++					if (refl != nullptr) {
++						m_addr    = refl->m_addr;
++						m_addrLen = refl->m_addrLen;
++					}
++				}
+ 				m_network->link(m_reflector, m_addr, m_addrLen, m_module);
+ 				break;
+ 			}
+@@ -337,6 +344,9 @@ int CM17Gateway::run()
+ 			case M17NET_STATUS::LINKED:
+ 				// Nothing to do
+ 				break;
++			case M17NET_STATUS::LINKING:
++				m_status = M17_STATUS::LINKING;
++				break;
+ 			case M17NET_STATUS::FAILED:
+ 				LogMessage("Relinking to reflector %s", m_reflector.c_str());
+ 				m_network->link(m_reflector, m_addr, m_addrLen, m_module);
+@@ -397,7 +407,7 @@ int CM17Gateway::run()
+ 				n++;
+ 
+ 				// Replace the destination callsign with the broadcast callsign
+-				lsf.setDest("ALL");
++				lsf.setDest(m_reflector);
+ 				lsf.getNetwork(buffer + 6U);
+ 
+ 				localNetwork->write(buffer);
+@@ -459,13 +469,22 @@ int CM17Gateway::run()
+ 
+ 			std::string src = lsf.getSource();
+ 			std::string dst = lsf.getDest();
++			bool linked = m_status == M17_STATUS::LINKED || m_status == M17_STATUS::LINKING;
++			bool first  = (buffer[34U] & 0x7FU) == 0x00U && buffer[35U] == 0x00U;
+ 
+ 			if (m_gps != nullptr)
+ 				m_gps->process(lsf);
+ 
+ 			if (dst == "ECHO") {
+ 				if (m_status != M17_STATUS::ECHO) {
+-					m_oldStatus = m_status;
++					if (linked) {
++						LogMessage("Unlinking from reflector %s triggered by %s", m_reflector.c_str(), src.c_str());
++						m_network->unlink();
++					}
++					if (m_reflector != dst)
++						LogMessage("Linked to %s", dst.c_str());
++					m_reflector = dst;
++					m_oldStatus = M17_STATUS::NOTLINKED;
+ 					echo.clear();
+ 				}
+ 
+@@ -480,6 +499,12 @@ int CM17Gateway::run()
+ 				hangTimer.start();
+ 				triggerVoice = true;
+ 			} else if (dst == "UNLINK") {
++				if (m_reflector == "ECHO") {
++					LogMessage("Unlinking from %s", m_reflector.c_str());
++					m_reflector.clear();
++					m_status = m_oldStatus = M17_STATUS::NOTLINKED;
++				}
++
+ 				if (m_status == M17_STATUS::LINKED || m_status == M17_STATUS::LINKING) {
+ 					LogMessage("Unlinking from reflector %s triggered by %s", m_reflector.c_str(), src.c_str());
+ 
+@@ -496,7 +521,7 @@ int CM17Gateway::run()
+ 				std::string reflector = dst;
+ 				char module = reflector.at(M17_CALLSIGN_LENGTH - 1U);
+ 
+-				if (reflector != m_reflector && module >= 'A' && module <= 'Z') {
++				if ((reflector != m_reflector || (!linked && first)) && module >= 'A' && module <= 'Z') {
+ 					if (m_status == M17_STATUS::LINKED || m_status == M17_STATUS::LINKING) {
+ 						LogMessage("Unlinking from reflector %s triggered by %s", m_reflector.c_str(), src.c_str());
+ 
+@@ -506,8 +531,8 @@ int CM17Gateway::run()
+ 					triggerVoice = true;
+ 
+ 					CM17Reflector* refl = reflectors.find(reflector);
++					m_reflector = reflector;
+ 					if (refl != nullptr) {
+-						m_reflector = reflector;
+ 						m_addr      = refl->m_addr;
+ 						m_addrLen   = refl->m_addrLen;
+ 						m_module    = module;
+diff --git a/M17Network.cpp b/M17Network.cpp
+index 6eb718b..6e70af2 100644
+--- a/M17Network.cpp
++++ b/M17Network.cpp
+@@ -38,6 +38,7 @@ m_buffer(1000U, "M17 Network"),
+ m_state(M17NET_STATUS::NOTLINKED),
+ m_encoded(nullptr),
+ m_module(' '),
++m_refused(false),
+ m_timer(1000U, 3U),
+ m_timeout(1000U, 60U)
+ {
+@@ -48,8 +49,10 @@ m_timeout(1000U, 60U)
+ 	m_encoded = new unsigned char[6U];
+ 
+ 	std::string call = callsign;
+-	call.resize(M17_CALLSIGN_LENGTH - 1U, ' ');
+-	call += suffix.substr(0U, 1U);
++	if (call.find('-') == std::string::npos) {
++		call.resize(M17_CALLSIGN_LENGTH - 1U, ' ');
++		call += suffix.substr(0U, 1U);
++	}
+ 
+ 	CM17Utils::encodeCallsign(call, m_encoded);
+ }
+@@ -73,6 +76,7 @@ bool CM17Network::link(const std::string& name, const sockaddr_storage& addr, un
+ 	m_addr    = addr;
+ 	m_addrLen = addrLen;
+ 	m_module  = module;
++	m_refused = false;
+ 
+ 	m_state = M17NET_STATUS::LINKING;
+ 
+@@ -184,6 +188,13 @@ void CM17Network::clock(unsigned int ms)
+ 	}
+ 
+ 	if (::memcmp(buffer + 0U, "NACK", 4U) == 0) {
++		if (m_state == M17NET_STATUS::LINKING && !m_refused) {
++			m_refused = true;
++			sendDisconnect();
++			m_timer.start();
++			return;
++		}
++
+ 		m_timeout.stop();
+ 		m_timer.stop();
+ 		m_state = M17NET_STATUS::REJECTED;
+@@ -192,6 +203,17 @@ void CM17Network::clock(unsigned int ms)
+ 	}
+ 
+ 	if (::memcmp(buffer + 0U, "DISC", 4U) == 0) {
++		if (m_state == M17NET_STATUS::LINKING)
++			return;
++
++		if (m_state == M17NET_STATUS::LINKED) {
++			LogMessage("Link lost to reflector %s", m_name.c_str());
++			m_state = M17NET_STATUS::LINKING;
++			m_timer.start();
++			m_timeout.start();
++			return;
++		}
++
+ 		m_timeout.stop();
+ 		m_timer.stop();
+ 		m_state = M17NET_STATUS::NOTLINKED;
+diff --git a/M17Network.h b/M17Network.h
+index cde555d..4449a91 100644
+--- a/M17Network.h
++++ b/M17Network.h
+@@ -64,6 +64,7 @@ private:
+ 	M17NET_STATUS    m_state;
+ 	unsigned char*   m_encoded;
+ 	char             m_module;
++	bool             m_refused;
+ 	CTimer           m_timer;
+ 	CTimer           m_timeout;
+ 
+diff --git a/Reflectors.cpp b/Reflectors.cpp
+index 29f8e08..7c17421 100644
+--- a/Reflectors.cpp
++++ b/Reflectors.cpp
+@@ -72,16 +72,12 @@ bool CReflectors::load()
+ 
+ 				unsigned int port= (unsigned int)::atoi(p3);
+ 
+-				sockaddr_storage addr;
+-				unsigned int addrLen;
+-				if (CUDPSocket::lookup(host, port, addr, addrLen) == 0) {
++				{
+ 					CM17Reflector* refl = new CM17Reflector;
+ 					refl->m_name    = name;
+-					refl->m_addr    = addr;
+-					refl->m_addrLen = addrLen;
++					refl->m_host    = host;
++					refl->m_port    = port;
+ 					m_reflectors.push_back(refl);
+-				} else {
+-					LogWarning("Unable to resolve the address of %s", host.c_str());
+ 				}
+ 			}
+ 		}
+@@ -142,10 +138,19 @@ CM17Reflector* CReflectors::find(const std::string& name)
+ 	nm.resize(7U);
+ 
+ 	for (std::vector<CM17Reflector*>::iterator it = m_reflectors.begin(); it != m_reflectors.end(); ++it) {
+-		if (nm == (*it)->m_name)
+-			return *it;
++		if (nm == (*it)->m_name) {
++			struct addrinfo hints;
++			::memset(&hints, 0, sizeof(hints));
++			hints.ai_family = AF_INET;
++			if (CUDPSocket::lookup((*it)->m_host, (*it)->m_port, (*it)->m_addr, (*it)->m_addrLen, hints) == 0)
++				return *it;
++
++			LogWarning("Unable to resolve the address of %s", (*it)->m_host.c_str());
++			return nullptr;
++		}
+ 	}
+ 
++	LogWarning("Unable to find reflector %s", name.c_str());
+ 	return nullptr;
+ }
+ 
+diff --git a/Reflectors.h b/Reflectors.h
+index 8e1c5de..740c6e2 100644
+--- a/Reflectors.h
++++ b/Reflectors.h
+@@ -29,12 +29,16 @@ class CM17Reflector {
+ public:
+ 	CM17Reflector() :
+ 	m_name(),
++	m_host(),
++	m_port(0U),
+ 	m_addr(),
+ 	m_addrLen(0U)
+ 	{
+ 	}
+ 
+ 	std::string      m_name;
++	std::string      m_host;
++	unsigned int     m_port;
+ 	sockaddr_storage m_addr;
+ 	unsigned int     m_addrLen;
+ };
