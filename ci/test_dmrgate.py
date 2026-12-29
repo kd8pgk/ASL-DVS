@@ -6055,6 +6055,36 @@ DSTAR_JS = M17_JS[:M17_JS.index('  await page.click("#tab-edit");')].replace("DM
   await page.click("#ereload");
   await page.click("#askyes");
   await page.waitForFunction((x) => document.querySelector(x).value === "", field(5, "name"));
+  const add = card.getByRole("button", { name: "Save repeater" });
+  const reps = () => page.$$eval(".rep", (x) => x.map((n) => n.firstChild.textContent));
+  await add.click();
+  out.rep = [await said("call sign, for example W1AW")];
+  await page.fill("#rpcall", "w9rpt b");
+  await page.press("#rpcall", "Tab");
+  out.rep.push(await page.inputValue("#rpcall") + "/" + await page.inputValue("#rpmod"));
+  await page.fill("#rphost", "https://w9rpt.example.org/");
+  await add.click();
+  out.rep.push(await said("W9RPT B is in your favorites"), await reps(), await page.inputValue(field(5, "reflector")) + "/" + await page.inputValue(field(5, "module")), await page.inputValue("#rpcall") + await page.inputValue("#rphost"));
+  await page.fill("#rpcall", "W1AW");
+  await page.press("#rpcall", "Tab");
+  out.rep.push(await page.inputValue("#rpcall"));
+  await add.click();
+  out.rep.push(await said("Pick the module of W1AW."));
+  await page.selectOption("#rpmod", "C");
+  await add.click();
+  await said("W1AW C is in your favorites");
+  await card.getByRole("button", { name: "Change W9RPT" }).click();
+  out.change = [await page.inputValue("#rpcall"), await page.inputValue("#rplink"), await page.inputValue("#rphost"), await page.evaluate(() => document.activeElement.id)];
+  await page.selectOption("#rplink", "XRF");
+  await page.fill("#rphost", "192.0.2.5");
+  await add.click();
+  out.change.push(await said("W9RPT is saved."), await reps());
+  await page.fill(field(7, "name"), "By hand");
+  await page.fill(field(7, "reflector"), "w9rpt c");
+  await page.press(field(7, "reflector"), "Tab");
+  await page.click("[data-save=DMR2DSTAR]");
+  await said("Saved");
+  out.byhand = await page.inputValue(field(7, "reflector")) + "/" + await page.inputValue(field(7, "module"));
   for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) { await page.setViewportSize({ width, height }); out.sizes["edit" + width] = await wide(page); }
   if (input.shots) { await page.fill(Q, "012"); await note("pick its module"); await card.screenshot({ path: input.shots + "/dstar_edit.png" }); }
   await page.click("#tab-gateway");
@@ -6087,6 +6117,11 @@ DSTAR_JS = M17_JS[:M17_JS.index('  await page.click("#tab-edit");')].replace("DM
   await page.click("#logpick button:nth-child(3)");
   out.log = (await asked).status();
   await page.click("#tab-edit");
+  await page.fill(field(7, "name"), "Changed, not saved");
+  await card.getByRole("button", { name: "Remove W9RPT" }).click();
+  out.drop = [await page.textContent("#ask"), ];
+  await page.click("#askyes");
+  out.drop.push(await said("Removed W9RPT"), await reps(), await page.$$eval("#eds-TGS-DMR2DSTAR .slot .t", (x) => x.slice(0, 7).map((n) => n.value)));
   await card.getByRole("button", { name: "Turn off" }).click();
   out.off = await said("DMR2DSTAR is off.");
   console.log(JSON.stringify(out));
@@ -6130,7 +6165,7 @@ class DStar(Rooms):
 
     def test_the_program_knows_the_same_names(self):
         code = self.m.DSTAR_NAMES
-        for words in ("KINDS[] = {%s}" % ", ".join('"%s"' % kind for kind in self.m.STAR_KINDS), "id < 10000U || id > %dU" % self.b.last, "id == 4000U", "id == 1U", "id / 26000U", "id / 26U % 1000U"):
+        for words in ("KINDS[] = {%s}" % ", ".join('"%s"' % kind for kind in self.m.STAR_KINDS), "id < 10000U || id > %dU" % (self.m.ROOM_FIRST + self.m.STAR_OWN * 26 - 1), "id >= %dU" % (self.m.ROOM_FIRST + self.m.STAR_OWN * 26), "id == 4000U", "id == 1U", "id / 26000U", "id / 26U % 1000U"):
             self.assertIn(words, code)
 
     def test_turned_on_it_asks_for_its_programs_and_the_three_lists(self):
@@ -6171,7 +6206,7 @@ class DStar(Rooms):
         for num, tg, name in (("10312", "10312", "The main room"), ("62028", "62028", ""), ("0", "4000", ""), ("1", "1", "Room ECHO"), ("87999", "87999", "")):
             self.assertEqual(self.m.place(self.m.look(s), "TG %d" % (2000000 + int(num)), time.time()), {"net": "DMR2DSTAR", "tg": tg, "name": name})
         part = next(part for part in read(self.m.ini_path("DMRGateway.ini")).split("\n\n") if "\nName=DMR2DSTAR\n" in part)
-        self.assertEqual([line for line in part.splitlines() if "Rewrite" in line], ["TGRewrite=2,9,2,62028,1", "TGRewrite=2,2000001,2,1,87999", "TGRewrite=2,2000000,2,4000,1"])
+        self.assertEqual([line for line in part.splitlines() if "Rewrite" in line], ["TGRewrite=2,9,2,62028,1", "TGRewrite=2,2000001,2,1,88519", "TGRewrite=2,2000000,2,4000,1"])
         gate, link = self.ini("DStarGateway.ini"), self.ini("DMR2DSTAR.ini")
         self.assertEqual([gate["General"][key] for key in ("Callsign", "HBAddress", "HBPort", "Voice")] + [gate["Repeater 1"][key] for key in ("Band", "Address", "Port")], ["N0CALL", "127.0.0.1", "62076", "0", "B", "127.0.0.1", "62075"])
         self.assertEqual([gate[part]["Enabled"] for part in ("IRCDDB 1", "APRS", "XLX", "Remote Commands", "Dextra", "D-Plus", "DCS")], ["0", "0", "0", "0", "1", "1", "1"])
@@ -6224,6 +6259,102 @@ class DStar(Rooms):
             self.say("mmdvmhost.service", "DMR Slot 2, received network voice header from %s to TG 9" % src, now + 0.1)
             self.say("mmdvmhost.service", "DMR Slot 2, received network end of voice transmission from %s to TG 9, 1.0 seconds, 0%% packet loss, BER: 0.0%%" % src, now + 1)
             self.assertEqual(self.m.status_view()["last"]["from"], heard)
+
+    def repeater(self, **raw):
+        return self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"repeater": raw}})
+
+    def test_a_repeater_is_saved_with_its_number_and_a_favorite(self):
+        self.on()
+        self.assertEqual(self.repeater(call="w9rpt", module="b", link="REF", host="https://W9RPT.example.org/"), (200, "W9RPT is saved, and W9RPT B is in your favorites. Wait 15 seconds before you use a D-Star room."))
+        self.assertEqual(self.m.load_settings()["repeaters"], [{"call": "W9RPT", "link": "REF", "host": "w9rpt.example.org", "at": 0}])
+        self.assertEqual(self.m.settings_now()["favs"][-1], {"label": "W9RPT B", "num": "88001", "net": "DMR2DSTAR"})
+        self.assertEqual(self.ini("DMR2DSTAR.ini")["D-Star Network"]["Repeaters"], "W9RPT")
+        self.assertEqual(json.loads(read(self.b.json))["reflectors"][-1], {"name": "W9RPT", "reflector_type": "REF", "ipv4": None, "host": "w9rpt.example.org"})
+        self.assertIn(("restart", *self.b.units), self.calls)
+        self.calls.clear()
+        self.assertEqual(self.repeater(call="W9RPT", module="C", link="REF", host="w9rpt.example.org"), (200, "W9RPT is saved, and W9RPT C is in your favorites."))
+        self.assertEqual(self.repeater(call="W9RPT", module="C", link="REF", host="w9rpt.example.org"), (200, "W9RPT is saved."))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.repeater(call="KB9XYZ", module="A", link="REF")[0], 200)
+        self.assertEqual((len(json.loads(read(self.b.json))["reflectors"]), self.ini("DMR2DSTAR.ini")["D-Star Network"]["Repeaters"]), (7, "W9RPT,KB9XYZ"))
+        self.assertEqual([(fav["num"], fav["label"]) for fav in self.m.settings_now()["favs"] if fav["net"] == "DMR2DSTAR"], [("88001", "W9RPT B"), ("88002", "W9RPT C"), ("88026", "KB9XYZ A")])
+        self.assertEqual([row["call"] for row in self.about("DMR2DSTAR")["repeaters"]], ["W9RPT", "KB9XYZ"])
+        self.assertIsNone(self.about("DMR2M17")["repeaters"])
+        for text, num in (("w9rpt b", "88001"), ("W9RPT-C", "88002"), ("2088001", "88001"), ("kb9xyz z", "88051")):
+            self.assertIn("Room %s is picked." % self.m.room_text(self.b, num), self.m.tune({"net": "DMR2DSTAR", "tg": text})[1])
+            self.assertEqual(self.m.settings_now()["tunes"][-1]["tg"], num)
+        self.assertEqual(self.m.rooms_view("w9rpt", self.b)["rooms"], [["88000", "W9RPT", "your repeater"]])
+        self.assertEqual(self.m.rooms_view("w9rpt c", self.b)["rooms"], [["88002", "W9RPT C", "your repeater"]])
+
+    def test_a_repeater_that_can_not_be_saved(self):
+        self.on()
+        for raw, why in (({"call": "XRF012"}, "Type the repeater's call sign"), ({"call": "XLX012"}, "Type the repeater's call sign"), ({"call": "ECHO"}, "Type the repeater's call sign"), ({"call": "W9RPT,X"}, "Type the repeater's call sign"),
+                         ({"call": "W9RPT"}, "Pick the module of W9RPT\\."), ({"module": "3"}, "A D-Star room is a reflector"), ({"link": "DCS"}, "Pick D-Plus or DExtra\\."), ({"link": "XRF"}, "Type the address of W9RPT\\. Only D-Plus"),
+                         ({"host": "w9rpt.example.org:20001"}, "without a port"), ({"host": "w9rpt"}, "as a name or an IP address"), ({"host": 'a.b"c'}, "as a name or an IP address"), ({"host": "a.b\nc.d"}, "as a name or an IP address")):
+            with self.assertRaisesRegex(self.m.SettingsError, why):
+                self.repeater(**dict({"call": "W9RPT", "module": "" if raw == {"call": "W9RPT"} else "B", "link": "REF", "host": ""}, **raw))
+        for bad in (None, [], "W9RPT", {"drop": True}, {"call": "W9RPT", "drop": True}):
+            with self.assertRaises(self.m.SettingsError):
+                self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"repeater": bad}})
+        self.assertEqual((self.m.settings_now()["repeaters"], self.calls), ([], []))
+        with self.assertRaisesRegex(self.m.SettingsError, "W9RPT is not one of your repeaters\\. Add it under Repeaters, on the DMR2DSTAR card\\."):
+            self.m.tune({"net": "DMR2DSTAR", "tg": "W9RPT B"})
+        with self.assertRaisesRegex(self.m.SettingsError, "KB9XYZ is not one of your repeaters"):
+            self.m.save_favs({"favs": [{"num": "KB9XYZ", "net": "DMR2DSTAR", "label": "No module"}]})
+        for at in range(self.m.REPEATERS_MAX):
+            self.repeater(call="W9R%s" % self.m.ROOM_CHARS[at], module="A", link="REF")
+        with self.assertRaisesRegex(self.m.SettingsError, "The list holds 20 repeaters\\."):
+            self.repeater(call="W9RPT", module="B", link="REF")
+        self.assertEqual(max(int(fav["num"]) for fav in self.m.settings_now()["favs"] if fav["num"].isdigit()), 88000 + 19 * 26)
+        self.assertLessEqual(88000 + self.m.REPEATERS_MAX * 26 - 1, self.b.last)
+
+    def test_a_repeater_is_removed_with_its_favorites(self):
+        self.on()
+        for call in ("W9RPT", "KB9XYZ"):
+            self.repeater(call=call, module="B", link="REF")
+        self.m.tune({"net": "DMR2DSTAR", "tg": "W9RPT B"})
+        with self.assertRaisesRegex(self.m.SettingsError, "TG 9 is on W9RPT now\\. Pick another room or press Disconnect first\\."):
+            self.repeater(call="W9RPT", drop=True)
+        self.m.tune({"net": "DMR2DSTAR", "tg": "KB9XYZ B"})
+        self.assertEqual(self.repeater(call="W9RPT", drop=True), (200, "Removed W9RPT and its favorites. Wait 15 seconds before you use a D-Star room."))
+        s = self.m.settings_now()
+        self.assertEqual(([row["call"] for row in s["repeaters"]], [fav["num"] for fav in s["favs"] if fav["net"] == "DMR2DSTAR"], [tune["tg"] for tune in s["tunes"] if tune["net"] == "DMR2DSTAR"]), (["KB9XYZ"], ["88027"], ["88027"]))
+        self.assertEqual(self.ini("DMR2DSTAR.ini")["D-Star Network"]["Repeaters"], ",KB9XYZ")
+        self.repeater(call="W9NEW", module="A", link="XRF", host="192.0.2.5")
+        self.assertEqual((self.m.settings_now()["repeaters"][-1]["at"], self.ini("DMR2DSTAR.ini")["D-Star Network"]["Repeaters"]), (0, "W9NEW,KB9XYZ"))
+
+    def test_repeaters_are_read_back_with_care(self):
+        self.on()
+        self.repeater(call="W9RPT", module="B", link="REF", host="192.0.2.5")
+        raw = json.loads(read(self.m.CONF_PATH))
+        raw["repeaters"] += [{"call": "W9RPT2X", "link": "REF", "host": "", "at": 1}, {"call": "KB9XYZ", "link": "REF", "host": "", "at": 0}, {"call": "KB9XYA", "link": "REF", "host": "", "at": True}, 7]
+        raw["favs"].append({"label": "Gone", "num": "%d" % (88000 + 9 * 26), "net": "DMR2DSTAR"})
+        write(self.m.CONF_PATH, json.dumps(raw))
+        self.m._SETTINGS["now"] = None
+        s = self.m.settings_now()
+        self.assertEqual([(row["call"], row["at"]) for row in s["repeaters"]], [("W9RPT", 0), ("KB9XYZ", 1), ("KB9XYA", 2)])
+        self.assertEqual([fav["label"] for fav in s["favs"] if fav["net"] == "DMR2DSTAR"], ["W9RPT B"])
+        del raw["repeaters"]
+        self.assertEqual(self.m.clean_settings(raw, lambda *_: None)["repeaters"], [])
+        self.assertEqual(self.m.room_text(self.b, "88001"), "W9RPT B")
+        self.assertEqual(json.loads(self.m.file_view("dmrgate.json")["text"])["repeaters"][0]["call"], "W9RPT")
+
+    def test_the_state_of_a_repeater(self):
+        self.on()
+        self.repeater(call="W9RPT", module="B", link="REF")
+        self.repeater(call="KB9XYZ", module="C", link="XRF", host="192.0.2.5")
+        self.m.tune({"net": "DMR2DSTAR", "tg": "W9RPT B"})
+        up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
+        self.m.units_state = lambda: {name: dict(up) for name in self.m.shown_units()}
+        self.say("dmrgateway.service", "DMR2DSTAR, Logged into the master successfully")
+        call = lambda room: "Link command from N0CALL B to %s issued via UR Call by N0CALL" % room
+        for said, state, text in ((call("W9RPT  B"), "warn", "Calling W9RPT B"), ("D-Plus link to W9RPT  B established", "ok", "Linked to W9RPT B"), ("D-Plus link to W9RPT  B has failed", "warn", "The repeater closed the link. Press Start to call it again."),
+                                  (call("W9RPT  B"), "warn", "Calling W9RPT B"), ("D-Plus link to W9RPT  B was refused", "warn", self.m.REP_REFUSED), (call("KB9XYZ C"), "warn", "Calling KB9XYZ C"),
+                                  ("DExtra link to KB9XYZ C was refused", "warn", "The repeater turned this Pi away. It may not have that module."), (call("W9RPT  B"), "warn", "Calling W9RPT B"),
+                                  ("W9RPT  B is unknown, ignoring link request", "warn", self.m.REP_UNKNOWN % "W9RPT B"), ("D-Plus link to W9GONE B established", "warn", self.m.REP_UNKNOWN % "W9RPT B"),
+                                  ("Unlink command issued via UR Call by N0CALL", "ok", "Ready, no room linked")):
+            self.say(self.b.units[0], said)
+            self.assertEqual((self.row("DMR2DSTAR")["state"], self.row("DMR2DSTAR")["text"]), (state, text), said)
 
     def test_a_louder_voice(self):
         self.on()
@@ -6420,12 +6551,17 @@ class Page(Web):
         lists = dict(zip(self.m.DSTAR.url.split(), (DSTAR_LIST[name] for name in ("DExtra", "DCS", "DPlus"))))
         out = self.rooms(self.m.DSTAR, lists, script=DSTAR_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual((out["on"], out["off"]), ("DMR2DSTAR is on. The room list is on its way.", "DMR2DSTAR is off."))
-        self.assertIn("These are D-Star rooms, heard on your DMR handheld. Type the reflector's name and pick its module, XRF012 and Mod-A. Each module is a room of its own, and you are in one at a time. REF reflectors only take call signs that are registered for D-Star. On the handheld it is 2010312, and 2000000 leaves the room.", out["hint"])
+        self.assertIn("These are D-Star rooms, heard on your DMR handheld. Type the reflector's name and pick its module, XRF012 and Mod-A. Each module is a room of its own, and you are in one at a time. REF reflectors only take call signs that are registered for D-Star. A repeater works the same way once it is under Repeaters below. On the handheld it is 2010312, and 2000000 leaves the room.", out["hint"])
         self.assertEqual((sorted(out["found"]), out["notes"]), (["DCS012DCS012, 192.0.2.12", "XRF012XRF012, 192.0.2.12"], ["2 reflectors. Press one, then pick its module.", "1 room. Press one to add it."]))
         self.assertEqual((out["pick"], out["unpicked"]), (["Pick the module of XRF012, then press Save.", "DMR2DSTAR favorite 1, module"], "Pick the module of XRF012."))
         self.assertEqual((out["added"], out["split"]), (["XRF012 A", "XRF012", "REF001 C is in the list. Press Save to keep it.", "REF001", "C"], ["DCS-012", "W"]))
         self.assertEqual((out["number"], out["rows"], out["wrong"]), ("Saved as Room DCS001 B. 2036027 is its number on the handheld.", ["XRF012/A", "REF001/C", "DCS012/W", "DCS001/B", "/"], self.m.DSTAR.rule))
-        self.assertEqual((out["hold"], out["favs"], out["color"]), (["XRF012", "text", True], ["1XRF012 A", "2REF001 C", "3Widest", "4Handheld number"], ["rgb(255, 68, 204)"] * 2))
+        self.assertEqual((out["hold"], out["favs"], out["color"]), (["XRF012", "text", True], ["1XRF012 A", "2REF001 C", "3Widest", "4Handheld number", "5W9RPT B", "6W1AW C", "7By hand"], ["rgb(255, 68, 204)"] * 2))
+        wait = " Wait 15 seconds before you use a D-Star room."
+        self.assertEqual(out["rep"], ["Type the repeater's call sign, for example W1AW.", "W9RPT/B", "W9RPT is saved, and W9RPT B is in your favorites." + wait, ["W9RPTD-Plus, w9rpt.example.org"], "W9RPT/B", "", "W1AW", "Pick the module of W1AW."])
+        self.assertEqual(out["change"], ["W9RPT", "REF", "w9rpt.example.org", "rphost", "W9RPT is saved." + wait, ["W9RPTDExtra, 192.0.2.5", "W1AWD-Plus, address from the D-Plus sign-in"]])
+        self.assertEqual((out["byhand"], out["drop"][1:]), ("W9RPT/C", ["Removed W9RPT and its favorites." + wait, ["W1AWD-Plus, address from the D-Plus sign-in"], ["XRF012", "REF001", "DCS012", "DCS001", "", "W1AW", ""]]))
+        self.assertIn("Remove W9RPT?This Pi forgets the repeater and its 2 favorites.", out["drop"][0])
         self.assertEqual((out["tuned"], out["typed"], out["tuned2"]), ("Keyed up on Room XRF012 A.", ["XRF13", "D"], "Keyed up on Room XRF013 D."))
         self.assertIn("TG 9 is room XRF012 AA D-Star room", out["path"])
         self.assertEqual((out["order"][-1], out["cards"][-5:]), ("DMR2DSTAR", ["DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2DSTAR", "DMR2M17"]))
@@ -7864,8 +8000,8 @@ def star_frames(call, stream, room, count=48, last=True):
 
 
 class StarRoom(Room):
-    def __init__(self, name, host):
-        super().__init__((host, 30001 if name[:3] == "XRF" else 30051))
+    def __init__(self, name, host, port=0):
+        super().__init__((host, port or (30001 if name[:3] == "XRF" else 30051)))
         self.name8, self.module, self.calls = "%-8s" % name, "", []
 
     def run(self):
@@ -7898,9 +8034,39 @@ class StarRoom(Room):
         self.module = ""
 
 
+class PlusRoom(StarRoom):
+    def run(self):
+        while self.on:
+            try:
+                data, peer = self.sock.recvfrom(800)
+            except OSError:
+                data, peer = b"", None
+            if self.answers and self.module and time.time() - self.ping > 2:
+                self.ping = time.time()
+                self.sock.sendto(b"\x03\x60\0", self.peer)
+            if not self.answers or not data:
+                continue
+            if data == b"\x05\0\x18\0\x01":
+                self.peer = peer
+                self.sock.sendto(data, peer)
+            elif data == b"\x05\0\x18\0\0":
+                self.gone += 1
+                self.module = ""
+                self.sock.sendto(data, peer)
+            elif len(data) == 28:
+                self.asked, self.module, self.ping = data[4:12], "?" if self.welcome else "", time.time()
+                self.called += 1
+                self.sock.sendto(b"\x08\xc0\x04\0" + (b"OKRW" if self.welcome else b"BUSY"), peer)
+            elif data[2:7] == b"DSVT\x10":
+                self.calls.append(data[20:56].decode())
+            elif data[2:7] == b"DSVT\x20":
+                self.heard.append(data[16:26])
+
+
 class RealRooms(Base):
     program, ports, server, follow, until = (RealGateway.__dict__[name] for name in ("program", "ports", "server", "follow", "until"))
     names = ("YSF",)
+    plus = 0
 
     def setUp(self):
         super().setUp()
@@ -7923,7 +8089,7 @@ class RealRooms(Base):
         self.two()
         self.masters = [self.server(word) for word in (WORD, "key-of-tgif")]
         stars = [("XRF012", "127.0.0.21"), ("DCS001", "127.0.0.22")]
-        self.rooms = [Room() for _ in range(8)] + [StarRoom(*star) for star in stars if m.DSTAR in self.on]
+        self.rooms = [Room() for _ in range(8)] + ([StarRoom(*star) for star in stars] + [StarRoom("W9RPT", "127.0.0.23", 30001), PlusRoom("KB9XYZ", "127.0.0.24", 20001)] if m.DSTAR in self.on else [])
         for room in self.rooms:
             room.start()
             self.addCleanup(room.sock.close)
@@ -7948,7 +8114,7 @@ class RealRooms(Base):
             for name, text in m.bridge_units(bridge).items():
                 write(self.path("units", name), text)
         plain = m.ini_text
-        m.ini_text = lambda *args: plain(*args).replace("\nPort=1883\n", "\nPort=%d\n" % broker).replace("\nHBAddress=", "\nAddress=127.0.0.20\nHBAddress=").replace("\n[D-Plus]\nEnabled=1\n", "\n[D-Plus]\nEnabled=0\n")
+        m.ini_text = lambda *args: plain(*args).replace("\nPort=1883\n", "\nPort=%d\n" % broker).replace("\nHBAddress=", "\nAddress=127.0.0.20\nHBAddress=").replace("\n[D-Plus]\nEnabled=1\n", "\n[D-Plus]\nEnabled=%d\n" % self.plus)
         m.units_state = lambda: {name: {"found": True, "active": "active" if name not in self.runs or self.runs[name].poll() is None else "failed", "text": "Running", "tone": "ok", "enabled": True} for name in m.shown_units()}
         m.Watch.read = lambda watch, args: None
         m._systemctl = self.unit
@@ -8420,6 +8586,35 @@ class RealDStar(RealRooms):
         self.shows("Linked to XRF012 A")
         self.back_alone(self.rooms[8])
 
+    def repeater(self, room, link, host, seen):
+        name = room.name8.strip() + " B"
+        self.assertEqual(self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"repeater": {"call": name[:-2], "module": "B", "link": link, "host": host}}})[0], 200)
+        for _again in range(2):
+            self.assertEqual(self.pick("DMR2DSTAR", name)[0], 200)
+            self.shows("Linked to " + name, 30)
+            time.sleep(1.5)
+        self.assertEqual((room.calls, room.gone > 0), ([], True))
+        room.heard.clear()
+        self.talk(9, 30)
+        self.until(lambda: room.heard and room.heard[-1][0] & 0x40)
+        self.assertEqual((set(room.calls), len(room.heard)), ({seen}, 91))
+        time.sleep(2)
+        self.heard.clear()
+        room.say([(b"" if link == "XRF" else b"\x3a\x80" if data[4] == 0x10 else b"\x20\x80" if data[14] & 0x40 else b"\x1d\x80") + data for data in star_frames("W9NOID", 7, "%-7sB" % name[:-2])], 0.02)
+        self.until(lambda: self.heard and not self.told)
+        self.assertEqual((self.heard[0][:2], len(self.heard), self.heard[0][2] >= 15), ([88001, 9], 1, True), self.heard)
+        self.assertEqual([self.m.status_view()["last"][key] for key in ("from", "place")], ["W9NOID", {"net": "DMR2DSTAR", "tg": "88001", "name": ""}])
+
+    def test_a_repeater_over_dextra(self):
+        self.repeater(self.rooms[10], "XRF", "127.0.0.23", "W9RPT  BW9RPT  GCQCQCQ  N0CALL  DMR ")
+        self.assertEqual(self.pick("DMR2DSTAR", "10312")[0], 200)
+        self.shows("Linked to XRF012 A")
+
+    def test_a_repeater_nobody_can_find(self):
+        self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"repeater": {"call": "W9LOST", "module": "B", "link": "XRF", "host": "nowhere.invalid"}}})
+        self.pick("DMR2DSTAR", "W9LOST B")
+        self.shows(self.m.REP_UNKNOWN % "W9LOST B", 30)
+
     def test_the_handheld_can_leave_and_come_back(self):
         self.assertEqual(self.pick("DMR2DSTAR", "10312")[0], 200)
         self.leave_and_come_back(self.rooms[8], 10312, "Linked to XRF012 A")
@@ -8428,6 +8623,20 @@ class RealDStar(RealRooms):
     def test_a_room_that_goes_away_is_called_again(self):
         self.assertEqual(self.pick("DMR2DSTAR", "10312")[0], 200)
         self.goes_and_comes(self.rooms[8], "Linked to XRF012 A")
+
+
+@unittest.skipUnless(GATEWAY and BUILT["dstar"] and BUILT["dstarlink"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_DSTARGATEWAY and ASL_TEST_DMR2DSTAR to built programs to run")
+@unittest.skipUnless(read("/proc/net/dev").count(":") == 1, "D-Plus signs in to a public server, so this runs only where there is no network")
+class RealDPlus(RealRooms):
+    names, plus = ("DSTAR",), 1
+    shows, repeater = RealDStar.shows, RealDStar.repeater
+
+    def test_a_repeater_over_d_plus(self):
+        room = self.rooms[11]
+        self.repeater(room, "REF", "127.0.0.24", "KB9XYZ BN0CALL BCQCQCQ  N0CALL  DMR ")
+        room.welcome = False
+        self.pick("DMR2DSTAR", "KB9XYZ B")
+        self.shows(self.m.REP_REFUSED, 30)
 
 
 @unittest.skipUnless(GATEWAY and BUILT["m17"] and BUILT["m17link"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_M17GATEWAY and ASL_TEST_DMR2M17 to built programs to run")

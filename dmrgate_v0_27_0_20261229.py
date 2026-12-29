@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.26.0"
+VERSION = "0.27.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -98,14 +98,18 @@ ROOM_FIRST = 10000
 ROOM_ECHO = ("1", "ECHO", "This Pi plays back what you say", "", 0, "")
 STAR_KINDS = ("XRF", "DCS", "REF")
 STAR_BAND = "B"
+STAR_CALL = r"(?!(?:XRF|DCS|REF|XLX)[0-9])(?=[A-Z]*[0-9])(?=[0-9]*[A-Z])[A-Z0-9]{3,6}"
+STAR_LINKS = OrderedDict([("REF", "D-Plus"), ("XRF", "DExtra")])
+STAR_OWN = 3000
+REPEATERS_MAX = 20
 M17_WORDS = SimpleNamespace(
     form=r"(?:M17-?)?([A-Z0-9]{3})", row=re.compile(r"(M17-[A-Z0-9]{3})\s+([A-Za-z0-9.-]{1,80})\s+([0-9]{1,5})\s*$"),
     count=lambda found: functools.reduce(lambda at, char: at * 36 + ROOM_CHARS.index(char), found.group(1), 0),
     spell=lambda at: "M17-" + "".join(ROOM_CHARS[at // size % 36] for size in (1296, 36, 1)))
 STAR_WORDS = SimpleNamespace(
-    form=r"(XRF|DCS|REF)-?([0-9]{1,3})", row=re.compile(r"((?:XRF|DCS|REF)[0-9]{3})\s+((?:BYTE\.){3}BYTE)()(?:\s+L)?\s*$".replace("BYTE", "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])")),
-    count=lambda found: STAR_KINDS.index(found.group(1)) * 1000 + int(found.group(2)),
-    spell=lambda at: "%s%03d" % (STAR_KINDS[at // 1000], at % 1000))
+    form=r"(XRF|DCS|REF)-?([0-9]{1,3})|" + STAR_CALL, row=re.compile(r"((?:XRF|DCS|REF)[0-9]{3})\s+((?:BYTE\.){3}BYTE)()(?:\s+L)?\s*$".replace("BYTE", "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])")),
+    count=lambda found: STAR_KINDS.index(found.group(1)) * 1000 + int(found.group(2)) if found.group(1) else STAR_OWN + repeater_at(found.group(0)),
+    spell=lambda at: "%s%03d" % (STAR_KINDS[at // 1000], at % 1000) if at < STAR_OWN else repeater_call(at - STAR_OWN))
 YSF = SimpleNamespace(
     name="DMR2YSF", mode="YSF", words=None, what="YSF (Fusion)", prefix=7, last=99999, span=999999, lends=False, level="", digits=5, sample="52", rule="A YSF room has a number of up to 5 digits.",
     keys=("ysf", "link"), inis=("YSFGateway.ini", "DMR2YSF.ini"), units=("dmrgate-ysf.service", "dmrgate-dmr2ysf.service"),
@@ -128,8 +132,8 @@ P25 = SimpleNamespace(
     path=os.path.join(STATE_DIR, "P25Hosts.json"), json=os.path.join(STATE_DIR, "p25_rooms.json"), run="/run/dmrgate-p25/rooms.json",
     least=100, tells=NXDN.tells, again=NXDN.again)
 DSTAR = SimpleNamespace(
-    name="DMR2DSTAR", mode="D-Star", words=STAR_WORDS, what="D-Star", prefix=2, last=87999, span=87999, lends=True, level="VoiceLevel", digits=0, sample="10312",
-    rule="A D-Star room is a reflector and a module, for example XRF012 A.",
+    name="DMR2DSTAR", mode="D-Star", words=STAR_WORDS, what="D-Star", prefix=2, last=88519, span=88519, lends=True, level="VoiceLevel", digits=0, sample="10312",
+    rule="A D-Star room is a reflector and a module, for example XRF012 A, or one of your repeaters.",
     keys=("dstar", "dstarlink"), inis=("DStarGateway.ini", "DMR2DSTAR.ini"), units=("dmrgate-dstar.service", "dmrgate-dmr2dstar.service"),
     udp=62073, back=62074, link=62075, gate=62076, out=62077,
     lists=("dstarrooms",), url=os.environ.get("DMRGATE_DSTAR_URL", " ".join("https://www.pistar.uk/downloads/%s_Hosts.txt" % kind for kind in ("DExtra", "DCS", "DPlus"))),
@@ -1002,7 +1006,25 @@ void MBEVocoder::encode_2450(int16_t* pcm, uint8_t* ambe)
 }
 """),
 ])
-DSTAR_NAMES = """static const char* const KINDS[] = {"XRF", "DCS", "REF"};
+DSTAR_NAMES = """#include <sstream>
+#include <vector>
+
+static const char* const KINDS[] = {"XRF", "DCS", "REF"};
+static std::vector<std::string> repeaters;
+
+static std::string padded(const std::string& text, unsigned int length)
+{
+	std::string out = text.substr(0U, length);
+	out.resize(length, ' ');
+	return out;
+}
+
+static void setRepeaters(const std::string& list)
+{
+	std::stringstream calls(list);
+	for (std::string call; std::getline(calls, call, ',');)
+		repeaters.push_back(padded(call, 7U));
+}
 
 static std::string roomOf(unsigned int id)
 {
@@ -1010,6 +1032,10 @@ static std::string roomOf(unsigned int id)
 		return "UNLINK";
 	if (id == 1U)
 		return "ECHO";
+	if (id >= 88000U && (id - 88000U) / 26U < repeaters.size()) {
+		const std::string& call = repeaters[(id - 88000U) / 26U];
+		return call[0U] == ' ' ? "" : call + char('A' + (id - 88000U) % 26U);
+	}
 	if (id < 10000U || id > 87999U)
 		return "";
 
@@ -1021,7 +1047,14 @@ static std::string roomOf(unsigned int id)
 
 static unsigned int numberOf(const std::string& name)
 {
-	if (name.size() != 8U || name[6U] != ' ' || name[7U] < 'A' || name[7U] > 'Z' || name.find_first_not_of("0123456789", 3U) != 6U)
+	if (name.size() != 8U || name[7U] < 'A' || name[7U] > 'Z')
+		return 0U;
+
+	for (unsigned int i = 0U; i < repeaters.size(); i++) {
+		if (repeaters[i][0U] != ' ' && name.compare(0U, 7U, repeaters[i]) == 0)
+			return 88000U + i * 26U + (name[7U] - 'A');
+	}
+	if (name[6U] != ' ' || name.find_first_not_of("0123456789", 3U) != 6U)
 		return 0U;
 
 	for (unsigned int i = 0U; i < 3U; i++) {
@@ -1029,13 +1062,6 @@ static unsigned int numberOf(const std::string& name)
 			return 10000U + i * 26000U + ::atoi(name.c_str() + 3U) * 26U + (name[7U] - 'A');
 	}
 	return 0U;
-}
-
-static std::string padded(const std::string& text, unsigned int length)
-{
-	std::string out = text.substr(0U, length);
-	out.resize(length, ' ');
-	return out;
 }
 
 """
@@ -1219,7 +1245,7 @@ DSTARLINK_EDITS = (
         *CALL_EDITS,
         ("#define DStar_FRAME_PER       35U\n", "#define DStar_FRAME_PER       20U\n"),
         ("int main(int argc, char** argv)\n", DSTAR_NAMES + "int main(int argc, char** argv)\n"),
-        ("\tm_dstarRef = m_conf.getDStarDstName();\n\tchar module = m_dstarRef.c_str()[m_dstarRef.find(' ')+1];\n", "\t::srand(::time(NULL));\n"),
+        ("\tm_dstarRef = m_conf.getDStarDstName();\n\tchar module = m_dstarRef.c_str()[m_dstarRef.find(' ')+1];\n", "\t::srand(::time(NULL));\n\tsetRepeaters(m_conf.getDStarGainAdjDb());\n"),
         ("\tm_conv.setDStarGainAdjDb(m_conf.getDStarGainAdjDb());\n", "\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
         ("\tuint16_t streamid = 0;\n\tunsigned char dstar_src[10];\n\tunsigned char dstar_dst[10];\n\t\n\tmemcpy(dstar_src, m_callsign.c_str(), 9);\n\tdstar_src[9] = 0x00;\n"
          "\tencode_callsign(dstar_src);\n\t\n",
@@ -1245,6 +1271,7 @@ DSTARLINK_EDITS = (
     ("Conf.h", LEVEL_EDITS["Conf.h"]),
     ("Conf.cpp", LINK_CONF[1] + (
         ("\"[DStar Network]\", 13U)", "\"[D-Star Network]\", 16U)"),
+        ("\"GainAdjustdB\"", "\"Repeaters\""),
         ("\"DstName\"", "\"Module\""),
         ("\"DstAddress\"", "\"GatewayAddress\""),
         ("\"DstPort\"", "\"GatewayPort\""))),
@@ -1680,7 +1707,29 @@ DSTAR_COMMIT = "ba7af1cc65f2b10999bd303c9f321ea79d60f9a4"
 DSTAR_EDITS = (
     ("Common/RepeaterHandler.cpp", (
         ("void CRepeaterHandler::processRepeater(CPollData& data)\n{\n",
-         "void CRepeaterHandler::processRepeater(CPollData& data)\n{\n\tCTextData status(m_linkStatus, m_linkRepeater, \"\", m_address, m_port);\n\tm_repeaterHandler->writeText(status);\n\n"),)),
+         "void CRepeaterHandler::processRepeater(CPollData& data)\n{\n\tCTextData status(m_linkStatus, m_linkRepeater, \"\", m_address, m_port);\n\tm_repeaterHandler->writeText(status);\n\n"),
+        ("\t\t} else {\n\t\t\tm_linkStatus = LS_NONE;\n\t\t\twriteNotLinked();\n\t\t\ttriggerInfo();\n\t\t}\n\t}\n}\n\nvoid CRepeaterHandler::sendToOutgoing(const CHeaderData& header)\n",
+         "\t\t} else {\n\t\t\tLogInfo(\"%s is unknown, ignoring link request\", callsign.c_str());\n\t\t\tm_linkStatus = LS_NONE;\n\t\t\twriteNotLinked();\n"
+         "\t\t\ttriggerInfo();\n\t\t}\n\t}\n}\n\nvoid CRepeaterHandler::sendToOutgoing(const CHeaderData& header)\n"))),
+    ("Common/CacheManager.h", (
+        ("#include <mutex>\n", "#include <map>\n#include <mutex>\n"),
+        ("\tCRepeaterData* findRepeater(const std::string& repeater);\n",
+         "\tCRepeaterData* findRepeater(const std::string& repeater);\n\tvoid           setHost(const std::string& call, const std::string& host, DSTAR_PROTOCOL protocol);\n"),
+        ("\tCUserCache     m_userCache;\n", "\tstd::map<std::string, std::pair<std::string, DSTAR_PROTOCOL>> m_hosts;\n\tCUserCache     m_userCache;\n"))),
+    ("Common/CacheManager.cpp", (
+        ("#include \"DStarDefines.h\"\n", "#include \"DStarDefines.h\"\n#include \"UDPReaderWriter.h\"\n"),
+        ("CRepeaterData* CCacheManager::findRepeater(const std::string& repeater)\n{\n",
+         "static std::string gatewayOf(std::string call)\n{\n\tcall.resize(LONG_CALLSIGN_LENGTH - 1U, ' ');\n\treturn call + 'G';\n}\n\n"
+         "void CCacheManager::setHost(const std::string& call, const std::string& host, DSTAR_PROTOCOL protocol)\n{\n"
+         "\tmux.lock();\n\tm_hosts[gatewayOf(call)] = std::make_pair(host, protocol);\n\tmux.unlock();\n}\n\n"
+         "CRepeaterData* CCacheManager::findRepeater(const std::string& repeater)\n{\n\tstd::pair<std::string, DSTAR_PROTOCOL> own;\n"
+         "\tmux.lock();\n\tif (m_hosts.count(gatewayOf(repeater)) > 0U)\n\t\town = m_hosts[gatewayOf(repeater)];\n\tmux.unlock();\n"
+         "\tif (!own.first.empty()) {\n\t\tin_addr address = CUDPReaderWriter::lookup(own.first);\n\t\tif (address.s_addr != INADDR_NONE)\n"
+         "\t\t\treturn new CRepeaterData(repeater, gatewayOf(repeater), address, own.second);\n\t}\n\n"),)),
+    ("Common/HostsFilesManager.cpp", (
+        ("\t\t\tbool isNull = it[\"ipv4\"].is_null();\n",
+         "\t\t\tif (it.contains(\"host\")) {\n\t\t\t\tm_cache->setHost(reflector, it[\"host\"], type == \"REF\" ? DP_DPLUS : DP_DEXTRA);\n\t\t\t\tcontinue;\n\t\t\t}\n\n"
+         "\t\t\tbool isNull = it[\"ipv4\"].is_null();\n"),)),
 )
 DSTAR_FILES = OrderedDict([
     ("boost/algorithm/string.hpp", BOOST_SMALL),
@@ -1738,7 +1787,7 @@ PROGRAMS = OrderedDict([
                "only": r"^(?:APRS|BaseCommon|Common|DStarBase|DStarGateway|IRCDDB|VersionInfo)/(?:Makefile|[^/]+\.(?:cpp|h))$|^Makefile$",
                "make": ("DStarGateway/dstargateway", "CPPFLAGS=-W -Os -Wall -std=c++17 -Wno-psabi -fno-rtti -DNDEBUG -I..", "LDFLAGS=-pthread -lmosquitto"),
                "edits": DSTAR_EDITS, "files": DSTAR_FILES,
-               "fix": "it says which room it is in when it is asked, and it builds with less memory and without the Boost package"}),
+               "fix": "it says which room it is in when it is asked, a repeater can be called by its address, and it builds with less memory and without the Boost package"}),
     ("dstarlink", {"name": "DMR2DSTAR", "url": "https://github.com/juribeparada/MMDVM_CM.git",
                    "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2M17",
                    "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
@@ -3298,7 +3347,7 @@ def default_settings():
             "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), bridge_net(YSF), *[bridge_net(bridge, False) for bridge in BRIDGES[1:]]],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": [], "open": "", "node_skip": [], "edits": [], "ids_daily": True, "slow": "auto", "levels": {bridge.name: 0 for bridge in BRIDGES if bridge.level}}
+            "tunes": [], "open": "", "node_skip": [], "edits": [], "repeaters": [], "ids_daily": True, "slow": "auto", "levels": {bridge.name: 0 for bridge in BRIDGES if bridge.level}}
 
 
 def _text(value, limit=200):
@@ -3399,19 +3448,73 @@ def check_tg(value):
     return str(int(text.rstrip("#"))) + ("#" if text.endswith("#") else "")
 
 
+HELD = threading.local()
+
+
+@contextlib.contextmanager
+def settings_held(settings):
+    was, HELD.settings = getattr(HELD, "settings", None), settings
+    try:
+        yield
+    finally:
+        HELD.settings = was
+
+
+def repeaters():
+    return (getattr(HELD, "settings", None) or settings_now())["repeaters"]
+
+
+def repeater_call(at):
+    return next((row["call"] for row in repeaters() if row["at"] == at), "")
+
+
+def repeater_at(call):
+    at = next((row["at"] for row in repeaters() if row["call"] == call), None)
+    if at is None:
+        raise SettingsError("%s is not one of your repeaters. Add it under Repeaters, on the %s card." % (call, DSTAR.name))
+    return at
+
+
+def repeater_link(name):
+    return next((row["link"] for row in repeaters() if row["call"] == name[:-2]), "")
+
+
+def put_repeater(rows, raw):
+    raw = raw if isinstance(raw, dict) else {}
+    call, link = _text(raw.get("call"), 10).upper(), raw.get("link")
+    host = re.sub(r"^[a-z]+://", "", _text(raw.get("host"), 300).lower()).split("/")[0]
+    if not re.fullmatch(STAR_CALL, call):
+        raise SettingsError("Type the repeater's call sign, for example W1AW.")
+    if link not in STAR_LINKS:
+        raise SettingsError("Pick %s." % " or ".join(STAR_LINKS.values()))
+    if host and (len(host) > 253 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+", host)):
+        raise SettingsError("Type the repeater's address as a name or an IP address, without a port.")
+    if not host and link != "REF":
+        raise SettingsError("Type the address of %s. Only %s can find it by itself." % (call, STAR_LINKS["REF"]))
+    old = next((row for row in rows if row["call"] == call), None)
+    used = [row["at"] for row in rows if row is not old]
+    free = [at for at in range(REPEATERS_MAX) if at not in used]
+    if not free:
+        raise SettingsError("The list holds %d repeaters." % REPEATERS_MAX)
+    at = old["at"] if old else raw.get("at") if type(raw.get("at")) is int and raw["at"] in free else free[0]
+    new = {"call": call, "link": link, "host": host, "at": at}
+    return [new if row is old else row for row in rows] + ([] if old else [new])
+
+
 def room_text(bridge, num):
     if bridge.words and num == ROOM_ECHO[0]:
         return ROOM_ECHO[1]
     at = int(num) - ROOM_FIRST if bridge.words and num.isdigit() else -1
     if not 0 <= at <= bridge.last - ROOM_FIRST:
         return num.zfill(bridge.digits)
-    return "%s %s" % (bridge.words.spell(at // 26), ROOM_CHARS[at % 26])
+    name = bridge.words.spell(at // 26)
+    return "%s %s" % (name, ROOM_CHARS[at % 26]) if name else num
 
 
 def room_num(bridge, text):
     said = _text(text, 20).upper() if bridge.words else ""
     found = re.fullmatch(r"(?P<room>%s)[ -]?(?P<module>[A-Z])" % bridge.words.form, said) if said else None
-    if said == ROOM_ECHO[1] or not found:
+    if said == ROOM_ECHO[1] or not found or (bridge is DSTAR and re.fullmatch(STAR_CALL, said)):
         return ROOM_ECHO[0] if said == ROOM_ECHO[1] else text
     return str(ROOM_FIRST + bridge.words.count(re.fullmatch(bridge.words.form, found.group("room"))) * 26 + ROOM_CHARS.index(found.group("module")))
 
@@ -3650,6 +3753,11 @@ def clean_settings(raw, say=left_out):
     out = default_settings()
     if not isinstance(raw, dict):
         return out
+    with settings_held(out):
+        return clean_parts(raw, out, say)
+
+
+def clean_parts(raw, out, say):
     server = raw.get("server") if isinstance(raw.get("server"), dict) else {}
     for key in out["server"]:
         if isinstance(server.get(key), bool):
@@ -3667,7 +3775,7 @@ def clean_settings(raw, say=left_out):
     if isinstance(raw.get("nets"), list):
         plain = [server_of(net) for net in raw["nets"] if isinstance(net, dict) and net.get("prefix") == 0]
         raw = dict(raw, nets=move_prefixes([dict(net, prefix=0) if isinstance(net, dict) and server_of(net) in plain else net for net in raw["nets"]], say))
-    for part, put in (("nets", lambda item: put_net(out["nets"], item, saved=True)), ("favs", lambda item: put_fav(out["favs"], out["nets"], item)),
+    for part, put in (("nets", lambda item: put_net(out["nets"], item, saved=True)), ("repeaters", lambda item: put_repeater(out["repeaters"], item)), ("favs", lambda item: put_fav(out["favs"], out["nets"], item)),
                       ("tunes", lambda item: out["tunes"] + [clean_tune(item)]), ("edits", lambda item: (out["edits"] + [clean_edit(item)])[:EDITS_MAX])):
         if not isinstance(raw.get(part), list):
             continue
@@ -4224,9 +4332,11 @@ def dstar_sections(settings):
 
 
 def dstar_link_sections(settings):
+    calls = {row["at"]: row["call"] for row in settings["repeaters"]}
     return [
         ("D-Star Network", [("Callsign", settings["radio"]["call"]), ("Module", STAR_BAND), ("LocalAddress", "127.0.0.1"), ("LocalPort", DSTAR.link),
-                            ("GatewayAddress", "127.0.0.1"), ("GatewayPort", DSTAR.gate), ("Daemon", 0), ("Debug", 0)]),
+                            ("GatewayAddress", "127.0.0.1"), ("GatewayPort", DSTAR.gate), ("Daemon", 0), ("Debug", 0)] +
+                           ([("Repeaters", ",".join(calls.get(at, "") for at in range(max(calls) + 1)))] if calls else [])),
         dmr_part(settings, DSTAR),
         id_part("DMR Id Lookup", "File", link_ids(settings)),
         log_part("DMR2DSTAR"),
@@ -6197,9 +6307,10 @@ def units_state():
 
 
 ROOM_HEARD_RE = re.compile(r"Received (?:(?:YSF Header|M17 audio|D-Star audio): Src:|NXDN (?:header|late entry) from) ([A-Za-z0-9]\S{2,9})\s")
-ROOM_CALL_RE = re.compile(r"(?:(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"|(?:Switched|Linking) to reflector (\d+|(?:M17-\w{3}|(?:XRF|DCS|REF)\d{3}) [A-Z]))")
-ROOM_LOST_RE = re.compile(r"(?:Trying to find non existent YSF reflector with an id of|Unable to find reflector) (\d+|(?:M17-\w{3}|(?:XRF|DCS|REF)\d{3}) [A-Z])")
-STAR_SAYS = tuple((re.compile(words.replace("ROOM", r"((?:XRF|DCS|REF)\d{3} [A-Z])").replace("LINK", "(?:DExtra|D-Plus|DCS) link to")), shown) for words, shown in (
+ROOM_NAMED = r"(?:M17-\w{3}|(?:XRF|DCS|REF)\d{3}|%s) [A-Z]" % STAR_CALL
+ROOM_CALL_RE = re.compile(r"(?:(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"|(?:Switched|Linking) to reflector (\d+(?! )|%s))" % ROOM_NAMED)
+ROOM_LOST_RE = re.compile(r"(?:Trying to find non existent YSF reflector with an id of|Unable to find reflector) (\d+(?! )|%s)" % ROOM_NAMED)
+STAR_SAYS = tuple((re.compile(words.replace("ROOM", r"((?:XRF|DCS|REF)\d{3} [A-Z]|%s +[A-Z])" % STAR_CALL).replace("LINK", "(?:DExtra|D-Plus|DCS) link to")), shown) for words, shown in (
     ("Link command from .+ to ROOM issued via ", "Linking to reflector %s"), ("ROOM is unknown, ignoring link request", "Unable to find reflector %s"),
     ("LINK ROOM established", "Linked to %s"), ("LINK ROOM has failed, relinking", "Link lost to %s"), ("LINK ROOM was refused", "Linking rejected by %s"),
     ("LINK ROOM has failed$", "Link closed by %s"), ("Unlink command issued via |DExtra enabled: ", "Unlinking from "), ("Unable to load/parse ", "Unable to load/parse ")))
@@ -6230,6 +6341,8 @@ ROOMS_UNREAD = "No room can be linked: %s could not read its room list. Copy the
 ROOM_SILENT = "The room does not answer. It is called again %s."
 ROOM_UNKNOWN = "%s is not in the room list of this Pi."
 ROOM_REFUSED = "The reflector turned this Pi away. It may not have that module."
+REP_REFUSED = "The repeater turned this Pi away. Over D-Plus it only takes call signs that are registered for D-Star."
+REP_UNKNOWN = "%s was not found. Type or check its address under Repeaters, on the DMR2DSTAR card of the Edit tab."
 REF_REFUSED = "The reflector turned this Pi away. REF reflectors only take call signs that are registered for D-Star."
 ROOM_CLOSED = "The reflector closed the link. Press Start to call it again."
 ROOM_NO_NAME = "The room's server name was not found. Check the internet connection, then press Start."
@@ -6267,7 +6380,10 @@ def journal_rows(units, args):
 
 
 def star_says(said):
-    return next((shown % found.groups() for found, shown in ((words.match(said), shown) for words, shown in STAR_SAYS) if found), "")
+    found, shown = next(((found, shown) for found, shown in ((words.match(said), shown) for words, shown in STAR_SAYS) if found), (None, ""))
+    rooms = [room.split() for room in found.groups()] if found else []
+    known = [row["call"] for row in repeaters()]
+    return "" if any(re.fullmatch(STAR_CALL, room) and room not in known for room, _module in rooms) else shown % tuple(map(" ".join, rooms))
 
 
 class Watch:
@@ -6358,12 +6474,16 @@ class Watch:
             room = {"state": "warn", "text": ROOM_SILENT % bridge.again, "since": ts}
         elif lost:
             num = str(int(room_num(bridge, lost.group(1))))
-            room = None if num == OFF_TG else {"state": "warn", "text": (ROOM_UNKNOWN if bridge.words else "%s is not loaded. Pick it on the Gateway tab.") % pick_text(num, bridge.name), "since": ts, "stuck": True}
+            own = repeater_link(lost.group(1)) if bridge is DSTAR else ""
+            room = None if num == OFF_TG else {"state": "warn", "text": REP_UNKNOWN % lost.group(1) if own else (ROOM_UNKNOWN if bridge.words else "%s is not loaded. Pick it on the Gateway tab.") % pick_text(num, bridge.name), "since": ts, "stuck": True}
         elif said.startswith(("Linking rejected by ", "Link failed with ", "Unable to resolve ")):
-            room = {"state": "warn", "text": (REF_REFUSED if " REF" in said else ROOM_REFUSED) if said.startswith("Link") else ROOM_NO_NAME, "since": ts, "stuck": True}
+            own = repeater_link(said[20:]) if bridge is DSTAR and said.startswith("Linking") else ""
+            why = REP_REFUSED if own == "REF" else ROOM_REFUSED.replace("reflector", "repeater") if own else REF_REFUSED if " REF" in said else ROOM_REFUSED
+            room = {"state": "warn", "text": why if said.startswith("Link") else ROOM_NO_NAME, "since": ts, "stuck": True}
         elif said.startswith("Link closed by "):
             if room and not room.get("stuck") and room_num(bridge, said[15:]) == self.called.get(bridge.name, ("",))[0]:
-                room = {"state": "warn", "text": ROOM_CLOSED, "since": ts, "stuck": True}
+                closed = ROOM_CLOSED.replace("reflector", "repeater") if bridge is DSTAR and repeater_link(said[15:]) else ROOM_CLOSED
+                room = {"state": "warn", "text": closed, "since": ts, "stuck": True}
         elif said.startswith(("Unable to load/parse ", "Loaded 0 M17 reflectors")):
             room = {"state": "warn", "text": ROOMS_UNREAD % (gate, bridge.mode), "since": ts, "stuck": True, "unread": True}
         elif said.startswith(("Disconnect", "Unlinking from ", gate + "-")) and not (said.endswith("is starting") and room and room.get("unread")):
@@ -6643,7 +6763,8 @@ def change_settings(edit):
     with SETTINGS_LOCK:
         old = settings_now()
         new = json.loads(json.dumps(old))
-        edit(new)
+        with settings_held(new):
+            edit(new)
         typed, new["edits"] = new["edits"], edits_now(new)
         for row in beyond(typed, new["edits"]):
             log_event("%s: your change to %s in [%s] ended, because this page changed that line" % (row["file"], row["key"], row["part"]))
@@ -6706,6 +6827,52 @@ def bridge_level(bridge, level):
     return 200, said
 
 
+def save_repeater(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    call, module = _text(raw.get("call"), 10).upper(), _text(raw.get("module"), 4).upper()
+    said = []
+
+    def edit(new):
+        old = next((row for row in new["repeaters"] if row["call"] == call), None)
+        if raw.get("drop") is True:
+            if old is None:
+                raise SettingsError("%s is not in the list any more." % (call or "That repeater"))
+            first = ROOM_FIRST + (STAR_OWN + old["at"]) * 26
+            mine = {(DSTAR.name, str(num)) for num in range(first, first + 26)}
+            if new["tunes"] and (new["tunes"][-1]["net"], new["tunes"][-1]["tg"]) in mine:
+                raise SettingsError("TG 9 is on %s now. Pick another room or press Disconnect first." % call)
+            new["repeaters"].remove(old)
+            new["favs"] = [fav for fav in new["favs"] if (fav["net"], fav["num"]) not in mine]
+            new["tunes"] = [tune for tune in new["tunes"] if (tune["net"], tune["tg"]) not in mine]
+            said.append("Removed %s and its favorites." % call)
+            return
+        new["repeaters"] = put_repeater(new["repeaters"], raw)
+        if not module and old is None:
+            raise SettingsError("Pick the module of %s." % call)
+        said.append("%s is saved." % call)
+        if module:
+            name = "%s %s" % (call, module)
+            num = pick_num(find_net(new["nets"], DSTAR.name), name)
+            if not any((fav["net"], fav["num"]) == (DSTAR.name, num) for fav in new["favs"]):
+                if len(new["favs"]) < FAV_MAX:
+                    new["favs"] = by_network(put_fav(new["favs"], new["nets"], {"num": num, "net": DSTAR.name, "label": name}), new["nets"])
+                    said[0] = "%s is saved, and %s is in your favorites." % (call, name)
+                else:
+                    said[0] += " Your favorites are full, so %s is not among them." % name
+    change_settings(edit)
+    log_event("%s: repeater %s %s" % (DSTAR.name, call, "removed" if raw.get("drop") is True else "saved"))
+    settings, now = settings_now(), job_now()
+    if settings_missing(settings) or not hotspot_complete() or not bridge_used(settings, DSTAR) or now["running"]:
+        return 200, said[0]
+    if set(old_programs(now)) & {PROGRAMS[key]["name"] for key in DSTAR.keys}:
+        said.append("It works once the D-Star programs are built again: press Update on the Install card, on the Edit tab.")
+    if bridge_old(settings, DSTAR):
+        with HOTSPOT_LOCK:
+            bridge_run(settings, DSTAR)
+        said.append("Wait 15 seconds before you use a D-Star room.")
+    return 200, " ".join(said)
+
+
 def bridge_switch(bridge, on):
     if not isinstance(on, bool):
         raise SettingsError("Turn %s on or off." % bridge.name)
@@ -6739,6 +6906,8 @@ def save_net(body):
             raise SettingsError("%s is turned on and off on its own card." % was)
         if bridge_named(was).level and "level" in body["net"]:
             return bridge_level(bridge_named(was), body["net"]["level"])
+        if bridge_named(was) is DSTAR and "repeater" in body["net"]:
+            return save_repeater(body["net"]["repeater"])
         return bridge_switch(bridge_named(was), body["net"].get("on"))
     said = {"save": "Saved.", "remove": "Removed %s and its favorites." % was, "forget": "Forgot the password for %s." % was}
     if action not in said:
@@ -11145,11 +11314,16 @@ def rooms_now(bridge):
         return {}
 
 
+def named_all(bridge):
+    own = {row["call"]: (str(ROOM_FIRST + (STAR_OWN + row["at"]) * 26), row["call"], "your repeater", row["host"], 0, "") for row in repeaters()} if bridge is DSTAR else {}
+    return {**rooms_now(bridge), **own}
+
+
 def room_find(bridge, tg):
     if not bridge.words or tg == ROOM_ECHO[0]:
         return ROOM_ECHO if bridge.words else rooms_now(bridge).get(tg)
     name = room_text(bridge, tg)
-    row = rooms_now(bridge).get(name[:-2])
+    row = named_all(bridge).get(name[:-2])
     return row and (tg, name, *row[2:])
 
 
@@ -11164,9 +11338,9 @@ def rooms_get(bridge):
 
 def named_view(bridge, words):
     letter = words.pop().upper() if len(words) > 1 and re.fullmatch("[a-z]", words[-1]) else ""
-    hits = [row for row in (ROOM_ECHO, *rooms_now(bridge).values()) if words and all(word in " ".join(row[1:3]).lower() for word in words)]
+    hits = [row for row in (ROOM_ECHO, *named_all(bridge).values()) if words and all(word in " ".join(row[1:3]).lower() for word in words)]
     hits.sort(key=lambda row: words[0] not in (row[1].lower(), row[1][4:].lower()))
-    rows = [row if row is ROOM_ECHO or not letter else (room_num(bridge, row[1] + letter), row[1] + " " + letter, *row[2:]) for row in hits]
+    rows = [row if row is ROOM_ECHO or not letter else (room_num(bridge, row[1] + " " + letter), row[1] + " " + letter, *row[2:]) for row in hits]
     return {"ok": True, "total": len(rooms_now(bridge)), "found": len(hits), "letters": not letter and hits != [ROOM_ECHO], "rooms": [list(row[:3]) for row in rows[:ROOMS_SHOWN]]}
 
 
@@ -11182,7 +11356,8 @@ def rooms_view(asked, bridge):
 
 def rooms_json(settings, bridge):
     if bridge is DSTAR:
-        return json.dumps({"reflectors": [{"name": row[1], "reflector_type": row[1][:3], "ipv4": row[3]} for row in rooms_now(bridge).values()]}) + "\n"
+        return json.dumps({"reflectors": [{"name": row[1], "reflector_type": row[1][:3], "ipv4": row[3]} for row in rooms_now(bridge).values()] +
+                           [{"name": row["call"], "reflector_type": row["link"], "ipv4": None, "host": row["host"]} for row in settings["repeaters"] if row["host"]]}) + "\n"
     if bridge is M17:
         return "".join("%s %s %d\n" % (row[1], row[3], row[4]) for row in rooms_now(bridge).values())
     mine = [row for row in settings["favs"] + settings["tunes"] if row["net"] == bridge.name]
@@ -11198,7 +11373,7 @@ def rooms_json(settings, bridge):
 def rooms_about(settings, bridge):
     if not bridge:
         return None
-    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "names": bool(bridge.words), "own": nx_own(settings["radio"]) if bridge is NXDN else None, "level": settings["levels"].get(bridge.name)}
+    return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "names": bool(bridge.words), "own": nx_own(settings["radio"]) if bridge is NXDN else None, "repeaters": settings["repeaters"] if bridge is DSTAR else None, "level": settings["levels"].get(bridge.name)}
 
 
 def room_name(radio, key):
@@ -11854,6 +12029,8 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .slot .icon:disabled{opacity:.2}.slot.blank .icon{visibility:hidden}
 .rfind{padding:14px 16px 0;border-top:1px solid var(--border)}.rfind+.slots{border-top:0}.rfind .hint{margin:6px 0 0}
 .rlist{max-height:260px;margin-top:8px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border)}.rlist:empty{display:none}
+.reps{border-top:1px solid var(--border);padding-top:14px!important}.reps h3{margin:0 0 6px;font-weight:700}.reps .row{margin:8px 0}.reps .slim{flex:0 1 110px}.reps .wide{flex:2 1 220px}.reps .hint{margin:8px 0 0}
+.rep{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:8px 0;border-bottom:1px solid var(--border)}.rep small{display:block;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
 .under{padding:0 16px 14px}.acts.under .btn{flex:0 1 180px}
 #savebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 16px;border:1px solid var(--border2);border-radius:5px;background:var(--head)}
 #savebar.dirty{position:sticky;bottom:0;z-index:5;border-color:var(--amber-dim)}
@@ -12326,17 +12503,18 @@ const roomsOf=(name)=>(saved&&saved.nets.find((n)=>n.name===name)||{}).rooms||nu
 const modeOf=(name)=>(roomsOf(name)||{}).mode||"";
 const byName=(net)=>!!(roomsOf(net)||{}).names,ABC="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 let tmodLook=()=>{};
-const SPELL={"M17":(x)=>x<46656?"M17-"+[1296,36,1].map((y)=>ABC[Math.floor(x/y)%36]).join(""):"","D-Star":(x)=>x<3000?["XRF","DCS","REF"][Math.floor(x/1000)]+String(x%1000).padStart(3,"0"):""},LIKE={"M17":"M17-USA","D-Star":"XRF012"};
-const named=(t,net)=>{const spell=byName(net)&&SPELL[modeOf(net)],n=t-10000,x=spell&&/^\d+$/.test(t)&&n>=0?spell(Math.floor(n/26)):"";return spell&&t==="1"?"ECHO":x?x+" "+ABC[n%26]:t;};
+const SPELL={"M17":(x)=>x<46656?"M17-"+[1296,36,1].map((y)=>ABC[Math.floor(x/y)%36]).join(""):"","D-Star":(x,net)=>x<3000?["XRF","DCS","REF"][Math.floor(x/1000)]+String(x%1000).padStart(3,"0"):(roomsOf(net).repeaters.find((r)=>r.at===x-3000)||{call:""}).call},LIKE={"M17":"M17-USA","D-Star":"XRF012"};
+const named=(t,net)=>{const spell=byName(net)&&SPELL[modeOf(net)],n=t-10000,x=spell&&/^\d+$/.test(t)&&n>=0?spell(Math.floor(n/26),net):"";return spell&&t==="1"?"ECHO":x?x+" "+ABC[n%26]:t;};
 const roomText=(t,net)=>named(t,net).padStart(roomsOf(net).digits,"0"),shortText=(t,net)=>named(t,net).replace(/^M17-|#/,"");
 const tgText=(t,net)=>roomsOf(net)&&t!=="4000"?"Room "+roomText(t,net):t.endsWith("#")?"Private "+t.slice(0,-1):"TG "+t;
 const favTitle=(f,net)=>f.label+(new RegExp("\\b0*"+shortText(f.num,net)+"\\b").test(f.label)?"":", "+tgText(f.num,net));
 const placeText=(p)=>p&&p.tg?tgText(p.tg,p.net)+(p.name?" "+p.name:"")+(p.net?" on "+p.net:""):"";
 const plain=(v)=>v.replace(/[^0-9#]/g,"").replace(/#(?=.)/g,"");
 const solo=(t)=>/^(ECHO|1|\d{5,})?$/.test(t.trim()),joined=(t,m)=>m&&m.value&&!solo(t)?t.trim()+" "+m.value:t.trim();
-function modules(t,m,then){
+const PARTS={"M17":/^((?:M17-)?[A-Z0-9]{3})[ -]?([A-Z])$/,"D-Star":/^((?:XRF|DCS|REF)-?\d{1,3}(?=[ -]?[A-Z])|[A-Z0-9]{3,6}(?=[ -]))[ -]?([A-Z])$/};
+function modules(t,m,then,mode){
   const look=()=>{const v=t.value.trim();m.disabled=!!v&&solo(v);if(m.disabled)m.value="";m.classList.toggle("want",!solo(v)&&!m.value);};
-  const part=()=>{const x=/^((?:M17-)?[A-Z0-9]{3}|(?:XRF|DCS|REF)-?\d{1,3})[ -]?([A-Z])$/.exec(t.value.trim());if(x&&t.value.trim()!=="ECHO"){t.value=x[1];m.value=x[2];}look();};
+  const part=()=>{const x=(PARTS[mode()]||PARTS["M17"]).exec(t.value.trim());if(x&&t.value.trim()!=="ECHO"){t.value=x[1];m.value=x[2];}look();};
   fill(m,[["","Module"],...[...ABC.slice(0,26)].map((x)=>[x,"Mod-"+x])]);part();
   t.addEventListener("input",look);t.addEventListener("change",()=>{part();then();});m.addEventListener("change",()=>{look();then();});return look;
 }
@@ -12400,7 +12578,7 @@ function slot(name,rows,i,more){
     x.value=f[key];x.placeholder=hint;x.maxLength=size;x.autocomplete="off";x.setAttribute("aria-label",k+say);
     x.addEventListener("input",()=>{if(key==="num")x.value=typedNum(x.value,name);f[key]=key==="num"?joined(x.value,m):x.value;note();});}
   t.inputMode=m?"text":"numeric";d.append(el("span","",String(i+1)),n,t,...m?[m]:[],up,off);
-  if(m){m.setAttribute("aria-label",k+", module");modules(t,m,()=>{const was=t.value.trim();f.num=joined(was,m);if(m.value&&was&&f.label.replace(/ [A-Z]$/,"")===was)n.value=f.label=f.num;note();});}
+  if(m){m.setAttribute("aria-label",k+", module");modules(t,m,()=>{const was=t.value.trim();f.num=joined(was,m);if(m.value&&was&&f.label.replace(/ [A-Z]$/,"")===was)n.value=f.label=f.num;note();},()=>modeOf(name));}
   mark();return d;
 }
 function netCard(n){
@@ -12412,8 +12590,9 @@ function netCard(n){
   b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
   g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.rooms&&n.on)box.append(finder(n).box);box.append(g);
-  if(n.rooms){const num=(saved.favs.find((f)=>f.net===n.name)||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. "+(n.rooms.names?"Type the reflector's name and pick its module, "+named(num,n.name).replace(" "," and Mod-")+". Each module is a room of its own, and you are in one at a time"+(n.rooms.mode==="D-Star"?". REF reflectors only take call signs that are registered for D-Star":""):"Type the room's number, "+named(num,n.name))+". On the handheld it is "+(n.prefix*1e6+Number(num))+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
+  if(n.rooms){const num=(saved.favs.find((f)=>f.net===n.name)||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. "+(n.rooms.names?"Type the reflector's name and pick its module, "+named(num,n.name).replace(" "," and Mod-")+". Each module is a room of its own, and you are in one at a time"+(n.rooms.mode==="D-Star"?". REF reflectors only take call signs that are registered for D-Star. A repeater works the same way once it is under Repeaters below":""):"Type the room's number, "+named(num,n.name))+". On the handheld it is "+(n.prefix*1e6+Number(num))+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
   if(n.rooms&&n.on&&n.rooms.level!==null)box.append(levelBox(n));
+  if(n.rooms&&n.on&&n.rooms.repeaters)box.append(repeaterBox(n));
   if(!n.rooms&&n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
 }
@@ -12436,6 +12615,27 @@ function levelBox(n){
   l.id=id;h.id=id+"-note";h.style.marginTop="6px";p.setAttribute("role","group");p.setAttribute("aria-labelledby",l.id);p.setAttribute("aria-describedby",h.id);
   const draw=()=>pickRow(p,[[0,"As it comes"],[3,"+3 dB"],[6,"+6 dB"],[9,"+9 dB"]],n.rooms.level,(v)=>{if(v!==n.rooms.level)act(p,async()=>{const r=await api("/api/net",{action:"save",was:n.name,net:{level:v}}),had=p.contains(document.activeElement);n.rooms.level=v;draw();if(had)p.querySelector("[aria-pressed=true]").focus({preventScroll:true});return r;});});
   draw();d.append(l,p,h);return d;
+}
+const reps={};
+function repeaterBox(n){
+  if(!reps.box){
+    const f=reps,send=el("button","btn small green","Save repeater");
+    Object.assign(f,{box:el("form","under reps"),list:el("div"),call:el("input"),mod:el("select"),link:el("select"),host:el("input"),send});f.box.autocomplete="off";
+    const cell=(text,x,id,wide)=>{const d=el("div",wide||""),l=el("label","",text);l.htmlFor=x.id=id;d.append(l,x);return d;},row=el("div","row"),h=el("h3","lab","Repeaters"),acts=el("div","acts"),note=el("p","hint","What you say goes out on the repeater's own frequency, and you hear everything the repeater is linked to. With D-Plus the address can stay empty: the sign-in for REF reflectors also brings the addresses of repeaters.");
+    row.append(cell("Call sign",f.call,"rpcall"),cell("Module",f.mod,"rpmod","slim"),cell("Link over",f.link,"rplink","slim"),cell("Address",f.host,"rphost","wide"));
+    Object.assign(f.call,{maxLength:9,placeholder:"W1AW",autocapitalize:"characters",spellcheck:false});Object.assign(f.host,{maxLength:260,placeholder:"Name or IP address",inputMode:"url",autocapitalize:"none",spellcheck:false});f.host.setAttribute("aria-describedby",note.id="rpnote");
+    fill(f.link,[["REF","D-Plus"],["XRF","DExtra"]]);modules(f.call,f.mod,()=>{},()=>"D-Star");f.mod.classList.remove("want");f.call.addEventListener("input",()=>{f.call.value=typedNum(f.call.value,f.name);});
+    acts.append(send);f.box.append(h,f.list,row,acts,note);
+    f.box.addEventListener("submit",(e)=>{e.preventDefault();const call=f.call.value.trim(),module=f.mod.value,name=f.name;act(send,async()=>{const d=await api("/api/net",{action:"save",was:name,net:{repeater:{call,module,link:f.link.value,host:f.host.value.trim()}}});f.call.value=f.mod.value=f.host.value="";f.link.value="REF";await reload();const num=call+" "+module;if(module&&!drafts[name].some((r)=>r.num===num))rowOn(name,num,num);return d;});});
+  }
+  reps.name=n.name;
+  put(reps.list,n.rooms.repeaters.map((r)=>{
+    const d=el("div","rep"),acts=el("div","step-actions"),edit=el("button","btn small","Change"),drop=el("button","btn small red","Remove"),mine=saved.favs.filter((f)=>f.net===n.name&&named(f.num,n.name).slice(0,-2)===r.call).length;
+    edit.type=drop.type="button";edit.setAttribute("aria-label","Change "+r.call);drop.setAttribute("aria-label","Remove "+r.call);
+    edit.addEventListener("click",()=>{reps.call.value=r.call;reps.mod.value="";reps.link.value=r.link;reps.host.value=r.host;reps.host.focus();});
+    drop.addEventListener("click",async()=>{if(await ask("Remove "+r.call+"?","This Pi forgets the repeater"+(mine?" and its "+count(mine,"favorite"):"")+".","Remove","red"))act(drop,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{repeater:{call:r.call,drop:true}}});drafts[n.name]=drafts[n.name].map((f)=>f.num.replace(/ [A-Z]$/,"")===r.call?blankRow():f);await reload();return d;});});
+    acts.append(edit,drop);const text=el("div");text.append(el("b","",r.call),el("small","",(r.link==="REF"?"D-Plus":"DExtra")+", "+(r.host||"address from the D-Plus sign-in")));d.append(text,acts);return d;}));
+  return reps.box;
 }
 const finders={};
 function finder(n){
@@ -13040,7 +13240,7 @@ if(phone){
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 seat();for(const n of["nextnote","pendnote","toastnote"])$(n).addEventListener("click",dismiss);
 $("tnum").addEventListener("input",()=>{$("tnum").value=typedNum($("tnum").value,$("tnet").value);});
-tmodLook=modules($("tnum"),$("tmod"),()=>{});
+tmodLook=modules($("tnum"),$("tmod"),()=>{},()=>modeOf($("tnet").value));
 const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
 for(const id of ["dmbody","cpbody","idbody","fbody","tsbody","uplib","crbody"])fold(id,true);

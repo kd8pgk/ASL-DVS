@@ -1,6 +1,31 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_26_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_27_0_20261229.py`. Newest entries first.
+
+## 0.27.0 (2026-12-29)
+
+**D-Star repeaters: link to the gateway of a repeater, not only to a reflector.**
+
+- **Repeaters** is a new part at the bottom of the DMR2DSTAR card, on the Edit tab. Type the repeater's call sign, pick its module,
+  and press Save repeater. The repeater is kept, and it goes into your D-Star favorites. The page and the programs do the spacing
+  that D-Star wants between the call sign and the module.
+- **Link over D-Plus or DExtra.** D-Plus is what most repeaters use, and the one to try first. It only takes call signs that are
+  registered for D-Star.
+- **The address can stay empty with D-Plus.** The sign-in that this Pi already does for REF reflectors also brings the addresses of
+  repeaters. If the repeater is not found that way, or for DExtra, type its address: a name or an IP address. A web address that you
+  paste is cut down to its name. A name is looked up each time the repeater is called, so an address that changes is no problem.
+- **Each repeater has its own numbers** on prefix 2, after those of the reflectors. The first one you save has 2088000 for module A,
+  2088001 for module B and so on, the second one starts at 2088026. A number stays the same until you remove the repeater. The list
+  holds 20 repeaters.
+- After that a repeater works like any other D-Star room: in the favorites, in the box on the Gateway tab (`W1AW B`), in Find a room,
+  and from the handheld.
+- **What you say goes out on the repeater's own frequency,** and you hear everything the repeater is linked to. Connect and Start
+  do not key the repeater: the short call that makes the link is not passed on.
+- **Change** and **Remove** are next to each repeater. Remove takes its favorites too. A repeater that TG 9 is on has to be left first.
+- The page says when a repeater turns this Pi away, closes the link, or can't be found.
+- ircDDB stays off, so nothing is reported there.
+- **Press Update on the Install card after this update.** DStarGateway and DMR2DSTAR are built again for this.
+- Tested with the real programs against stand-in repeaters on one computer, over both kinds of link. Not tried on a real repeater yet.
 
 ## 0.26.0 (2026-12-29)
 
