@@ -1,6 +1,25 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_22_1_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_22_2_20261229.py`. Newest entries first.
+
+## 0.22.2 (2026-12-29)
+
+**The Favorites list looks like Node Controller's.**
+
+- The first column is the favorite's place in the list (1, 2, 3) on every network, as in Node Controller. It was the talkgroup
+  or room number, and an M17 room such as KCW A did not fit there and went to a second line.
+- The talkgroup or room number is in the text that shows when the mouse is over the row, and on the Edit tab. A favorite
+  saved without a name still shows its number as its name.
+- A long name stays on one line and ends in "...".
+- The selected row has Node Controller's color for the network's mode: blue for BrandMeister and TGIF, purple for YSF and M17,
+  lime for NXDN, orange for P25. It is amber and gold while someone talks, as before. The green dot has the same glow.
+- The network names in the dropdown menu above the list have the same colors, the ones of Node Controller's tabs. On a phone the
+  open menu is drawn by Android, which shows its own colors; the closed menu has the network's color there too.
+- Fixed: on a phone, the selected row sat 4 pixels to the right of the others.
+- Find a room on the Edit tab still shows the room numbers.
+- Gateway Mobile: no **Log out** button in the title bar, and the gateway's name and the uptime no longer overlap there. Large
+  text on the phone puts the uptime on a line of its own when there is no room beside the name. In a web browser the button
+  stays; it also logs the phone out, as before.
 
 ## 0.22.1 (2026-12-29)
 

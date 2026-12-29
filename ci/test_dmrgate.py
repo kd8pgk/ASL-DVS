@@ -1911,7 +1911,7 @@ class Install(Base):
             self.commits[key] += self.m.edits_id(self.m.PROGRAMS[key])
         self.both = {key: self.commits[key] for key in self.m.HOTSPOT_KEYS}
         self.m.RETRY_SEC, self.m.SLOW_WAITS = 0, (0,)
-        self.m._gh_fetch_impl = lambda url, limit, head=None: b""
+        self.m._gh_fetch_impl = lambda url, limit, head=None: ROOM_LIST if url == self.m.YSF.url else b""
         self.signals = [(s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT)]
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in self.signals])
 
@@ -3850,7 +3850,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   talk = "12345";
   await two.waitForFunction(() => document.querySelector("#airwho").textContent === "W4QSO");
   out.elsewhere = await two.$$eval("#favs .live", (x) => x.length);
-  talk = await two.$eval("#favs .fav[aria-pressed=true] span", (n) => n.textContent);
+  talk = await two.evaluate(async () => (await (await fetch("/api/settings")).json()).favs.find((f) => f.label === "Renamed").num);
   await two.waitForSelector("#favs .fav.live[aria-pressed=true]");
   out.talking = await look();
   talk = null;
@@ -4147,8 +4147,18 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     return [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight, wide, Math.round(innerHeight - nav.bottom), at.bottom <= nav.top + 1];
   });
   const back = (page) => page.evaluate(() => window.gatewayBack());
+  const title = (page, large, name) => page.evaluate((big) => {
+    document.querySelector("#up").textContent = "Up 23 h 59 min";
+    for (const [q, px] of big ? [["header h1", 22], ["#who", 17], [".up", 16]] : []) document.querySelector(q).style.fontSize = px + "px";
+    const parts = [...document.querySelectorAll("header h1, #who, #up, #up + div, #logout")].filter((n) => n.getClientRects().length).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return n.id === "logout" ? n.getBoundingClientRect() : r.getBoundingClientRect(); });
+    const hit = parts.filter((a, i) => parts.some((b, j) => j > i && a.left < b.right + 4 && b.left < a.right + 4 && a.top < b.bottom - 1 && b.top < a.bottom - 1)).length;
+    return [parts.length, hit, parts.filter((r) => r.left < 0 || r.right > innerWidth).length];
+  }, large).then(async (got) => { if (input.shots) await page.locator("header").screenshot({ path: input.shots + "/title-" + name + (large ? "-large" : "") + ".png" }); return got; });
   const plain = async () => {
     const page = await open(390, 844, false);
+    out.plainTitle = [];
+    for (const width of [320, 360, 390, 412, 600, 768, 1280]) { await page.setViewportSize({ width, height: 844 }); out.plainTitle.push(await title(page, false, "browser-" + width)); }
+    await page.setViewportSize({ width: 390, height: 844 });
     out.plain = await shown(page);
     out.plainBack = await page.evaluate(() => [typeof window.gatewayBack, document.documentElement.className]);
   };
@@ -4166,6 +4176,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       const over = ["#pend"].map(at).some((n) => n.height && n.top < air.bottom && n.bottom > air.top && n.left < air.right && n.right > air.left);
       return [row.length, Math.abs(wide[0] - wide[1]) < 1, row.every((b) => b.scrollWidth <= b.clientWidth), over];
     }));
+    got.push(await title(page, false, "app-" + width), await title(page, true, "app-" + width));
     out.sizes[width + "x" + height + (state ? " with a warning" : "")] = got;
   };
   const phone = async () => {
@@ -4201,7 +4212,9 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.words[i] = await page.evaluate(() => [document.querySelector("#next").textContent, document.querySelector("#pend").textContent]);
   };
   out.words = [];
-  await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), size(667, 375, input.states[3]), ...input.states.map(words)]);
+  const sizes = [[390, 844], [360, 640], [320, 480], [844, 390], [1024, 700], [320, 480, input.states[5]], [844, 390, input.states[5]], [667, 375, input.states[3]]];
+  const jobs = [plain, phone, ...sizes.map((x) => () => size(...x)), ...input.states.map((state, i) => () => words(state, i))];
+  await Promise.all(Array.from({ length: 4 }, async () => { while (jobs.length) await jobs.shift()(); }));
   console.log(JSON.stringify(out));
   await browser.close();
 })();
@@ -5156,6 +5169,70 @@ class P25(Rooms):
         self.assertEqual(level(3)[0], 500)
 
 
+FAVS_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], rows: {}, titles: {}, looks: {}, menu: {}, sizes: {}, cut: [] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  let on = null, talk = false;
+  await page.route("**/api/status", async (r) => {
+    const got = await r.fetch(), d = await got.json();
+    if (on) { d.tune.net = on; d.tune.tg = input.nets[on]; delete d.tune.dial; d.now = talk ? { way: "out", from: "W4QSO", at: d.time, to: "TG 9", place: { net: on, tg: input.nets[on], name: "" } } : null; }
+    await r.fulfill({ json: d });
+  });
+  await page.route("**/api/rooms?*", (r) => r.fulfill({ json: { ok: true, total: 2, found: 2, rooms: [["74", "ES-PARROT-QB", "Parrot"], ["99999", "DE-Parrot", ""]] } }));
+  await page.goto(input.url);
+  await page.waitForSelector("#favs .fav");
+  const look = () => page.$eval("#favs .fav[aria-pressed=true]", (n) => { const s = getComputedStyle(n), dot = n.querySelector(".dot.ok"); return [n.firstChild.textContent, s.backgroundColor, s.borderLeft, getComputedStyle(n.querySelector("b")).color, getComputedStyle(dot).boxShadow.split("rgb").length - 1]; });
+  const pick = async (net) => { await page.selectOption("#tnet", net); await page.waitForFunction((x) => document.querySelector("#tnet").value === x, net); };
+  for (const net of Object.keys(input.nets)) {
+    on = net;
+    await pick(net);
+    await page.waitForSelector("#favs .fav:nth-child(2)[aria-pressed=true]");
+    out.rows[net] = await page.$$eval("#favs .fav:not(.blank)", (x) => x.map((n) => n.textContent));
+    out.titles[net] = await page.$$eval("#favs .fav:not(.blank)", (x) => x.map((n) => n.title));
+    out.looks[net] = await look();
+    out.menu[net] = await page.$eval("#tnet", (n) => [getComputedStyle(n).color, getComputedStyle(n.selectedOptions[0]).color, getComputedStyle(n.selectedOptions[0]).backgroundColor]);
+    if (input.shots) await (await page.$("#picks")).screenshot({ path: input.shots + "/favs-" + net + ".png" });
+  }
+  for (const net of ["TGIF", "DMR2NXDN", "DMR2P25"]) delete out.titles[net];
+  talk = true;
+  await page.waitForSelector("#favs .fav.live[aria-pressed=true]");
+  out.talking = await look();
+  if (input.shots) await (await page.$("#picks")).screenshot({ path: input.shots + "/favs-talking.png" });
+  talk = false;
+  for (const [width, height] of [[320, 568], [390, 844], [768, 900], [1280, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const net of Object.keys(input.nets)) {
+      await pick(net);
+      out.sizes[width + " " + net] = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll("#favs .fav")], real = rows.filter((n) => !n.classList.contains("blank")), high = new Set(rows.map((n) => Math.round(n.getBoundingClientRect().height))), dots = new Set(real.map((n) => Math.round(n.querySelector(".dot").getBoundingClientRect().left)));
+        const lines = real.filter((n) => [...n.children].some((x) => x.getBoundingClientRect().height > 28)).length, wide = real.filter((n) => n.firstChild.scrollWidth > n.firstChild.clientWidth).length;
+        return [Math.max(0, document.documentElement.scrollWidth - innerWidth), high.size, dots.size, lines, wide];
+      });
+      if (net === "BrandMeister") out.cut.push(await page.$eval("#favs .fav:nth-child(5) b", (n) => { const r = n.getBoundingClientRect(), box = document.querySelector("#favs").getBoundingClientRect(); return r.right <= box.right && getComputedStyle(n).textOverflow === "ellipsis" && (innerWidth > 390 || n.scrollWidth > n.clientWidth); }));
+      if (input.shots && width === 390) await (await page.$("#picks")).screenshot({ path: input.shots + "/favs-phone-" + net + ".png" });
+    }
+  }
+  await page.click("#tab-edit");
+  await page.click("[data-fold=eds-TGS-DMR2YSF]");
+  await page.fill("#rq-YSF", "parrot").catch(() => {});
+  await page.waitForSelector("#eds-TGS-DMR2YSF button.fav");
+  out.names = await page.$$eval("#tnet option", (x) => x.map((n) => n.value + " " + getComputedStyle(n).color));
+  out.search = await page.$$eval("#eds-TGS-DMR2YSF button.fav", (x) => x.map((n) => n.firstChild.textContent));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 M17_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 const Q = "#rq-M17", L = "#eds-TGS-DMR2M17 .rlist button";
@@ -5565,12 +5642,11 @@ class Page(Web):
                                        ["DVSPh-M", "78.129.135.58:55555", "PASSWORD", 8, True], ["AmComm club", "31051.amcomm.network:62031", "Passw0rd", 4, True], ["DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True], ["DMR2NXDN", "127.0.0.1:62058", "not-needed", 9, False], ["DMR2P25", "127.0.0.1:62063", "not-needed", 1, False], ["DMR2M17", "127.0.0.1:62068", "not-needed", 15, False]])
         self.assertEqual(asked, [self.m.HOSTS_URL, self.m.HOSTS_URL, self.m.YSF.url])
 
-    def rooms(self, bridge, lists, pre="12346", **more):
+    def room_programs(self):
         self.m._check_session = lambda token, touch=True: True
         self.older()
         self.m.YSF.least = self.m.NXDN.least = self.m.P25.least = 3
         self.m.NXIDS_LEAST = 2
-        self.m._gh_fetch_impl = lambda url, limit, head=None: lists[url]
         self.m.Watch.read = lambda watch, args: None
         self.m.key_pick = lambda pick: (200, "Keyed up on %s." % self.m.pick_text(pick["tg"], pick["net"]))
         self.m.send_off = lambda settings, net: None
@@ -5582,6 +5658,10 @@ class Page(Web):
             for name, text in self.m.bridge_units(one).items():
                 write(self.path("units", name), text)
         self.m.units_state = lambda: {name: {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True} for name in self.m.shown_units()}
+
+    def rooms(self, bridge, lists, pre="12346", **more):
+        self.room_programs()
+        self.m._gh_fetch_impl = lambda url, limit, head=None: lists[url]
         out = self.browse(more.pop("script", ROOMS_JS), name=bridge.name, mode=bridge.mode, **more)
         self.assertEqual(set(out["errors"]), {"Failed to load resource: the server responded with a status of 400 (Bad Request)"})
         self.assertEqual({size: got for size, got in out["sizes"].items() if got[0] > 0 or any(got[1:])}, {})
@@ -5604,7 +5684,7 @@ class Page(Web):
         self.assertEqual(out["found"], ["00074ES-PARROT-QB, Parrot", "99999DE-Parrot"])
         self.assertEqual(out["added"], ["ES-PARROT-QB is in the list. Press Save to keep it.", "DMR2YSF", "ES-PARROT-QB", "74", "PARROT"])
         self.assertEqual((out["twice"], out["number"]), ("Room 00074 is already under DMR2YSF.", "Saved as Room 00052. 7000052 is its number on the handheld."))
-        self.assertEqual(out["favs"][:3], ["74ES-PARROT-QB", "52Echo", ""])
+        self.assertEqual(out["favs"][:3], ["1ES-PARROT-QB", "2Echo", ""])
         self.assertEqual((out["tuned"], out["refused"]), ("Keyed up on Room 00074.", "Room 00053 is not in the room list."))
         self.assertEqual(out["logs"], ["Radio", "Networks", "YSF", "This page"])
         self.assertEqual(out["steps"][-3:], ["5Build YSFGateway", "6Build DMR2YSF", "7Start at boot"])
@@ -5630,10 +5710,45 @@ class Page(Web):
         self.assertEqual(out["found"], ["22022PA Parrot - Echo, W3TEST, US", "65000A room with a long name Parrot of the whole world, x, US"])
         self.assertEqual(out["added"], ["PA Parrot - Echo is in the list. Press Save to keep it.", "DMR2NXDN", "PA Parrot - Echo", "22022", "PARROT"])
         self.assertEqual((out["twice"], out["number"]), ("Room 22022 is already under DMR2NXDN.", "Saved as Room 10200. 9010200 is its number on the handheld."))
-        self.assertEqual((out["favs"][:3], out["tuned"], out["refused"]), (["22022PA Parrot - Echo", "10200Echo", ""], "Keyed up on Room 22022.", "Room 55 is not in the room list."))
+        self.assertEqual((out["favs"][:3], out["tuned"], out["refused"]), (["1PA Parrot - Echo", "2Echo", ""], "Keyed up on Room 22022.", "Room 55 is not in the room list."))
         self.assertEqual(out["logs"], ["Radio", "Networks", "YSF", "NXDN", "This page"])
         self.assertEqual(out["steps"][-5:], ["5Build YSFGateway", "6Build DMR2YSF", "7Build NXDNGateway", "8Build DMR2NXDN", "9Start at boot"])
         self.assertEqual(out["level"], [["As it comes", "+3 dB", "+6 dB", "+9 dB"], "As it comes", "Your voice goes to the NXDN rooms 6 dB louder. Wait 15 seconds before you talk.", "+6 dB", "+6 dB"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_favorites_look_like_node_controller_s(self):
+        self.room_programs()
+        self.m._gh_fetch_impl = lambda url, limit, head=None: ROOM_LIST if url == self.m.YSF.url else b""
+        for net in self.m.settings_now()["nets"]:
+            net["on"] = True
+        long = "A talkgroup with a very long name, 40 of"
+        favs = {"BrandMeister": [("3100", "USA"), ("91", "TG 91"), ("9990#", "Parrot"), ("51", "Area 512"), ("93", long)],
+                "TGIF": [(str(9000 + n), "Number %d" % n) for n in range(1, 101)],
+                "DMR2YSF": [("52", "Room 00052"), ("22022", "PA Parrot")], "DMR2NXDN": [("10200", "Echo"), ("65000", "World")],
+                "DMR2P25": [("10201", "North America"), ("9050", "ECR")], "DMR2M17": [("1", "ECHO"), ("349404", "M17-KCW A"), ("440484", "The main room")]}
+        self.m.settings_now()["favs"] = [{"label": label, "num": num, "net": net} for net, rows in favs.items() for num, label in rows]
+        out = self.browse(FAVS_JS, nets={net: rows[1][0] for net, rows in favs.items()}, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        for net, rows in favs.items():
+            self.assertEqual(out["rows"][net], ["%d%s" % (n, label) for n, (num, label) in enumerate(rows, 1)])
+        self.assertEqual(out["titles"], {"BrandMeister": ["USA, TG 3100", "TG 91", "Parrot, Private 9990", "Area 512, TG 51", long + ", TG 93"], "DMR2YSF": ["Room 00052", "PA Parrot, Room 22022"],
+                                         "DMR2M17": ["ECHO", "M17-KCW A", "The main room, Room M17-M17 C"]})
+        with open(glob.glob(os.path.join(ROOT, "nodecontrol_pi02w_v*.py"))[0], encoding="utf-8") as f:
+            theirs = f.read()
+        for net, mode in (("BrandMeister", "dmr"), ("TGIF", "dmr"), ("DMR2YSF", "ysf"), ("DMR2NXDN", "nxdn"), ("DMR2P25", "p25"), ("DMR2M17", "m17")):
+            name, rgb = re.search(r"\.(?:row-grid|ref-row)\.active-%s\{--mc:var\((--\w+)\);--mc-rgb:([\d,]+)\}" % mode, theirs).groups()
+            solid = re.search(r"%s:#(\w{6});" % name, theirs.split(":root", 1)[1]).group(1)
+            self.assertEqual(rgb, ",".join(str(int(solid[at:at + 2], 16)) for at in (0, 2, 4)))
+            rgb = rgb.replace(",", ", ")
+            self.assertEqual(out["looks"][net], ["2", "rgba(%s, 0.1)" % rgb, "3px solid rgb(%s)" % rgb, "rgb(255, 255, 255)", 2], net)
+            self.assertEqual(out["menu"][net], ["rgb(%s)" % rgb, "rgb(%s)" % rgb, "rgb(30, 42, 63)"], net)
+            self.assertIn(".tab.t-%s{--mc:var(%s);" % (mode, name), theirs)
+        self.assertEqual(out["talking"], ["2", "rgba(255, 208, 64, 0.1)", "3px solid rgb(255, 208, 64)", "rgb(255, 215, 0)", 2])
+        self.assertEqual(len(out["sizes"]), 24)
+        self.assertEqual({size: got for size, got in out["sizes"].items() if got != [0, 1, 1, 0, 0]}, {})
+        self.assertEqual(out["cut"], [True, True, True, True])
+        self.assertEqual(out["search"], ["00074", "99999"])
+        self.assertEqual(out["names"], [net + " " + out["menu"][net][1] for net in favs])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_m17_rooms(self):
@@ -5650,7 +5765,7 @@ class Page(Web):
         self.assertEqual((out["rows"], "dirty" in out["clean"], out["row5"]), (["M17-USA/C", "M17-M17/C", "ECHO/-", "M17-PAR/B", "M17-WWW/W"], False, ["M17-M17", "D"]))
         self.assertEqual((out["number"], out["wrong"]), ("Saved as Room M17-M17 D. 15440485 is its number on the handheld.", self.m.M17.rule))
         self.assertEqual((out["hold"], out["typed"], out["split"], out["nomod"], out["back"]), (["M17-USA", "text", "Reflector name"], "USA D", ["USA", "D"], "Pick the module of PAR.", ["", "TG number", "numeric", False, True]))
-        self.assertEqual(out["favs"], ["USA CM17-USA C", "M17 CM17-M17 C", "ECHOECHO", "PAR BTyped", "WWW WWidest", "M17 DHandheld number"])
+        self.assertEqual(out["favs"], ["1M17-USA C", "2M17-M17 C", "3ECHO", "4Typed", "5Widest", "6Handheld number"])
         self.assertEqual((out["tuned"], out["tuned2"], out["refused"]), ("Keyed up on Room M17-USA C.", "Keyed up on Room M17-USA D.", "Room M17-ZZZ A is not in the room list."))
         self.assertIn("TG 9 is room M17-USA CAn M17 room", out["path"])
         self.assertIn("TG 9 is room M17-USA DAn M17 room", out["path2"])
@@ -5667,7 +5782,7 @@ class Page(Web):
         self.assertIn("These are P25 rooms, heard on your DMR handheld. Type the room's number, 10200. On the handheld it is 1010200, and 1000000 leaves the room.", out["hint"])
         self.assertEqual((out["nx"], "P25 rooms3" in out["rooms"]), ([False, False], True))
         self.assertEqual(out["found"], ["22022US-PA Parrot, W3TEST, US", "65000A room with a long name Parrot of the whole world, x, US"])
-        self.assertEqual((out["number"], out["favs"][:3]), ("Saved as Room 9050. 1009050 is its number on the handheld.", ["22022US-PA Parrot", "9050Echo", ""]))
+        self.assertEqual((out["number"], out["favs"][:3]), ("Saved as Room 9050. 1009050 is its number on the handheld.", ["1US-PA Parrot", "2Echo", ""]))
         self.assertEqual((out["tuned"], out["refused"]), ("Keyed up on Room 22022.", "Room 55 is not in the room list."))
         self.assertEqual((out["logs"], out["steps"][-3:]), (["Radio", "Networks", "P25", "This page"], ["5Build P25Gateway", "6Build DMR2P25", "7Start at boot"]))
         self.assertEqual(out["level"], [["As it comes", "+3 dB", "+6 dB", "+9 dB"], "As it comes", "Your voice goes to the P25 rooms 6 dB louder. Wait 15 seconds before you talk.", "+6 dB", "+6 dB"])
@@ -5697,7 +5812,7 @@ class Page(Web):
         self.assertEqual([state["tune"]["pending"] for state in (picked, off)], [True, True])
         lost = dict(fine, lost={"at": time.time() - 9, "secs": 1.1})
         system = self.m.ROOMS_UNREAD % ("YSFGateway", "YSF")
-        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=system)])
+        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=system)], shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Power"])
@@ -5708,7 +5823,8 @@ class Page(Web):
         self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "Text size", "Install", "Credits", "Power"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
-            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]], size)
+            self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]] + [[4, 0, 0]] * 2, size)
+        self.assertEqual(out["plainTitle"], [[3, 0, 0]] * 2 + [[5, 0, 0]] * 5)
         self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS)
         self.assertEqual(out["words"][1][0], "Add your call sign on the Edit tab to go on the air.")
         self.assertEqual(out["words"][2][0], "Press Install on the Edit tab to build the hotspot programs.")
@@ -5997,7 +6113,7 @@ class Page(Web):
             states.append(self.m.status_view())
         out = self.browse(ASTRAY_JS, states=states)
         self.assertEqual(out["errors"], [])
-        self.assertEqual(out["list"], [["TGIF", "9050ECR"]] * 7)
+        self.assertEqual(out["list"], [["TGIF", "1ECR"]] * 7)
         first = "Your handheld was last on TG 5009050. Change it to TG 9, then connect again or key up once."
         again = "Your handheld keyed up on TG 5009050, not on TG 9. %s Change the handheld to TG 9, then connect again or key up once."
         ready, stray = ["TG 9, slot 2", "Change it to TG 9", "dot ", 0], ["TG 5009050", "Change it to TG 9", "dot warn", 0]
@@ -6084,7 +6200,7 @@ class Page(Web):
         self.assertIn("Transmit is off", out["tx"])
         self.assertIn("1 of 2 networks signed in, BrandMeister is quiet", out["quiet"])
         self.assertTrue(out["gap"][0] and out["gap"][1] >= 0, out["gap"])
-        self.assertEqual(out["lists"], [["BrandMeister", "3100USA", "93North America", "91Worldwide", "9990Parrot (echo test)"], ["TGIF", "31665Mothership"], ["TGIF", "31665Mothership"]])
+        self.assertEqual(out["lists"], [["BrandMeister", "1USA", "2North America", "3Worldwide", "4Parrot (echo test)"], ["TGIF", "1Mothership"], ["TGIF", "1Mothership"]])
         self.assertEqual((out["favrows"], out["favstay"]), ([10, 1, 1, True, True, True], 40))
         self.assertEqual(out["clear"], [True, True, True])
         self.assertEqual((out["start"], out["above"], out["listopen"]), (["Keyed up.", "Start", True], [True, True, True], True))
