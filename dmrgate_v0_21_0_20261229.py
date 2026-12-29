@@ -3879,7 +3879,6 @@ def units_off(other, say):
         os.makedirs(STATE_DIR, exist_ok=True)
         atomic_write(other.path, json.dumps(kept, indent=2, sort_keys=True) + "\n")
         done = _systemctl("disable", "--now", *rows)
-        DVS_SEEN["at"] = 0
         bad = "" if done.returncode == 0 else "%s could not be turned off (%s): %s" % (other.name, unit_words(rows), _why(done))
         say(bad or "Turned off %s: %s" % (other.name, unit_words(rows)))
         return bad
@@ -3895,7 +3894,6 @@ def units_back(other, say, kept=None):
                 if done.returncode != 0:
                     bad = "%s could not be turned back on (%s %s): %s" % (other.name, verb, unit_words(names), _why(done))
                 say(bad if done.returncode != 0 else "%s: %s %s" % (other.name, verb, unit_words(names)))
-        DVS_SEEN["at"] = 0
         if not bad and os.path.exists(other.path):
             os.remove(other.path)
         return bad
@@ -3951,27 +3949,6 @@ def others_view(running):
             text, tone = up[0]["text"] if len(up) == 1 else "%d services running" % len(up), "ok"
         out.append({"key": key, "name": other.name, "about": other.about, "stops": other.stops, "found": bool(rows), "on": bool(on), "text": text, "tone": tone})
     return out
-
-
-DVS_SEEN = {"at": 0, "running": False, "on": False, "off": False}
-DVS_AGAIN = "DVSwitch is running on this Pi again. Turn it off on the System tab, under Other services on this Pi."
-
-
-def dvs_state(running):
-    now = time.monotonic()
-    if not DVS_SEEN["at"] or now - DVS_SEEN["at"] > 10 or running != DVS_SEEN["running"]:
-        DVS_SEEN.update(at=now, running=running, on=any(row["enabled"] or row["active"] for row in units_now(DVS_UNITS).values()), off=bool(units_kept(DVSWITCH)))
-    return DVS_SEEN
-
-
-def dvs_note(running):
-    seen = dvs_state(running)
-    if seen["on"]:
-        return (DVS_AGAIN if running else
-                "DVSwitch is on this Pi. When the hotspot starts, its services are turned off, and this node's DMR, YSF, P25, NXDN and D-Star stop. AllStarLink keeps working.")
-    if seen["off"]:
-        return "DVSwitch is turned off while the hotspot is installed. Uninstalling DMR_1701_Gateway turns it back on."
-    return ""
 
 
 HOTSPOT_LOCK = threading.RLock()
@@ -5617,10 +5594,9 @@ def status_view():
     running = units.get(HOST_UNIT, {}).get("active") == "active"
     if not running:
         seen["now"] = None
-    note = dvs_note(running)
     old = old_programs(job) if complete else []
     update = "" if job["running"] else UPDATE_SAYS % _spell(old) if old else " ".join("%s: %s" % (name, BRIDGE_BUILD) for name in bridges_missing(settings)[:1])
-    upnext = next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else update)
+    upnext = next_step(settings, job, complete, radio, units, other_hotspot()) or update
     tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
@@ -5641,7 +5617,7 @@ def status_view():
         "power": POWERS[settings["radio"]["power"]],
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
                     "started": job["started"], "ended": job["ended"], "complete": complete, "reset": job_leftovers(job),
-                    "note": note, "update": bool(update), "progress": job_progress(job), "output": step_stamp("reset"),
+                    "update": bool(update), "progress": job_progress(job), "output": step_stamp("reset"),
                     "slow": settings["slow"], "line": job["line"], "steps": job_steps(job, radio, units)},
     }
 
@@ -11027,7 +11003,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
 <div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
-<p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
+<p class="hint" id="inmsg" role="status" hidden></p>
 <div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
 <div><div class="lab" id="slowlab">Slow internet</div><div class="pick" id="in-slow" role="group" aria-labelledby="slowlab" aria-describedby="slownote"></div><p class="hint" id="slownote" style="margin-top:6px"></p></div>
 <details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
@@ -11781,7 +11757,7 @@ function drawInstall(j){
   const at=j.steps.findIndex((x)=>x.state==="run"),m=$("inmsg"),t=j.running?(j.action==="reset"?"Resetting.":"Running for "+span(Date.now()/1000+skew-j.started)+"."+(at<0?"":" Step "+(at+1)+" of "+j.steps.length+".")):j.message;
   m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
   $("in-go").hidden=j.running||j.complete&&!j.update;$("in-go").textContent=j.complete?"Update":"Install";$("in-stop").hidden=!j.running||j.action==="reset";$("in-again").hidden=j.running||!j.complete;$("in-reset").disabled=j.running;
-  $("innote").textContent=j.note;$("innote").hidden=!j.note;drawSlow(j);
+  drawSlow(j);
   const key=[j.complete,j.running,j.ended,!!j.update].join(),live=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");
   if(key!==inKey){if(!inKey||live||j.update)fold("inbody",!live&&!j.update);inKey=key;$("insteps").open=live;}
 }

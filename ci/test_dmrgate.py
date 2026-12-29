@@ -891,7 +891,9 @@ class Dvswitch(Base):
     def ready(self):
         self.fill()
         self.installed()
-        self.m.DVS_SEEN["at"] = 0
+
+    def quiet(self):
+        self.assertNotIn("DVSwitch", json.dumps(self.m.status_view()))
 
     OFF = ("disable", "--now", "analog_bridge.service", "mmdvm_bridge.service", "md380-emu.service")
 
@@ -899,7 +901,7 @@ class Dvswitch(Base):
         self.fill()
         self.m.save_settings({"radio": {"cc": 2}})
         self.m.save_favs({"favs": []})
-        self.assertIn("When the hotspot starts, its services are turned off", self.m.status_view()["install"]["note"])
+        self.quiet()
         self.assertEqual(self.calls, [])
         self.assertFalse(os.path.exists(self.m.DVS_PATH))
 
@@ -910,7 +912,7 @@ class Dvswitch(Base):
         self.assertEqual(json.loads(read(self.m.DVS_PATH)), {
             "analog_bridge.service": {"enabled": True, "active": True}, "mmdvm_bridge.service": {"enabled": True, "active": True},
             "md380-emu.service": {"enabled": False, "active": True}})
-        self.assertIn("is turned off while", self.m.status_view()["install"]["note"])
+        self.quiet()
         self.calls.clear()
         self.m.save_settings({"radio": {"cc": 3}})
         self.assertNotIn("disable", [args[0] for args in self.calls])
@@ -934,30 +936,19 @@ class Dvswitch(Base):
         self.m.service_action("mmdvmhost.service", "start")
         self.assertEqual(self.calls, [self.OFF, ("start", "mmdvmhost.service")])
 
-    def test_it_says_when_dvswitch_is_back(self):
+    def test_dvswitch_that_runs_again_is_turned_off_by_the_next_start(self):
         self.ready()
         self.m.save_settings({"radio": {"cc": 2}})
         self.live["mmdvm_bridge.service"] = "active"
-        self.m.DVS_SEEN["at"] = 0
         up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
         self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
         self.plug_in()
-        self.assertEqual(self.m.status_view()["next"], self.m.DVS_AGAIN)
+        self.quiet()
         self.calls.clear()
         self.m.service_action("mmdvmhost.service", "restart")
         self.assertEqual(self.calls, [("disable", "--now", "mmdvm_bridge.service"), ("restart", "mmdvmhost.service")])
         self.assertTrue(json.loads(read(self.m.DVS_PATH))["mmdvm_bridge.service"]["enabled"])
         self.assertEqual(self.m.status_view()["next"], "")
-
-    def test_an_install_that_turned_it_off_is_seen_at_once(self):
-        self.ready()
-        self.assertIn("When the hotspot starts", self.m.dvs_note(False))
-        for name in self.live:
-            self.live[name] = "inactive"
-        for name in ("analog_bridge.service", "mmdvm_bridge.service"):
-            os.unlink(self.path("units", "multi-user.target.wants", name))
-        write(self.m.DVS_PATH, '{"analog_bridge.service": {"enabled": true, "active": true}}')
-        self.assertIn("is turned off while", self.m.dvs_note(True))
 
     def test_a_failure_is_told_and_the_hotspot_still_starts(self):
         self.ready()
@@ -5523,7 +5514,8 @@ class Page(Web):
         self.assertEqual([bool(state["next"]) for state in (bad, missing, empty, picked, off)], [False, True, True, False, False])
         self.assertEqual([state["tune"]["pending"] for state in (picked, off)], [True, True])
         lost = dict(fine, lost={"at": time.time() - 9, "secs": 1.1})
-        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=self.m.DVS_AGAIN)])
+        system = self.m.ROOMS_UNREAD % ("YSFGateway", "YSF")
+        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=system)])
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites"])
@@ -5538,7 +5530,7 @@ class Page(Web):
         self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS)
         self.assertEqual(out["words"][1][0], "Add your call sign on the Edit tab to go on the air.")
         self.assertEqual(out["words"][2][0], "Press Install on the Edit tab to build the hotspot programs.")
-        self.assertEqual(out["words"][6][0], self.m.DVS_AGAIN + " That is on the dashboard, in a web browser.")
+        self.assertEqual(out["words"][6][0], system + " That is on the dashboard, in a web browser.")
         self.assertEqual(out["words"][3][1], "TG 9050 on TGIF is picked. Connect again, or key up once on TG 9, to start it.")
         self.assertRegex(out["words"][4][1], r"Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect")
         self.assertRegex(out["words"][5][0], r"^The DM-1701 lost your handheld's signal at [0-9: APM]+, after 1\.1 seconds\. If it is near the DM-1701, use its lowest power or move it farther away\.$")

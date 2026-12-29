@@ -16,7 +16,7 @@ Current file: `dmrgate_v0_21_0_20261229.py`. Newest entries first.
 - Uninstalling DMR_1701_Gateway turns back on what was turned off here. Reset on the Install card leaves ASL3, Allmon3, USRP2M17
   and SvxLink as they are.
 - Copy all, on the Logs card, names these services and their state.
-- When DVSwitch runs again beside the hotspot, the notice at the top now points to its switch.
+- **The notices about DVSwitch are gone,** from the top of the page and from the Install card. Its state is on the new card.
 
 ## 0.20.0 (2026-12-29)
 
