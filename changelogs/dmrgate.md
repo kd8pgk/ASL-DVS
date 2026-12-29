@@ -1,6 +1,17 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_21_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_22_0_20261229.py`. Newest entries first.
+
+## 0.22.0 (2026-12-29)
+
+**Text size for each tab, and Power on three tabs.**
+
+- The Edit tab has a card **Text size**, above Install, with a slider for each tab: Gateway, Last Heard, System and Edit, from 25 % to
+  100 %. The whole tab gets smaller with its text, so more of it fits on the screen.
+- The sizes are kept in the web browser, so a phone and a computer can differ. The Text size card itself stays at full size.
+- The **Power** card (Restart Pi, Shut down) is now also at the bottom of the Gateway and Edit tabs, also in Gateway Mobile.
+  It is still on the System tab.
+- Before a restart or a shutdown, the page says so if favorites on the Edit tab are not saved yet.
 
 ## 0.21.0 (2026-12-29)
 
