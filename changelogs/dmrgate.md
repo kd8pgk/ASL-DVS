@@ -1,6 +1,22 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_20_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_21_0_20261229.py`. Newest entries first.
+
+## 0.21.0 (2026-12-29)
+
+**Switches for the node's other services.**
+
+- The System tab has a card **Other services on this Pi**, with a switch each for ASL3 (Asterisk), Allmon3, DVSwitch, USRP2M17 and
+  SvxLink. It is there only when at least one of them is installed. One that is missing says "Not installed".
+- **Off** stops the service and keeps it off after a restart. It asks first and says what stops with it.
+- **On** starts the services that ran before you turned it off, and they start with the Pi again if they did before.
+- DVSwitch and SvxLink are several services under one switch. If one of them has failed, the card names it. If they were turned
+  off somewhere else, the page can't tell which ones to start, and says so.
+- DVSwitch can't be turned on while the hotspot runs: press Transmit off first. Transmit on turns DVSwitch off again, as before.
+- Uninstalling DMR_1701_Gateway turns back on what was turned off here. Reset on the Install card leaves ASL3, Allmon3, USRP2M17
+  and SvxLink as they are.
+- Copy all, on the Logs card, names these services and their state.
+- **The notices about DVSwitch are gone,** from the top of the page and from the Install card. Its state is on the new card.
 
 ## 0.20.0 (2026-12-29)
 

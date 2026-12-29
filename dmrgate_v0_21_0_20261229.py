@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -3820,81 +3820,135 @@ def _why(done):
     return (done.stderr or done.stdout).strip()[-300:] or "%s failed" % " ".join(done.args)
 
 
-def dvs_now():
-    names = [name for name in DVS_UNITS if any(os.path.lexists(os.path.join(folder, name)) for folder in UNIT_DIRS)]
+Other = collections.namedtuple("Other", "name units path about stops")
+DVSWITCH = Other("DVSwitch", DVS_UNITS, DVS_PATH, "The node's DMR, YSF, P25, NXDN and D-Star",
+                 "This node's DMR, YSF, P25, NXDN and D-Star stop. AllStarLink keeps working.")
+OTHERS = OrderedDict([
+    ("asl3", Other("ASL3", ("asterisk.service",), os.path.join(STATE_DIR, "asl3.json"), "Asterisk, the AllStar node",
+                   "The AllStar node stops, with its links and the sound in Node Talker and Node Recorder.")),
+    ("allmon3", Other("Allmon3", ("allmon3.service",), os.path.join(STATE_DIR, "allmon3.json"), "The web page that shows the node's links",
+                      "The Allmon3 web page stops. The node keeps working.")),
+    ("dvswitch", DVSWITCH),
+    ("usrp2m17", Other("USRP2M17", ("usrp2m17.service",), os.path.join(STATE_DIR, "usrp2m17.json"), "The node's M17",
+                       "This node's M17 stops. M17 on the DMR handheld keeps working.")),
+    ("svxlink", Other("SvxLink", ("svxlink.service", "svxlink-usrp.service", "remotetrx.service", "svxreflector.service"), os.path.join(STATE_DIR, "svxlink.json"),
+                      "The node's SvxLink and its reflector", "SvxLink stops, with its link to the reflector.")),
+])
+OTHERS_LOCK = threading.RLock()
+
+
+def units_now(units):
+    names = [name for name in units if any(os.path.lexists(os.path.join(folder, name)) for folder in UNIT_DIRS)]
     if not names:
         return {}
     info = svc_unit_info(names, lambda args: _run(["systemctl", *args]))
-    return {name: {"enabled": bool(glob.glob(os.path.join(glob.escape(UNIT_DIR), "*.wants", name))),
-                   "active": info.get(name, {}).get("ActiveState", "") in ("active", "activating", "reloading")} for name in names}
+    now = time.clock_gettime(time.CLOCK_MONOTONIC)
+    out = {}
+    for name in names:
+        state, text, _found = svc_classify(info.get(name, {}), now)
+        out[name] = {"enabled": bool(glob.glob(os.path.join(glob.escape(UNIT_DIR), "*.wants", name))),
+                     "active": info.get(name, {}).get("ActiveState", "") in ("active", "activating", "reloading"), "text": text, "tone": SVC_TONES[state]}
+    return out
 
 
-def dvs_kept():
+def units_kept(other):
     try:
-        with open(DVS_PATH, encoding="utf-8") as fh:
+        with open(other.path, encoding="utf-8") as fh:
             kept = json.load(fh)
     except (OSError, ValueError):
         return {}
     if not isinstance(kept, dict):
         return {}
     return {name: {key: kept[name].get(key) is True for key in ("enabled", "active")}
-            for name in DVS_UNITS if isinstance(kept.get(name), dict)}
+            for name in other.units if isinstance(kept.get(name), dict)}
 
 
-def dvs_off(say):
-    rows = {name: row for name, row in dvs_now().items() if row["enabled"] or row["active"]}
-    if not rows:
-        return
-    kept = dvs_kept()
-    for name, row in rows.items():
-        old = kept.get(name, {})
-        kept[name] = {key: row[key] or old.get(key, False) for key in row}
-    os.makedirs(STATE_DIR, exist_ok=True)
-    atomic_write(DVS_PATH, json.dumps(kept, indent=2, sort_keys=True) + "\n")
-    done = _systemctl("disable", "--now", *rows)
-    DVS_SEEN["at"] = 0
-    names = ", ".join(name.split(".")[0] for name in rows)
-    if done.returncode == 0:
-        say("Turned off DVSwitch: %s" % names)
-    else:
-        say("DVSwitch could not be turned off (%s): %s" % (names, _why(done)))
+def unit_words(names):
+    return ", ".join(name.split(".")[0] for name in names)
 
 
-def dvs_back(say):
-    kept, there = dvs_kept(), dvs_now()
-    for verb, key in (("enable", "enabled"), ("start", "active")):
-        names = [name for name in kept if name in there and kept[name][key]]
-        if names:
-            done = _systemctl(verb, *names)
-            text = ", ".join(name.split(".")[0] for name in names)
-            say("DVSwitch: %s %s" % (verb, text) if done.returncode == 0 else
-                "DVSwitch could not be turned back on (%s %s): %s" % (verb, text, _why(done)))
-    DVS_SEEN["at"] = 0
-    try:
-        os.remove(DVS_PATH)
-    except FileNotFoundError:
-        pass
+def units_off(other, say):
+    with OTHERS_LOCK:
+        rows = {name: row for name, row in units_now(other.units).items() if row["enabled"] or row["active"]}
+        if not rows:
+            return ""
+        kept = units_kept(other)
+        for name, row in rows.items():
+            old = kept.get(name, {})
+            kept[name] = {key: row[key] or old.get(key, False) for key in ("enabled", "active")}
+        os.makedirs(STATE_DIR, exist_ok=True)
+        atomic_write(other.path, json.dumps(kept, indent=2, sort_keys=True) + "\n")
+        done = _systemctl("disable", "--now", *rows)
+        bad = "" if done.returncode == 0 else "%s could not be turned off (%s): %s" % (other.name, unit_words(rows), _why(done))
+        say(bad or "Turned off %s: %s" % (other.name, unit_words(rows)))
+        return bad
 
 
-DVS_SEEN = {"at": 0, "running": False, "on": False, "off": False}
-DVS_AGAIN = "DVSwitch is running on this Pi again. Restart mmdvmhost on the System tab to turn it off."
+def units_back(other, say, kept=None):
+    with OTHERS_LOCK:
+        kept, there, bad = kept or units_kept(other), units_now(other.units), ""
+        for verb, key in (("enable", "enabled"), ("start", "active")):
+            names = [name for name in kept if name in there and kept[name][key]]
+            if names:
+                done = _systemctl(verb, *names)
+                if done.returncode != 0:
+                    bad = "%s could not be turned back on (%s %s): %s" % (other.name, verb, unit_words(names), _why(done))
+                say(bad if done.returncode != 0 else "%s: %s %s" % (other.name, verb, unit_words(names)))
+        if not bad and os.path.exists(other.path):
+            os.remove(other.path)
+        return bad
 
 
-def dvs_state(running):
-    now = time.monotonic()
-    if not DVS_SEEN["at"] or now - DVS_SEEN["at"] > 10 or running != DVS_SEEN["running"]:
-        DVS_SEEN.update(at=now, running=running, on=any(row["enabled"] or row["active"] for row in dvs_now().values()), off=bool(dvs_kept()))
-    return DVS_SEEN
+def others_back(say):
+    for other in OTHERS.values():
+        if units_kept(other):
+            units_back(other, say)
 
 
-def dvs_note(running):
-    seen = dvs_state(running)
-    if seen["on"]:
-        return (DVS_AGAIN if running else
-                "DVSwitch is on this Pi. When the hotspot starts, its services are turned off, and this node's DMR, YSF, P25, NXDN and D-Star stop. AllStarLink keeps working.")
-    if seen["off"]:
-        return "DVSwitch is turned off while the hotspot is installed. Uninstalling DMR_1701_Gateway turns it back on."
-    return ""
+def other_switch(key, on):
+    other = OTHERS.get(key) if isinstance(key, str) else None
+    if other is None or not isinstance(on, bool):
+        return 400, "Pick a service, and on or off."
+    say = lambda text: log_event(text, "warn" if "could not" in text else "info")
+    with OTHERS_LOCK:
+        there = units_now(other.units)
+        if not there:
+            return 409, "%s is not installed on this Pi." % other.name
+        if any(row["enabled"] or row["active"] for row in there.values()) == on:
+            return 200, "%s is already %s." % (other.name, "on" if on else "off")
+        if not on:
+            bad = units_off(other, say)
+            return (500, bad) if bad else (200, "%s is off." % other.name)
+        if other is DVSWITCH and units_state()[HOST_UNIT]["active"] in ("active", "activating"):
+            return 409, "DVSwitch can't run beside the hotspot. Press Transmit off on the Gateway tab first."
+        kept = {name: row for name, row in units_kept(other).items() if name in there and (row["enabled"] or row["active"])}
+        if not kept and len(there) > 1:
+            return 409, "%s was not turned off here, so this page can't tell which of its services to start: %s. Start them where you stopped them." % (other.name, unit_words(there))
+        kept = {name: {"enabled": row["enabled"], "active": True} for name, row in kept.items()} or {name: {"enabled": True, "active": True} for name in there}
+        bad = units_back(other, say, kept)
+        return (500, bad) if bad else (200, "%s is on.%s" % (other.name, " Transmit on turns it off again." if other is DVSWITCH and hotspot_complete() else ""))
+
+
+def others_view(running):
+    there = units_now([name for other in OTHERS.values() for name in other.units])
+    if not there:
+        return []
+    out = []
+    for key, other in OTHERS.items():
+        rows = {name: there[name] for name in other.units if name in there}
+        on = {name: row for name, row in rows.items() if row["enabled"] or row["active"]}
+        up = [row for row in on.values() if row["tone"] == "ok"]
+        bad = next(((name, row) for name, row in on.items() if row["tone"] != "ok"), None)
+        if not rows:
+            text, tone = "Not installed", "off"
+        elif not on:
+            text, tone = "Off while the hotspot runs" if other is DVSWITCH and running else "Off", "off"
+        elif bad:
+            text, tone = (bad[0].split(".")[0] + ": " if len(on) > 1 else "") + bad[1]["text"], bad[1]["tone"]
+        else:
+            text, tone = up[0]["text"] if len(up) == 1 else "%d services running" % len(up), "ok"
+        out.append({"key": key, "name": other.name, "about": other.about, "stops": other.stops, "found": bool(rows), "on": bool(on), "text": text, "tone": tone})
+    return out
 
 
 HOTSPOT_LOCK = threading.RLock()
@@ -4072,7 +4126,7 @@ def networks_restart(rooms=True):
 
 
 def hotspot_start(settings, say=None):
-    dvs_off(say or (lambda text: log_event(text, "warn")))
+    units_off(DVSWITCH, say or (lambda text: log_event(text, "warn")))
     with HOTSPOT_LOCK:
         write_hotspot_files(settings)
         bridges_run(settings, True)
@@ -5018,7 +5072,7 @@ def remove_hotspot(say):
         say("Removed %s" % path)
     for path in drop_hotspot_files():
         say("Removed %s" % path)
-    dvs_back(say)
+    units_back(DVSWITCH, say)
 
 
 def reset_plan():
@@ -5032,7 +5086,7 @@ def reset_plan():
         folders = [path for path in folders if path == BUILD_DIR] + bridge_half()
         keep.insert(0, "The installed programs and their services")
     gone = [os.path.join(UNIT_DIR, name) for name in ours] + folders + files
-    if not hotspot_complete() and dvs_kept():
+    if not hotspot_complete() and units_kept(DVSWITCH):
         keep.append("DVSwitch. It is turned back on.")
     return {"ok": True, "remove": gone + ["The results and output of the last install"], "keep": keep, "message": ""}
 
@@ -5540,10 +5594,9 @@ def status_view():
     running = units.get(HOST_UNIT, {}).get("active") == "active"
     if not running:
         seen["now"] = None
-    note = dvs_note(running)
     old = old_programs(job) if complete else []
     update = "" if job["running"] else UPDATE_SAYS % _spell(old) if old else " ".join("%s: %s" % (name, BRIDGE_BUILD) for name in bridges_missing(settings)[:1])
-    upnext = next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else update)
+    upnext = next_step(settings, job, complete, radio, units, other_hotspot()) or update
     tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
@@ -5564,7 +5617,7 @@ def status_view():
         "power": POWERS[settings["radio"]["power"]],
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
                     "started": job["started"], "ended": job["ended"], "complete": complete, "reset": job_leftovers(job),
-                    "note": note, "update": bool(update), "progress": job_progress(job), "output": step_stamp("reset"),
+                    "update": bool(update), "progress": job_progress(job), "output": step_stamp("reset"),
                     "slow": settings["slow"], "line": job["line"], "steps": job_steps(job, radio, units)},
     }
 
@@ -6061,7 +6114,7 @@ def service_action(unit, action):
         if bridge and not bridge_used(settings_now(), bridge):
             return 409, "Turn %s on first, on the Edit tab." % bridge.name
         if unit == HOST_UNIT:
-            dvs_off(lambda text: log_event(text, "warn"))
+            units_off(DVSWITCH, lambda text: log_event(text, "warn"))
     with HOTSPOT_LOCK:
         if action != "stop":
             if bridge:
@@ -6328,7 +6381,7 @@ def system_view():
             "mem": {"total": mem.get("MemTotal", 0), "used": max(0, mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)),
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
-            "services": rows, "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
+            "services": rows, "others": others_view(units[HOST_UNIT]["active"] in ("active", "activating")), "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
                                       "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings) if not bridge_of(net)]},
             "sd": sd_state(), "update": update_view()}
 
@@ -6347,6 +6400,7 @@ def log_all():
             "Handheld: %s" % ("last keyed up on %s at %s%s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"]), ", signal lost after %.1f seconds" % s["lost"]["secs"]
                                                                if s["lost"] and s["lost"]["at"] == tune["keyed"]["at"] else "") if tune["keyed"] else "no key-up heard yet"),
             "Network in use: %s" % ("none, disconnected" if tune["silent"] else s["open"] or "all of them")]
+    rows += ["Other services: %s" % ", ".join("%s %s" % (row["name"], row["text"].lower()) for row in others if row["found"]) for others in (others_view(False),) if others]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
@@ -9771,7 +9825,7 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
                "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/start": ("auth", "post_start"), "/api/install": ("auth", "post_install"),
-               "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"),
+               "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"), "/api/others": ("auth", "post_others"),
                "/api/sdtest": ("auth", "post_sdtest"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update"),
                "/api/ids": ("auth", "post_ids")}
 UPLOAD_PATH = "/api/library/upload"
@@ -10555,6 +10609,9 @@ class Handler(BaseHTTPRequestHandler):
     def post_service(self, body):
         self._say(*service_action(str(body.get("unit", "")), str(body.get("action", ""))))
 
+    def post_others(self, body):
+        self._say(*other_switch(body.get("key"), body.get("on")))
+
     def post_power(self, body):
         if body.get("confirm") is not True:
             self._say(400, "Confirm it first.")
@@ -10784,6 +10841,11 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .svc:last-child{border-bottom:0}
 .svc .acts{flex-wrap:nowrap}.svc .acts .btn{flex:1 1 auto}
 .svc b{display:block}.svc small{font-size:13px;color:var(--soft)}
+#osvcs .svc{grid-template-columns:minmax(150px,1.4fr) minmax(150px,1.6fr) auto}
+.switch{position:relative;width:60px;height:32px;padding:0;margin:6px 0;border:1px solid var(--border2);border-radius:16px;background:var(--surface2);cursor:pointer;transition:background .15s,border-color .15s}
+.switch i{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:var(--soft);transition:left .15s,background .15s}
+.switch[aria-checked=true]{border-color:#00704a;background:rgba(0,224,144,.18)}.switch[aria-checked=true] i{left:31px;background:var(--green)}
+.switch:disabled{opacity:.45;cursor:default}.switch::after{content:"";position:absolute;inset:-6px}
 #toast{position:fixed;left:8px;right:8px;bottom:8px;margin:0 auto;width:fit-content;max-width:min(560px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:11px 16px;border-radius:5px;background:var(--surface2);border:1px solid var(--border2);box-shadow:0 6px 30px rgba(0,0,0,.7);z-index:50}
 body:has(#p-edit:not([hidden]) #savebar.dirty) #toast{bottom:calc(var(--bar,70px) + 8px);max-height:calc(100vh - var(--bar,70px) - 16px)}
 dialog{margin:auto;width:min(420px,calc(100vw - 16px));max-width:none;max-height:calc(100vh - 16px);overflow:auto;padding:20px;color:var(--text);background:var(--surface);border:1px solid var(--border2);border-radius:6px}
@@ -10815,6 +10877,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .meters{gap:8px}.meter{flex:1 1 130px;padding:10px 12px}.meter b{font-size:22px}
   .svc{grid-template-columns:1fr auto}
   .svc .acts{grid-column:1/-1}
+  #osvcs .svc{grid-template-columns:1fr auto}#osvcs .switch{grid-column:2;grid-row:1/span 2}
 }
 @media (max-width:360px){.slot .t:has(+select){flex-basis:calc(100% - 26px)}.slot select{flex:1 1 90px;margin-left:26px}nav button{font-size:11px;letter-spacing:0}th,td{font-size:12px;padding:9px 2px}header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
 .ti{display:none}
@@ -10889,6 +10952,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="cols">
 <div class="col wide">
 <section class="card"><h2>Services</h2><div id="svcs"></div></section>
+<section class="card" id="others" hidden><h2>Other services on this Pi</h2><div id="osvcs"></div><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">A service you turn off here stays off, also after a restart, until you turn it back on. Uninstalling DMR_1701_Gateway turns it back on.</p></section>
 <section class="card"><div class="cardhead"><h2>Logs</h2><div class="pick" id="logpick" role="group" aria-label="Log"></div><div class="step-actions"><button class="btn small" type="button" id="logcopy" title="Copies the log shown here">Copy</button><button class="btn small" type="button" id="logall" title="Copies the three logs and the state of each network">Copy all</button></div></div><div class="body"><pre class="asl3-console" id="logtext" tabindex="0" aria-label="Log lines"></pre></div></section>
 </div>
 <div class="col side">
@@ -10939,7 +11003,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
 <div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
-<p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
+<p class="hint" id="inmsg" role="status" hidden></p>
 <div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
 <div><div class="lab" id="slowlab">Slow internet</div><div class="pick" id="in-slow" role="group" aria-labelledby="slowlab" aria-describedby="slownote"></div><p class="hint" id="slownote" style="margin-top:6px"></p></div>
 <details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
@@ -11003,7 +11067,7 @@ function say(t){
   t=t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
   return/\bSystem tab\b/.test(t)?t+DESK:t;
 }
-let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
+let tab="gateway",drawn="",drawnMore="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
 let toastTimer=0,_copyCmdOnly=false;
@@ -11693,7 +11757,7 @@ function drawInstall(j){
   const at=j.steps.findIndex((x)=>x.state==="run"),m=$("inmsg"),t=j.running?(j.action==="reset"?"Resetting.":"Running for "+span(Date.now()/1000+skew-j.started)+"."+(at<0?"":" Step "+(at+1)+" of "+j.steps.length+".")):j.message;
   m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
   $("in-go").hidden=j.running||j.complete&&!j.update;$("in-go").textContent=j.complete?"Update":"Install";$("in-stop").hidden=!j.running||j.action==="reset";$("in-again").hidden=j.running||!j.complete;$("in-reset").disabled=j.running;
-  $("innote").textContent=j.note;$("innote").hidden=!j.note;drawSlow(j);
+  drawSlow(j);
   const key=[j.complete,j.running,j.ended,!!j.update].join(),live=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");
   if(key!==inKey){if(!inKey||live||j.update)fold("inbody",!live&&!j.update);inKey=key;$("insteps").open=live;}
 }
@@ -11733,6 +11797,7 @@ function drawSystem(s){
     meter("Memory",s.mem.used+" MB","of "+s.mem.total+" MB, swap "+s.mem.swap+" MB",mp,heat(mp,80,92)),
     meter("SD card",gb(s.disk.used),"of "+gb(s.disk.total)+" used",dp,heat(dp,80,92))]);
   const now=JSON.stringify(s.services.map((x)=>[x.name,x.found,x.active,x.actions,x.text,x.tone]));if(now!==drawn){drawn=now;put($("svcs"),s.services.map(drawService));}
+  const more=JSON.stringify(s.others);if(more!==drawnMore){drawnMore=more;$("others").hidden=!s.others.length;const at=$("osvcs").contains(document.activeElement)&&document.activeElement.getAttribute("aria-label");put($("osvcs"),s.others.map(drawOther));if(at&&switchOf(at))switchOf(at).focus();}
   const n=s.net;facts($("netfacts"),[[n.link.label,n.link.text,n.link.tone],["Address",n.ips.join(", ")||"None",""]].concat(n.reach.map((r)=>{const x=status&&status.nets.find((y)=>y.name===r.name);return[r.name,(x?x.text.replace(/\.$/,"")+". ":"")+r.text,x&&x.state!=="ok"?tone(x):r.tone];})));
   const sd=s.sd;facts($("sdfacts"),[["Health",sd.health.text,sd.health.tone],["Written since the start",sd.written===null?"Not known":sd.written<1e9?Math.round(sd.written/1e6)+" MB":gb(sd.written),""],["Logs kept in memory",sd.logs,""]]);
   $("sdnote").textContent=sd.test.text;$("sdnote").hidden=!sd.test.text;$("sdnote").className="hint "+sd.test.tone;$("sdtest").disabled=sd.test.running||!sd.can_test;
@@ -11744,6 +11809,18 @@ function drawService(x){
   const list=x.found?x.actions.filter((a)=>x.active==="inactive"||x.active==="failed"?a==="start"||x.name==="dmrgate":a!=="start"):[];
   for(const a of list){const b=el("button","btn small"+(a==="stop"?" red":""),a);b.type="button";b.setAttribute("aria-label",a+" "+x.name);b.addEventListener("click",()=>service(b,x,a));acts.append(b);}
   row.append(name,el("div",x.tone,x.text),acts);return row;
+}
+const switchOf=(name)=>[...$("osvcs").querySelectorAll("button")].find((n)=>n.getAttribute("aria-label")===name);
+function drawOther(x){
+  const row=el("div","svc"),name=el("div"),b=el("button","switch");
+  name.append(el("b","",x.name),el("small","",x.about));
+  b.type="button";b.setAttribute("role","switch");b.setAttribute("aria-label",x.name);b.setAttribute("aria-checked",String(x.on));b.disabled=!x.found;b.append(el("i"));
+  b.addEventListener("click",()=>other(b,x));
+  row.append(name,el("div",x.tone,x.text),b);return row;
+}
+async function other(b,x){
+  if(x.on&&!await ask("Turn off "+x.name+"?",x.stops+" It stays off, also after a restart, until you turn it back on here.","Turn off","red"))return;
+  const had=b===document.activeElement;await act(b,()=>api("/api/others",{key:x.key,on:!x.on}));if(had&&switchOf(x.name))switchOf(x.name).focus();
 }
 async function service(b,x,a){
   if(a==="stop"&&!await ask("Stop "+x.name+"?","The hotspot goes off the air until you start it again.","Stop","red"))return;
@@ -12009,6 +12086,7 @@ def uninstall_service():
             print("  [-] Removed %s" % p)
     _systemctl("daemon-reload")
     remove_hotspot(lambda text: print("  [-] %s" % text))
+    others_back(lambda text: print("  [-] %s" % text))
     for path in (INSTALL_DIR, STATE_DIR, RUN_DIR):
         if os.path.isdir(path):
             shutil.rmtree(path, ignore_errors=True)

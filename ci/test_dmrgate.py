@@ -891,7 +891,9 @@ class Dvswitch(Base):
     def ready(self):
         self.fill()
         self.installed()
-        self.m.DVS_SEEN["at"] = 0
+
+    def quiet(self):
+        self.assertNotIn("DVSwitch", json.dumps(self.m.status_view()))
 
     OFF = ("disable", "--now", "analog_bridge.service", "mmdvm_bridge.service", "md380-emu.service")
 
@@ -899,7 +901,7 @@ class Dvswitch(Base):
         self.fill()
         self.m.save_settings({"radio": {"cc": 2}})
         self.m.save_favs({"favs": []})
-        self.assertIn("When the hotspot starts, its services are turned off", self.m.status_view()["install"]["note"])
+        self.quiet()
         self.assertEqual(self.calls, [])
         self.assertFalse(os.path.exists(self.m.DVS_PATH))
 
@@ -910,7 +912,7 @@ class Dvswitch(Base):
         self.assertEqual(json.loads(read(self.m.DVS_PATH)), {
             "analog_bridge.service": {"enabled": True, "active": True}, "mmdvm_bridge.service": {"enabled": True, "active": True},
             "md380-emu.service": {"enabled": False, "active": True}})
-        self.assertIn("is turned off while", self.m.status_view()["install"]["note"])
+        self.quiet()
         self.calls.clear()
         self.m.save_settings({"radio": {"cc": 3}})
         self.assertNotIn("disable", [args[0] for args in self.calls])
@@ -934,30 +936,19 @@ class Dvswitch(Base):
         self.m.service_action("mmdvmhost.service", "start")
         self.assertEqual(self.calls, [self.OFF, ("start", "mmdvmhost.service")])
 
-    def test_it_says_when_dvswitch_is_back(self):
+    def test_dvswitch_that_runs_again_is_turned_off_by_the_next_start(self):
         self.ready()
         self.m.save_settings({"radio": {"cc": 2}})
         self.live["mmdvm_bridge.service"] = "active"
-        self.m.DVS_SEEN["at"] = 0
         up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
         self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
         self.plug_in()
-        self.assertEqual(self.m.status_view()["next"], self.m.DVS_AGAIN)
+        self.quiet()
         self.calls.clear()
         self.m.service_action("mmdvmhost.service", "restart")
         self.assertEqual(self.calls, [("disable", "--now", "mmdvm_bridge.service"), ("restart", "mmdvmhost.service")])
         self.assertTrue(json.loads(read(self.m.DVS_PATH))["mmdvm_bridge.service"]["enabled"])
         self.assertEqual(self.m.status_view()["next"], "")
-
-    def test_an_install_that_turned_it_off_is_seen_at_once(self):
-        self.ready()
-        self.assertIn("When the hotspot starts", self.m.dvs_note(False))
-        for name in self.live:
-            self.live[name] = "inactive"
-        for name in ("analog_bridge.service", "mmdvm_bridge.service"):
-            os.unlink(self.path("units", "multi-user.target.wants", name))
-        write(self.m.DVS_PATH, '{"analog_bridge.service": {"enabled": true, "active": true}}')
-        self.assertIn("is turned off while", self.m.dvs_note(True))
 
     def test_a_failure_is_told_and_the_hotspot_still_starts(self):
         self.ready()
@@ -971,8 +962,8 @@ class Dvswitch(Base):
     def test_a_damaged_list_is_no_reason_to_fail(self):
         for text in ("{", "[]", '{"analog_bridge.service": 5, "sshd.service": {"enabled": true, "active": true}}'):
             write(self.m.DVS_PATH, text)
-            self.assertEqual(self.m.dvs_kept(), {})
-            self.m.dvs_back(lambda text: None)
+            self.assertEqual(self.m.units_kept(self.m.DVSWITCH), {})
+            self.m.units_back(self.m.DVSWITCH, lambda text: None)
             self.assertEqual(self.calls, [])
 
     def test_the_list_is_the_suite_s_own(self):
@@ -1340,6 +1331,159 @@ class Units(Base):
         self.assertEqual(self.m.service_action("ssh.service", "restart")[0], 400)
         self.assertFalse(self.m.system_power("halt")["ok"])
         self.assertEqual({what: cmd for what, (cmd, _said) in self.power.items()}, {"reboot": ["reboot"], "shutdown": ["shutdown", "-h", "now"]})
+
+
+class OtherServices(Base):
+    UP = {"asterisk.service": True, "allmon3.service": True, "analog_bridge.service": True, "mmdvm_bridge.service": True, "md380-emu.service": False, "p25gateway.service": None,
+          "usrp2m17.service": True, "svxlink.service": None, "svxlink-usrp.service": True}
+
+    def setUp(self):
+        super().setUp()
+        self.live = {}
+        for name, at_boot in self.UP.items():
+            self.put(name, "inactive" if at_boot is None else "active", at_boot)
+        self.m._run = self.show
+        self.m._systemctl = self.systemd
+        self.broken = ""
+
+    def put(self, name, state="active", at_boot=True):
+        write(self.path("units", name), "[Unit]\n")
+        self.live[name] = state
+        os.makedirs(self.path("units", "multi-user.target.wants"), exist_ok=True)
+        if at_boot:
+            os.symlink("../" + name, self.path("units", "multi-user.target.wants", name))
+
+    def show(self, args, timeout=10):
+        return "\n\n".join("Id=%s\nLoadState=loaded\nActiveState=%s" % (name, self.live.get(name, "inactive")) for name in args[4:])
+
+    def systemd(self, *args, timeout=0):
+        self.calls.append(args)
+        if args[0] == self.broken:
+            return done(1, "", "no way")
+        for name in [name for name in args[1:] if name in self.live]:
+            link = self.path("units", "multi-user.target.wants", name)
+            if args[0] == "disable" and os.path.lexists(link):
+                os.unlink(link)
+            if args[0] == "enable" and not os.path.lexists(link):
+                os.symlink("../" + name, link)
+            self.live[name] = {"disable": "inactive", "start": "active"}.get(args[0], self.live[name])
+        return done()
+
+    def rows(self, running=False):
+        return {row["key"]: (row["on"], row["text"], row["tone"]) for row in self.m.others_view(running)}
+
+    def test_each_one_goes_off_and_comes_back_as_it_was(self):
+        want = {"asl3": ["asterisk.service"], "allmon3": ["allmon3.service"], "dvswitch": ["analog_bridge.service", "mmdvm_bridge.service", "md380-emu.service"],
+                "usrp2m17": ["usrp2m17.service"], "svxlink": ["svxlink-usrp.service"]}
+        self.assertEqual([*self.m.OTHERS], [*want])
+        before, rows = dict(self.live), self.rows()
+        self.assertEqual({key: row[0] for key, row in rows.items()}, dict.fromkeys(want, True))
+        self.assertEqual(rows["dvswitch"][1:], ("3 services running", "ok"))
+        for key, units in want.items():
+            name = self.m.OTHERS[key].name
+            self.calls.clear()
+            self.assertEqual(self.m.other_switch(key, False), (200, name + " is off."))
+            self.assertEqual(self.calls, [("disable", "--now", *units)])
+            self.assertEqual((self.rows()[key], self.rows(True)["dvswitch"][1]), ((False, "Off", "off"), "Off while the hotspot runs" if key in ("dvswitch", "usrp2m17", "svxlink") else "3 services running"))
+            self.assertEqual(self.m.other_switch(key, False), (200, name + " is already off."))
+        self.assertEqual({name for name, state in self.live.items() if state == "active"}, set())
+        for key, units in want.items():
+            self.calls.clear()
+            self.assertEqual(self.m.other_switch(key, True)[1], self.m.OTHERS[key].name + " is on.")
+            self.assertEqual(self.calls, [("enable", *[name for name in units if self.UP[name]]), ("start", *units)])
+            self.assertFalse(os.path.exists(self.m.OTHERS[key].path))
+        self.assertEqual((self.live, self.rows()), (before, rows))
+
+    def test_one_that_was_stopped_but_starts_with_the_pi(self):
+        self.live["asterisk.service"] = "inactive"
+        self.assertEqual(self.rows()["asl3"], (True, "Stopped", "bad"))
+        self.m.other_switch("asl3", False)
+        self.assertEqual(self.rows()["asl3"], (False, "Off", "off"))
+        self.m.other_switch("asl3", True)
+        self.assertEqual(self.live["asterisk.service"], "active")
+
+    def test_a_failure_shows_which_service_it_is(self):
+        self.live["mmdvm_bridge.service"] = "failed"
+        self.assertEqual(self.rows()["dvswitch"], (True, "mmdvm_bridge: Failed", "bad"))
+        self.live["asterisk.service"] = "failed"
+        self.assertEqual(self.rows()["asl3"][1:], ("Failed", "bad"))
+
+    def test_one_that_was_off_already(self):
+        for name in ("allmon3.service", "svxlink-usrp.service"):
+            self.systemd("disable", "--now", name)
+        self.calls.clear()
+        self.assertEqual(self.m.other_switch("allmon3", True), (200, "Allmon3 is on."))
+        self.assertEqual(self.calls, [("enable", "allmon3.service"), ("start", "allmon3.service")])
+        code, said = self.m.other_switch("svxlink", True)
+        self.assertEqual((code, len(self.calls)), (409, 2))
+        self.assertIn("which of its services to start: svxlink, svxlink-usrp.", said)
+
+    def test_dvswitch_stays_off_beside_the_hotspot(self):
+        self.fill()
+        self.installed()
+        self.m.other_switch("dvswitch", False)
+        units, state = self.m.units_state, {"active": "active"}
+        self.m.units_state = lambda: {name: dict(row, **state) for name, row in units().items()}
+        self.calls.clear()
+        self.assertEqual(self.m.other_switch("dvswitch", True), (409, "DVSwitch can't run beside the hotspot. Press Transmit off on the Gateway tab first."))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.m.other_switch("asl3", False)[0], 200)
+        state["active"] = "inactive"
+        self.assertEqual(self.m.other_switch("dvswitch", True), (200, "DVSwitch is on. Transmit on turns it off again."))
+        self.calls.clear()
+        self.m.service_action("mmdvmhost.service", "start")
+        self.assertEqual(self.calls[0], ("disable", "--now", "analog_bridge.service", "mmdvm_bridge.service", "md380-emu.service"))
+
+    def test_what_systemd_refuses_is_told(self):
+        self.broken = "disable"
+        self.assertEqual(self.m.other_switch("asl3", False), (500, "ASL3 could not be turned off (asterisk): no way"))
+        self.assertTrue(self.rows()["asl3"][0])
+        self.broken = ""
+        self.m.other_switch("asl3", False)
+        self.broken = "start"
+        self.assertEqual(self.m.other_switch("asl3", True), (500, "ASL3 could not be turned back on (start asterisk): no way"))
+
+    def test_only_these_and_only_what_is_there(self):
+        for key, on in (("ssh", False), ("asterisk.service", False), (None, True), (["asl3"], True), ("asl3", "off"), ("asl3", 0), ("asl3", None)):
+            self.assertEqual(self.m.other_switch(key, on)[0], 400)
+        for name in self.live:
+            if name != "asterisk.service":
+                os.unlink(self.path("units", name))
+        self.assertEqual({key: row[1] for key, row in self.rows().items()}, {"asl3": "Running", "allmon3": "Not installed", "dvswitch": "Not installed", "usrp2m17": "Not installed", "svxlink": "Not installed"})
+        self.assertEqual(self.m.other_switch("allmon3", True), (409, "Allmon3 is not installed on this Pi."))
+        self.assertEqual(self.calls, [])
+        os.unlink(self.path("units", "asterisk.service"))
+        self.assertEqual(self.m.others_view(False), [])
+        self.assertNotIn("Other services", self.m.log_all())
+
+    def test_removing_the_page_brings_them_back_and_a_reset_does_not(self):
+        for key in self.m.OTHERS:
+            self.m.other_switch(key, False)
+        self.assertIn("Other services: ASL3 off, Allmon3 off, DVSwitch off", self.m.log_all())
+        self.m.remove_hotspot(lambda text: None)
+        self.assertEqual({key: row[0] for key, row in self.rows().items()}, {"asl3": False, "allmon3": False, "dvswitch": True, "usrp2m17": False, "svxlink": False})
+        self.m.others_back(lambda text: None)
+        self.assertEqual({row[0] for row in self.rows().values()}, {True})
+        self.calls.clear()
+        self.m.others_back(lambda text: None)
+        self.assertEqual(self.calls, [])
+
+    def test_the_hotspot_leaves_the_others_alone(self):
+        self.fill()
+        self.installed()
+        self.m.save_settings({"radio": {"cc": 2}})
+        off = [name for args in self.calls if args[0] == "disable" for name in args[2:]]
+        self.assertEqual(off, ["analog_bridge.service", "mmdvm_bridge.service", "md380-emu.service"])
+
+    def test_the_services_are_the_suite_s_own(self):
+        newest = sorted(glob.glob(os.path.join(ROOT, "44helper_v*.py")), key=lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))[1:4]])[-1]
+        text = read(newest)
+        suite = {key: set(ast.literal_eval("[%s]" % units)) for key, units in re.findall(r'"key": "(\w+)", "name".*?"units": \[([^]]*)\]', text, re.S)}
+        mine = {key: set(other.units) for key, other in self.m.OTHERS.items()}
+        self.assertEqual(mine["asl3"] | mine["allmon3"], suite["asl3"])
+        self.assertEqual((mine["usrp2m17"], mine["svxlink"] - {"svxreflector.service"}), (suite["usrp2m17"], suite["svx"]))
+        self.assertTrue(suite["dvs"] <= mine["dvswitch"] and '"svxreflector.service"' in text)
+        self.assertFalse(set().union(*mine.values()) & {*self.m.HOTSPOT_UNITS, *self.m.BRIDGE_UNITS, self.m.SERVICE_NAME})
 
 
 HEARD = [
@@ -3391,6 +3535,58 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+OTHERS_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], wide: [], shut: [] };
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: input.shots ? 2 : 1 })).newPage();
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  await page.goto(input.url);
+  await page.waitForSelector("#tab-system");
+  await page.click("#tab-system");
+  await page.waitForFunction(() => document.querySelectorAll("#svcs .svc").length);
+  if (input.none) { out.hidden = !(await page.isVisible("#others")); console.log(JSON.stringify(out)); await browser.close(); return; }
+  const at = (name) => page.getByRole("switch", { name, exact: true });
+  const rows = () => page.$$eval("#osvcs .svc", (x) => x.map((n) => [n.querySelector("b").textContent, n.children[1].textContent, n.children[1].className, n.querySelector("button").getAttribute("aria-checked"), n.querySelector("button").disabled]));
+  const row = (name, state) => page.waitForFunction((x) => [...document.querySelectorAll("#osvcs .svc")].some((n) => n.querySelector("b").textContent === x[0] && n.querySelector("button").getAttribute("aria-checked") === x[1]), [name, String(state)]);
+  await page.waitForSelector("#others:not([hidden])");
+  out.first = await rows();
+  out.place = await page.evaluate(() => { const y = (n) => n.getBoundingClientRect().top; const cards = [...document.querySelectorAll("#p-system .col.wide > .card")]; return cards.map((n) => n.querySelector("h2").textContent).concat(String(y(cards[0]) < y(cards[1]))); });
+  for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
+    await page.setViewportSize({ width, height });
+    out.wide.push([width, await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), await page.$$eval("#others, #osvcs .svc", (x) => x.filter((n) => n.scrollWidth > n.clientWidth + 1).length),
+      await page.$$eval("#osvcs .switch", (x) => x.every((n) => { const r = n.getBoundingClientRect(); return r.width >= 60 && r.height >= 32 && r.right <= innerWidth; }))]);
+    if (input.shots) await page.locator("#others").screenshot({ path: input.shots + "/others" + width + ".png" });
+  }
+  await at("ASL3").click();
+  await page.waitForSelector("#ask[open]");
+  out.ask = [await page.textContent("#askt"), await page.textContent("#askp"), await page.textContent("#askyes")];
+  await page.click("#askno");
+  out.kept = (await rows())[0];
+  for (const name of ["ASL3", "DVSwitch"]) {
+    await at(name).click();
+    await page.waitForSelector("#ask[open]");
+    await page.click("#askyes");
+    await row(name, false);
+    out.shut.push(await page.textContent("#toast"));
+  }
+  out.off = await rows();
+  if (input.shots) await page.locator("#others").screenshot({ path: input.shots + "/others-off.png" });
+  await at("ASL3").focus();
+  await page.keyboard.press("Space");
+  await row("ASL3", true);
+  out.on = [await page.isVisible("#ask"), await page.textContent("#toast"), (await rows())[0], await page.evaluate(() => document.activeElement.getAttribute("aria-label"))];
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e.stack || e); process.exit(1); });
+"""
+
 HOLD_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -5318,7 +5514,8 @@ class Page(Web):
         self.assertEqual([bool(state["next"]) for state in (bad, missing, empty, picked, off)], [False, True, True, False, False])
         self.assertEqual([state["tune"]["pending"] for state in (picked, off)], [True, True])
         lost = dict(fine, lost={"at": time.time() - 9, "secs": 1.1})
-        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=self.m.DVS_AGAIN)])
+        system = self.m.ROOMS_UNREAD % ("YSFGateway", "YSF")
+        out = self.browse(PHONE_JS, states=[bad, missing, empty, picked, off, lost, dict(fine, next=system)])
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites"])
@@ -5333,7 +5530,7 @@ class Page(Web):
         self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS)
         self.assertEqual(out["words"][1][0], "Add your call sign on the Edit tab to go on the air.")
         self.assertEqual(out["words"][2][0], "Press Install on the Edit tab to build the hotspot programs.")
-        self.assertEqual(out["words"][6][0], self.m.DVS_AGAIN + " That is on the dashboard, in a web browser.")
+        self.assertEqual(out["words"][6][0], system + " That is on the dashboard, in a web browser.")
         self.assertEqual(out["words"][3][1], "TG 9050 on TGIF is picked. Connect again, or key up once on TG 9, to start it.")
         self.assertRegex(out["words"][4][1], r"Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect")
         self.assertRegex(out["words"][5][0], r"^The DM-1701 lost your handheld's signal at [0-9: APM]+, after 1\.1 seconds\. If it is near the DM-1701, use its lowest power or move it farther away\.$")
@@ -5416,6 +5613,28 @@ class Page(Web):
         self.assertEqual((out["live"], out["held"]), (live, ["Resume", "true", "Resume", "paused"]))
         self.assertEqual(out["counted"], [["Resume", "true", "Resume (1 new)", "1 new"], ["KA1QRM"]])
         self.assertEqual((out["resumed"], out["other"]), ([live, ["W4QSO", "KA1QRM"]], live))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_other_services_in_a_browser(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.assertEqual(self.browse(OTHERS_JS, none=True), {"errors": [], "wide": [], "shut": [], "hidden": True})
+        node = OtherServices("setUp")
+        node.m, node.live, node.calls, node.broken, node.path = self.m, {}, [], "", self.path
+        for name, at_boot in node.UP.items():
+            if name != "allmon3.service":
+                node.put(name, "inactive" if at_boot is None else "active", at_boot)
+        self.m._run, self.m._systemctl = node.show, node.systemd
+        out = self.browse(OTHERS_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual((out["errors"], out["wide"]), ([], [[width, 0, 0, True] for width in (320, 390, 768, 1280)]))
+        self.assertEqual(out["place"], ["Services", "Other services on this Pi", "Logs", "true"])
+        rest = [["USRP2M17", "Running", "ok", "true", False], ["SvxLink", "Running", "ok", "true", False]]
+        missing = ["Allmon3", "Not installed", "off", "false", True]
+        self.assertEqual(out["first"], [["ASL3", "Running", "ok", "true", False], missing, ["DVSwitch", "3 services running", "ok", "true", False], *rest])
+        self.assertEqual(out["ask"], ["Turn off ASL3?", "The AllStar node stops, with its links and the sound in Node Talker and Node Recorder. It stays off, also after a restart, until you turn it back on here.", "Turn off"])
+        self.assertEqual((out["kept"], out["shut"]), (out["first"][0], ["ASL3 is off.", "DVSwitch is off."]))
+        self.assertEqual(out["off"], [["ASL3", "Off", "off", "false", False], missing, ["DVSwitch", "Off", "off", "false", False], *rest])
+        self.assertEqual(out["on"], [False, "ASL3 is on.", out["first"][0], "ASL3"])
+        self.assertEqual([args[0] for args in node.calls], ["disable", "disable", "enable", "start"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_config_files_in_a_browser(self):
