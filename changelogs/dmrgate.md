@@ -1,6 +1,21 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_22_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_22_1_20261229.py`. Newest entries first.
+
+## 0.22.1 (2026-12-29)
+
+**Less work for the Pi while the page is open.**
+
+- The Gateway and Last Heard tabs refresh every 2 seconds. With all four room networks built and 20 recent calls, one refresh
+  opened 1,085 files, nearly all of them the same ten files again and again. It is 65 now, and the number no longer grows with
+  the calls in the list. A refresh takes about a tenth of the time it took.
+- The check that runs in the background every 3 seconds, also with no page open, does less than half the work it did.
+- The networks in use, their prefixes and the talkgroup on TG 9 are worked out once per refresh and passed on, not again in
+  each function.
+- The settings files for YSF, NXDN, P25 and M17 share the parts they have in common. The files on the Pi stay the same, letter
+  for letter, so this update restarts only the page, not the networks.
+- Fixed: a settings file changed by hand, with a private call as the last talkgroup on a YSF, NXDN or P25 network, stopped that
+  network's files from being written.
 
 ## 0.22.0 (2026-12-29)
 
