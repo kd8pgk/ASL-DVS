@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.29.0"
+VERSION = "0.30.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -1552,11 +1552,7 @@ DSTARLINK_EDITS = (
         ("AmbePlusLtable[b0]", "AmbePlusLtable[b0 > 3 ? b0 - 4 : 0]"),
         *(("%s ((float) 0.65 " % part, "%s ((dstar ? 0.8F : 0.65F) " % part) for part in ("c1 =", "c2 =")),
         ("Sum43 = (((float) 0.65 ", "Sum43 = (((dstar ? 0.8F : 0.65F) "))),
-    (OP25_PATH + "/ambe_encoder.cc", (
-        STAR_PITCH,
-        *(("%sif (dstar)\n%s\tL = (int) AmbePlusLtable[b[0]];\n" % (part, tabs), "%sif (dstar)\n%s\tL = (int) AmbePlusLtable[b[0] > 3 ? b[0] - 4 : 0];\n" % (part, tabs)) for part, tabs in (("\tint L;\n\t", "\t"), ("\t\t", "\t\t"))),
-        ("lsa[i1] - 0.65 ", "lsa[i1] - (dstar ? 0.8F : 0.65F) "),
-        ("- 0.65 * kl_frac ", "- (dstar ? 0.8F : 0.65F) * kl_frac "))),
+    (OP25_PATH + "/ambe_encoder.cc", (STAR_PITCH,)),
 )
 DSTAR_VOICE = OrderedDict([
     ("DStarNetwork.h", """#ifndef	DStarNetwork_H
@@ -1729,6 +1725,7 @@ void CDStarNetwork::close()
     ("MBEVocoder.cpp", """#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 #include <ambe_encoder.cc>
 #include "imbe_vocoder/imbe_vocoder.h"
 #include "ambe3600x2400_const.h"
@@ -1738,7 +1735,6 @@ void CDStarNetwork::close()
 
 static const float BASE_LEVEL = 8.0F;
 static const float TURN = 6.2831853F;
-static const int PITCHES = sizeof(b0_lookup) / sizeof(b0_lookup[0]);
 static const float LOW = 500.0F * TURN / 8000.0F, HIGH = 2000.0F * TURN / 8000.0F;
 static float tones[2][2];
 """ + VOICE_BITS + """""" + VOICE_WITHIN + """""" + VOICE_STATE + """struct Reader : State {
@@ -1752,6 +1748,141 @@ static float tones[2][2];
 	}
 };
 
+struct Fit {
+	static const int MOST = 24, WIDTH = 16;
+	struct Path { float cost, x[MOST]; int b[9]; };
+
+	static float entry(bool star, int k, int n, int i)
+	{
+		switch (k) {
+		case 2: return star ? AmbePlusDg[n] : AmbeDg[n];
+		case 3: return star ? AmbePlusPRBA24[n][i] : AmbePRBA24[n][i];
+		case 4: return star ? AmbePlusPRBA58[n][i] : AmbePRBA58[n][i];
+		case 5: return star ? AmbePlusHOCb5[n][i] : AmbeHOCb5[n][i];
+		case 6: return star ? AmbePlusHOCb6[n][i] : AmbeHOCb6[n][i];
+		case 7: return star ? AmbePlusHOCb7[n][i] : AmbeHOCb7[n][i];
+		default: return star ? AmbePlusHOCb8[n][i] : AmbeHOCb8[n][i];
+		}
+	}
+
+	Fit(bool toStar, int harmonics) : star(toStar), count(harmonics), all(0)
+	{
+		const int* sizes = star ? AmbePlusLmprbl[count] : AmbeLmprbl[count];
+		for (int s = 0; s < 7; s++) {
+			int k = ORDER[s];
+			first[k] = all;
+			dims[k] = k == 2 ? 1 : k == 3 ? 3 : k == 4 ? 4 : within(sizes[k - 5] - 2, 0, 4);
+			for (int i = 0; i < dims[k]; i++, all++) {
+				float mean = 0.0F;
+				for (int block = 0, l = 1; block < 4; block++) {
+					float turn = float(M_PI) * (k == 3 ? i + 1 : i + 4) / 8.0F, one = ::cosf(turn * (2 * block + 0.5F)), two = ::cosf(turn * (2 * block + 1.5F));
+					for (int j = 0; j < sizes[block]; j++, l++) {
+						float at = float(M_PI) * (j + 0.5F) / sizes[block];
+						if (k == 2)
+							base[all][l] = 1.0F;
+						else if (k < 5)
+							base[all][l] = one + two + float(M_SQRT2) * (one - two) * ::cosf(at);
+						else
+							base[all][l] = k - 5 == block ? 2.0F * ::cosf(at * (i + 2)) : 0.0F;
+						mean += base[all][l] / count;
+					}
+				}
+				for (int l = 1; l <= count && k != 2; l++)
+					base[all][l] -= mean;
+			}
+		}
+	}
+
+	void find(const float* want, const float* weight, const mbe_parms& prev, int* b) const
+	{
+		float rest[57], mean = 0.0F, total = 0.0F, loud = 0.0F;
+		for (int l = 1; l <= count; l++) {
+			float where = float(prev.L) * l / count;
+			int at = int(where);
+			float low = prev.log2Ml[within(at, 1, prev.L)], high = prev.log2Ml[within(at + 1, 1, prev.L)];
+			rest[l] = (star ? 0.8F : 0.65F) * (low + (where - at) * (high - low));
+			mean += rest[l] / count;
+			total += weight[l];
+			loud += ::exp2f(2.0F * want[l]);
+		}
+		for (int l = 1; l <= count; l++)
+			rest[l] = want[l] - rest[l] + mean + 0.5F * (::log2f(float(count)) - prev.gamma);
+
+		float U[MOST][MOST], y[MOST];
+		for (int i = 0; i < all; i++) {
+			for (int j = i; j <= all; j++) {
+				float sum = i == j ? 1e-6F : 0.0F;
+				for (int l = 1; l <= count; l++)
+					sum += weight[l] * base[i][l] * (j < all ? base[j][l] : rest[l]);
+				for (int k = 0; k < i; k++)
+					sum -= U[k][i] * (j < all ? U[k][j] : y[k]);
+				if (j == i)
+					U[i][i] = ::sqrtf(::fmaxf(sum, 1e-9F));
+				else
+					(j < all ? U[i][j] : y[i]) = sum / U[i][i];
+			}
+		}
+
+		std::vector<Path> now(1), next;
+		::memset(&now[0], 0, sizeof(Path));
+		for (int s = 6; s >= 0; s--) {
+			int k = ORDER[s], from = first[k], d = dims[k];
+			next.clear();
+			for (size_t p = 0; p < now.size(); p++) {
+				float off[4];
+				for (int i = 0; i < d; i++) {
+					off[i] = y[from + i];
+					for (int j = from + d; j < all; j++)
+						off[i] -= U[from + i][j] * now[p].x[j];
+				}
+				for (int n = 0; n < (d > 0 ? SIZES[star][k] : 1); n += star && k == 8 ? 2 : 1) {
+					Path path = now[p];
+					path.b[k] = n;
+					for (int i = d - 1; i >= 0; i--) {
+						path.x[from + i] = entry(star, k, n, i);
+						float miss = off[i];
+						for (int j = i; j < d; j++)
+							miss -= U[from + i][from + j] * path.x[from + j];
+						path.cost += miss * miss;
+					}
+					size_t at = next.size();
+					while (at > 0 && next[at - 1].cost > path.cost)
+						at--;
+					if (at < WIDTH)
+						next.insert(next.begin() + at, path);
+					if (next.size() > WIDTH)
+						next.pop_back();
+				}
+			}
+			now.swap(next);
+		}
+
+		float least = 0.0F;
+		for (size_t p = 0; p < now.size(); p++) {
+			float sum = 0.0F;
+			for (int l = 1; l <= count; l++) {
+				float is = want[l] - rest[l];
+				for (int i = 0; i < all; i++)
+					is += base[i][l] * now[p].x[i];
+				sum += ::exp2f(2.0F * is);
+			}
+			float louder = 0.5F * ::log2f(sum / loud), cost = now[p].cost / total + 0.5F * louder * louder;
+			if (p == 0 || cost < least) {
+				least = cost;
+				::memcpy(b + 2, now[p].b + 2, 7U * sizeof(int));
+			}
+		}
+	}
+
+	static const int ORDER[7], SIZES[2][9];
+	bool star;
+	int count, all, first[9], dims[9];
+	float base[MOST][57];
+};
+
+const int Fit::ORDER[7] = { 8, 7, 6, 5, 2, 4, 3 };
+const int Fit::SIZES[2][9] = { { 0, 0, 32, 512, 128, 32, 16, 16, 8 }, { 0, 0, 64, 512, 128, 16, 16, 16, 16 } };
+
 struct Writer : State {
 	explicit Writer(bool toStar) : star(toStar) { ::memset(b, 0, sizeof(b)); }
 
@@ -1759,55 +1890,42 @@ struct Writer : State {
 
 	void turn(const mbe_parms& from)
 	{
-		IMBE_PARAM* p = &voice.my_imbe_param;
-		int num = 0, at = 0;
-		float best = 1e9F;
+		float best = 1e9F, least = 0.0F, size[57], want[57], weight[57];
 		for (int n = 0; n < 120; n++) {
 			float away = ::fabsf(::logf(pitchOf(n) / from.w0));
 			if (away < best) {
 				best = away;
-				num = n;
+				b[0] = n;
 			}
 		}
-		while (at < PITCHES - 1 && b0_lookup[at] < num)
-			at++;
-		num = b0_lookup[at];
 
-		int count = int(star ? AmbePlusLtable[num > 3 ? num - 4 : 0] : AmbeLtable[num]);
-		float w0 = pitchOf(num);
-		p->ref_pitch = Word16((at + 159) << 5);
-		p->num_harms = count;
-		p->num_bands = count <= 36 ? (count + 2) / 3 : 12;
-		for (int n = 1; n <= count; n++) {
-			float where = ::fminf(::fmaxf(n * w0 / from.w0, 1.0F), from.L);
+		int count = int(star ? AmbePlusLtable[b[0] > 3 ? b[0] - 4 : 0] : AmbeLtable[b[0]]);
+		float w0 = pitchOf(b[0]), hiss = ::log2f(0.2046F / ::sqrtf(w0));
+		for (int l = 1; l <= count; l++) {
+			float where = ::fminf(::fmaxf(l * w0 / from.w0, 1.0F), from.L);
 			int low = int(where), high = low < from.L ? low + 1 : low;
-			float size = ::expf((1.0F - where + low) * ::logf(from.Ml[low] + 0.01F) + (where - low) * ::logf(from.Ml[high] + 0.01F));
-			p->sa[n - 1] = Word16(::fminf(::fmaxf(size * (star ? voiceLevel : BASE_LEVEL) * toned(n * w0) * ::sqrtf(w0 / from.w0), 1.0F), 32000.0F));
+			size[l] = ::expf((1.0F - where + low) * ::logf(from.Ml[low] + 0.01F) + (where - low) * ::logf(from.Ml[high] + 0.01F));
 		}
-		int pick = 0;
-		float least = 0.0F;
 		for (int n = 0; n < (star ? 16 : 17); n++) {
 			float wrong = 0.0F;
 			for (int l = 1; l <= count; l++) {
 				if (voiced(n, l * w0) != (from.Vl[within(int(l * w0 / from.w0 + 0.5F), 1, from.L)] != 0))
-					wrong += float(p->sa[l - 1]) * p->sa[l - 1];
+					wrong += size[l] * size[l];
 			}
 			if (n == 0 || wrong < least) {
 				least = wrong;
-				pick = n;
+				b[1] = n;
 			}
 		}
-		for (int l = 1; l <= count; l++)
-			p->v_uv_dsn[l - 1] = voiced(pick, l * w0);
+		for (int l = 1; l <= count; l++) {
+			weight[l] = ::powf(size[l], 0.6F);
+			want[l] = ::log2f(size[l] * (star ? voiceLevel / BASE_LEVEL : 1.0F) * toned(l * w0) * ::sqrtf(w0 / from.w0)) - (voiced(b[1], l * w0) ? 0.0F : hiss);
+		}
+		Fit(star, count).find(want, weight, prev, b);
 
-		mbe_parms was = prev;
-		encode_ambe(p, b, &cur, &prev, &errors, star, 3.0F + (star ? 0.5F * prev.gamma : 0.0F));
-		b[1] = pick;
-		prev = was;
-		if (star) {
-			b[8] &= ~1;
+		if (star)
 			mbe_dequantizeAmbe2400Parms(&cur, &prev, &errors, b);
-		} else
+		else
 			mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b);
 		mbe_moveMbeParms(&cur, &prev);
 	}
@@ -1825,7 +1943,6 @@ struct Writer : State {
 	}
 
 	bool star;
-	imbe_vocoder voice;
 	int b[9];
 };
 

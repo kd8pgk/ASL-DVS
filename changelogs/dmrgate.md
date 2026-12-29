@@ -1,6 +1,24 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_29_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_30_0_20261229.py`. Newest entries first.
+
+## 0.30.0 (2026-12-29)
+
+**D-Star voices warble less, in both directions.**
+
+- **The loudness no longer jumps from one piece of sound to the next.** The voice is carried between DMR and D-Star in pieces of
+  0.02 seconds. The tone and the loudness of a piece were picked one after the other, and what was lost in the tone came out as
+  a change in loudness. They are now picked together, by what matters most to the ear, so a piece is as loud as it was. With
+  recordings from real voice chips, the average jump fell from 1.5 to 0.4 dB for voices you hear, and from 1.7 to 0.6 dB for yours.
+- **The bass and treble sliders now do what they say.** The loudest overtones were cut off on the way, more so with the sliders up. With
+  loud recordings, +6 dB on both made the voice only about 2 dB louder, and it warbled more. It now gets about 5 dB louder and stays
+  even. **If your sliders are up, press Back to 0 after this update** and start again from there.
+- **Very loud voices** still lose a little when you send: the D-Star format cannot go as loud as DMR. A real D-Star voice chip has the
+  same limit.
+- It needs a little more processor time during a D-Star call, about 0.1 milliseconds for each piece on the test computer.
+- **Press Update on the Install card after this update.** DMR2DSTAR is built again.
+- YSF, NXDN, P25 and M17 are not changed.
+- Tested with the real programs on one computer, with recordings from real voice chips. Not tried on a Pi or a D-Star radio yet.
 
 ## 0.29.0 (2026-12-29)
 

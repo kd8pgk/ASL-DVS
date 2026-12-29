@@ -2305,7 +2305,7 @@ class Install(Base):
         self.assertIn("Changed CallReport.h, DStarNetwork.h, DStarNetwork.cpp, MBEVocoder.h, MBEVocoder.cpp, DMR2DSTAR.cpp, ", self.out("dstarlink"))
         self.assertIn(", Makefile, ambe.c and ambe_encoder.cc: ", self.out("dstarlink"))
         star = [new for name, edits in self.m.DSTARLINK_EDITS if name.startswith(self.m.OP25_PATH) for _old, new in edits]
-        self.assertEqual((read(self.path("star")).count("0.8F"), "-4.311767578125" in read(self.path("star")), all(new in read(self.path("star")) for new in star)), (5, False, True))
+        self.assertEqual((read(self.path("star")).count("0.8F"), "-4.311767578125" in read(self.path("star")), all(new in read(self.path("star")) for new in star)), (3, False, True))
         self.assertNotIn("M17Network", self.out("dstarlink"))
         self.assertTrue(self.m.bridge_ready(self.m.M17) and self.m.bridge_ready(self.m.DSTAR))
         self.assertFalse(self.m.status_view()["install"]["update"] or os.path.exists(self.m.BUILD_DIR))
