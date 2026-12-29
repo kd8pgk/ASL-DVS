@@ -1,6 +1,29 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_27_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_28_0_20261229.py`. Newest entries first.
+
+## 0.28.0 (2026-12-29)
+
+**D-Star voices sound right, with bass and treble sliders, and the source code is kept between updates.**
+
+- **D-Star no longer sounds thin and tinny.** The open table that the voice conversion used for D-Star has three wrong guesses: the
+  pitch, the number of overtones, and how much one piece of sound carries over into the next. Compared with recordings from real
+  D-Star voice chips, voices from D-Star came out 11 to 13 dB too weak in the bass and half a semitone too low, and yours went out
+  too boomy and off pitch. With the three put right, the tone is within 1 dB of the chip from low to high, in both directions.
+- **Less buzz.** D-Star can only switch a quarter of the sound at a time between voice and hiss. The conversion now picks the closest
+  match for the whole piece of sound and sets the loudness to fit it, so less hiss turns into buzz.
+- **Bass and treble** are four new sliders on the DMR2DSTAR card, on the Edit tab: two for the voice you hear and two for your voice in
+  the D-Star rooms, from -12 to +12 dB. They save by themselves. ECHO plays your voice through all four, so it is the place to try
+  them. **Back to 0** sets them all back.
+- **The voice level on the DMR2DSTAR card changes only your own voice now,** as its text says. It also changed the voice you hear.
+- P25 and M17 use the same voice coder with other tables, and are left as they were.
+- **The source code of the programs is kept on this Pi,** about 10 MB for all of them. An update used to download it again each time.
+  Now only what changed is downloaded, and Build again needs no internet. A kept copy that is damaged is noticed and downloaded
+  again. Reset after a failed install, and removing the hotspot programs, remove it.
+- **Fewer writes to the SD card.** With 1.5 GB of memory free or more, the programs are built in memory. A Pi Zero 2 W has less, so
+  it still builds on the card.
+- **Press Update on the Install card after this update.** DMR2DSTAR is built again for the new sound.
+- Tested with the real programs on one computer, with recordings from real voice chips. Not tried on a Pi or a D-Star radio yet.
 
 ## 0.27.0 (2026-12-29)
 

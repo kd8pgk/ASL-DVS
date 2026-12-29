@@ -2195,17 +2195,18 @@ class Install(Base):
             write(os.path.join(home, "main.cpp"), "x")
             for name in prog.get("files", ()):
                 write(os.path.join(home, name), "theirs")
-            for part in prog.get("parts", ()) if "only" not in self.m.OP25 or not os.path.exists(self.path("origin", "op25")) else ():
+            for part in prog.get("parts", ()) if not os.path.exists(self.path("origin", "op25")) else ():
                 self.beside(part, "lib.cc")
             if "edits" in prog:
                 os.makedirs(home, exist_ok=True)
                 for name, edits in prog["edits"]:
-                    write(os.path.join(home, name), "/" + "/ one %s\n%s\n" % (name, "\n".join(old for old, _new in edits)))
+                    if not name.startswith(self.m.OP25_PATH):
+                        write(os.path.join(home, name), "/" + "/ one %s\n%s\n" % (name, "\n".join(old for old, _new in edits)))
             self.commits[key] = self.committed(prog, git, src)
         for key in self.commits:
             self.commits[key] += self.m.edits_id(self.m.PROGRAMS[key])
         self.both = {key: self.commits[key] for key in self.m.HOTSPOT_KEYS}
-        self.m.RETRY_SEC, self.m.SLOW_WAITS = 0, (0,)
+        self.m.RETRY_SEC, self.m.SLOW_WAITS, self.m.RAM_BUILD_MB, self.m.RAM_DIR = 0, (0,), 10 ** 9, self.path("shm")
         self.m._gh_fetch_impl = lambda url, limit, head=None: ROOM_LIST if url == self.m.YSF.url else b""
         self.signals = [(s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT)]
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in self.signals])
@@ -2235,7 +2236,10 @@ class Install(Base):
         git = self.repo(src)
         for name in names:
             write(os.path.join(src, part["folder"], name), "x")
-        part["only"] = r"/lib\.cc$"
+        self.op25 = ["\n".join(old for old, _new in edits) + "\n" for name, edits in self.m.DSTARLINK_EDITS if name.startswith(self.m.OP25_PATH)] + ["x"]
+        for name, text in zip(("ambe.c", "ambe_encoder.cc"), self.op25):
+            write(os.path.join(src, part["folder"], name), text)
+        part["only"] = r"/(?:lib|ambe(?:_encoder)?)\.cc?$"
         self.committed(part, git, src)
 
     def out(self, step):
@@ -2270,14 +2274,14 @@ class Install(Base):
         self.m.default_settings = self.fresh
         self.assertEqual(self.m.hotspot_job("install"), 0)
         self.assertIn("DMR2P25 is on.", self.m.save_net({"action": "save", "was": "DMR2P25", "net": {"on": True}})[1])
-        write(self.path("bin", "make"), STUB_MAKE.replace("#!/bin/sh\n", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */DMR2P25/DMR2P25) cat \"$a/MBEVocoder.h\" > \"$DG_TMP/made\"; ls \"$a/../../op25/op25/gr-op25_repeater/lib\" >> \"$DG_TMP/made\";; esac; done\n", 1), 0o755)
+        write(self.path("bin", "make"), STUB_MAKE.replace("#!/bin/sh\n", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */DMR2P25/DMR2P25) cat \"$a/MBEVocoder.h\" > \"$DG_TMP/made\"; cat \"$a/../../op25/op25/gr-op25_repeater/lib\"/* >> \"$DG_TMP/made\";; esac; done\n", 1), 0o755)
         for how in ("whole", "pieces"):
             if how == "pieces":
                 self.m.slow_set("on")
             write(self.path("made"), "", 0o666)
             os.path.exists(self.m.program_path("p25link")) and os.unlink(self.m.program_path("p25link"))
             self.assertEqual(self.m.hotspot_job("update"), 0, self.out("p25link"))
-            self.assertTrue(read(self.path("made")).startswith(self.m.P25_VOICE["MBEVocoder.h"] + "lib.cc\nDMR2P25 "), how)
+            self.assertTrue(read(self.path("made")).startswith(self.m.P25_VOICE["MBEVocoder.h"] + "".join(self.op25) + "DMR2P25 "), how)
             self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys + self.m.P25.keys})
             self.assertIn("Changed MBEVocoder.h, MBEVocoder.cpp, DMR2P25.cpp, MMDVMNetwork.cpp, Conf.h, Conf.cpp, ModeConv.cpp and Makefile: the voice is carried", self.out("p25link"))
             self.assertFalse(os.path.exists(self.m.BUILD_DIR))
@@ -2289,15 +2293,19 @@ class Install(Base):
         self.assertEqual(self.m.hotspot_job("install"), 0)
         for name in ("DMR2P25", "DMR2DSTAR", "DMR2M17"):
             self.assertIn(name + " is on.", self.m.save_net({"action": "save", "was": name, "net": {"on": True}})[1])
-        write(self.path("bin", "make"), STUB_MAKE.replace("#!/bin/sh\n", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */DMR2M17/DMR2M17) cat \"$a/MBEVocoder.h\" > \"$DG_TMP/made\"; ls \"$a/../../op25/op25/gr-op25_repeater/lib\" >> \"$DG_TMP/made\";; esac; done\n", 1), 0o755)
-        write(self.path("made"), "", 0o666)
+        write(self.path("bin", "make"), STUB_MAKE.replace("#!/bin/sh\n", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */DMR2DSTAR/DMR2M17) cat \"$a/../../op25/op25/gr-op25_repeater/lib\"/* > \"$DG_TMP/star\";; */DMR2M17/DMR2M17) cat \"$a/MBEVocoder.h\" > \"$DG_TMP/made\"; cat \"$a/../../op25/op25/gr-op25_repeater/lib\"/* >> \"$DG_TMP/made\";; esac; done\n", 1), 0o755)
+        for name in ("made", "star"):
+            write(self.path(name), "", 0o666)
         self.assertEqual(self.m.hotspot_job("update"), 0, self.out("m17link"))
-        self.assertTrue(read(self.path("made")).startswith(self.m.M17_VOICE["MBEVocoder.h"] + "lib.cc\nDMR2M17 "))
+        self.assertTrue(read(self.path("made")).startswith(self.m.M17_VOICE["MBEVocoder.h"] + "".join(self.op25) + "DMR2M17 "))
         self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys + self.m.P25.keys + self.m.DSTAR.keys + self.m.M17.keys})
         self.assertIn("Changed Reflectors.h, Reflectors.cpp, M17Network.h, M17Network.cpp and M17Gateway.cpp: a room can be picked again", self.out("m17"))
         self.assertIn("Changed MBEVocoder.h, MBEVocoder.cpp, DMR2M17.cpp, MMDVMNetwork.cpp, M17Network.cpp, Conf.h, Conf.cpp, ModeConv.h, ModeConv.cpp and Makefile: it works", self.out("m17link"))
         self.assertIn("Changed boost/algorithm/string.hpp, boost/circular_buffer.hpp, boost/container_hash/hash.hpp, boost/lexical_cast.hpp, VersionInfo/GitVersion.h, VersionInfo/Makefile, Common/RepeaterHandler.cpp, Common/CacheManager.h, Common/CacheManager.cpp and Common/HostsFilesManager.cpp: it says which room", self.out("dstar"))
         self.assertIn("Changed DStarNetwork.h, DStarNetwork.cpp, MBEVocoder.h, MBEVocoder.cpp, DMR2DSTAR.cpp, ", self.out("dstarlink"))
+        self.assertIn(", Makefile, ambe.c and ambe_encoder.cc: ", self.out("dstarlink"))
+        star = [new for name, edits in self.m.DSTARLINK_EDITS if name.startswith(self.m.OP25_PATH) for _old, new in edits]
+        self.assertEqual((read(self.path("star")).count("0.8F"), "-4.311767578125" in read(self.path("star")), all(new in read(self.path("star")) for new in star)), (5, False, True))
         self.assertNotIn("M17Network", self.out("dstarlink"))
         self.assertTrue(self.m.bridge_ready(self.m.M17) and self.m.bridge_ready(self.m.DSTAR))
         self.assertFalse(self.m.status_view()["install"]["update"] or os.path.exists(self.m.BUILD_DIR))
@@ -2317,7 +2325,7 @@ class Install(Base):
         self.assertEqual(self.m.job_start("reset")[0], 409)
         made = read(self.path("made"))
         self.assertIn("--no-print-directory -j%d CFLAGS=-O2" % self.m.build_jobs(), made)
-        for step, line in (("radio", "Radio: not found"), ("tools", "Every package is already here."), ("host", "$ "), ("net", "fetch --progress --depth 1 origin " + self.m.PROGRAMS["net"]["commit"]),
+        for step, line in (("radio", "Radio: not found"), ("tools", "Every package is already here."), ("host", "$ "), ("net", "fetch --progress --no-filter --depth 1 origin " + self.m.PROGRAMS["net"]["commit"]),
                            ("boot", "Finished. The hotspot programs are installed.")):
             self.assertIn(line, self.out(step), step)
         self.assertNotIn("DMRGateway", self.out("host"))
@@ -2373,7 +2381,7 @@ class Install(Base):
         write(self.path("fail-DMRGateway"), "")
         self.m.hotspot_job("install")
         plan = self.m.reset_plan()
-        self.assertEqual(plan["remove"], [self.m.PROGRAM_DIR, self.m.BUILD_DIR, "The results and output of the last install"])
+        self.assertEqual(plan["remove"], [self.m.PROGRAM_DIR, self.m.BUILD_DIR, self.m.SOURCE_DIR, "The results and output of the last install"])
         self.assertEqual(plan["keep"], ["Your settings, networks and favorites", "The Debian packages"])
         self.m.hotspot_job("reset")
         for path in plan["remove"][:2]:
@@ -2384,7 +2392,7 @@ class Install(Base):
         write(self.path("fail-MMDVM-Host"), "")
         self.m.hotspot_job("rebuild")
         plan = self.m.reset_plan()
-        self.assertEqual(plan["remove"], [self.m.BUILD_DIR, "The results and output of the last install"])
+        self.assertEqual(plan["remove"], [self.m.BUILD_DIR, self.m.SOURCE_DIR, "The results and output of the last install"])
         self.assertEqual(plan["keep"][0], "The installed programs and their services")
 
     def test_the_first_sign_in_is_made_quick(self):
@@ -2493,6 +2501,10 @@ class Install(Base):
                 for name in [folder] + [os.path.join(folder, f) for f in names]:
                     os.chown(name, who.pw_uid, who.pw_gid)
 
+    def forget(self):
+        shutil.rmtree(self.m.SOURCE_DIR, ignore_errors=True)
+        write(self.path("fetched"), "", 0o666)
+
     def fetches(self):
         return len(read(self.path("fetched")).splitlines())
 
@@ -2503,9 +2515,9 @@ class Install(Base):
 
         def build(job, key):
             src = os.path.join(self.m.BUILD_DIR, self.m.PROGRAMS[key]["name"])
-            subprocess.run(["install", "-d", "-m", "700", *(["-o", "nobody"] if os.geteuid() == 0 else []), self.m.BUILD_DIR], check=True)
+            subprocess.run(["install", "-d", "-m", "700", *(["-o", "nobody"] if os.geteuid() == 0 else []), self.m.BUILD_DIR, self.m.SOURCE_DIR], check=True)
             self.m.source_get(job, self.m.PROGRAMS[key], src)
-            seen[key] = sorted(os.path.relpath(os.path.join(folder, name), src) for folder, _dirs, names in os.walk(src) if ".git" not in folder for name in names)
+            seen[key] = sorted(os.path.relpath(os.path.join(folder, name), src) for folder, _dirs, names in os.walk(src) if ".git" not in folder for name in names if name != ".git")
             seen["lacks"] = job.read(["git", "-C", src, "rev-list", "--objects", "--missing=print", self.m.PROGRAMS[key]["commit"]], builder=True)[1].count("?")
         job = self.m.Job("install")
         self.addCleanup(job.close)
@@ -2535,7 +2547,6 @@ class Install(Base):
         self.count("drops", 0)
         write(self.path("fetched"), "", 0o666)
         self.assertEqual(self.m.hotspot_job("install"), 0)
-        self.assertIn("Carrying on with what is already here.", self.out("host"))
         self.assertIn("MMDVM-Host needs 4 files, 2 are here.", self.out("host"))
         self.assertEqual(sum("MMDVM-Host" in line for line in read(self.path("fetched")).splitlines()), 2)
 
@@ -2547,7 +2558,7 @@ class Install(Base):
                 self.m.SLOW_GROUP = 1
                 self.origin("host", {"Conf.h": harm, "Log.h": harm + "l", "Log.cpp": harm + "c"})
                 self.assertEqual(self.m.hotspot_job("rebuild"), 1)
-                src = os.path.join(self.m.BUILD_DIR, "MMDVM-Host", ".git")
+                src = os.path.join(self.m.SOURCE_DIR, "MMDVM-Host")
                 if harm == "older":
                     self.origin("host", {"Conf.h": "newer"})
                 elif harm == "lock":
@@ -2576,6 +2587,7 @@ class Install(Base):
                                   (None, "Auto: on, the test of the line did not get through.", True)):
             with self.subTest(bps=bps):
                 self.slow_line("auto")
+                self.forget()
                 self.m._gh_fetch_impl = test(bps)
                 asked.clear()
                 self.assertEqual(self.m.hotspot_job("rebuild"), 0)
@@ -2589,10 +2601,98 @@ class Install(Base):
         self.assertEqual(self.m.hotspot_job("rebuild"), 0)
         self.assertEqual(self.m.job_now()["line"], "Auto: on, a download broke off.")
         self.slow_line("off", drops=3)
+        self.forget()
         self.assertEqual(self.m.hotspot_job("rebuild"), 1)
         self.assertEqual((self.fetches(), self.m.job_now()["line"]), (3, ""))
         self.assertIn("MMDVM-Host could not be downloaded from GitHub. Check the internet", self.m.job_now()["message"])
         self.assertNotIn("--filter", read(self.path("fetched")))
+
+    def test_the_source_code_is_kept_for_the_next_build(self):
+        self.slow_line("off")
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertEqual((sorted(os.listdir(self.m.SOURCE_DIR)), os.path.exists(self.m.BUILD_DIR), self.fetches()), (["DMRGateway", "MMDVM-Host"], False, 2))
+        built = self.m.job_now()["commits"]
+        write(self.path("made"), "", 0o666)
+        self.slow_line("auto", drops=99)
+        self.m._gh_fetch_impl = lambda *_args, **_more: self.fail("nothing has to be asked")
+        self.assertEqual((self.m.hotspot_job("rebuild"), self.m.job_now()["message"]), (0, "Finished. The hotspot programs are installed."))
+        self.assertEqual((self.fetches(), self.m.job_now()["line"], self.m.job_now()["commits"]), (0, "", built))
+        self.assertIn("MMDVM-Host needs 1 files, all are here.", self.out("host"))
+        self.assertIn("MMDVM-Host", read(self.path("made")))
+
+    def test_a_newer_version_downloads_only_what_changed(self):
+        for choice in ("off", "on"):
+            with self.subTest(slow=choice):
+                self.slow_line(choice)
+                self.forget()
+                self.origin("host", {"big%d.cpp" % at: os.urandom(9000).hex() for at in range(9)})
+                self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+                size = lambda: sum(os.path.getsize(path) for path in glob.glob(os.path.join(self.m.SOURCE_DIR, "MMDVM-Host", "objects", "pack", "*.pack")))
+                before = size()
+                self.origin("host", {"Conf.h": "new in " + choice})
+                write(self.path("fetched"), "", 0o666)
+                self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+                self.assertEqual((before > 80000, size() - before < 4000, self.fetches()), (True, True, 1 if choice == "off" else 2))
+                self.assertEqual(self.m.job_now()["commits"]["host"], self.m.PROGRAMS["host"]["commit"])
+
+    def test_programs_of_one_project_share_the_download(self):
+        self.slow_line("off")
+        self.fill()
+        for bridge in (self.m.P25, self.m.DSTAR, self.m.M17):
+            self.m.bridge_switch(bridge, True)
+        write(self.path("fetched"), "", 0o666)
+        self.assertEqual(self.m.hotspot_job("update" if self.m.hotspot_complete() else "install"), 0, self.out("dstar"))
+        asked = [re.search(r"-C (\S+)", line).group(1).rsplit("/", 1)[-1] for line in read(self.path("fetched")).splitlines()]
+        self.assertEqual((asked.count("op25"), len(asked), len(set(asked))), (1, 9, 9))
+        self.assertIn("op25 needs 3 files, all are here.", self.out("m17link"))
+
+    def test_a_roomy_computer_builds_in_memory(self):
+        self.slow_line("off")
+        os.makedirs(self.path("shm", "dmrgate-build-old", "x"))
+        os.makedirs(self.path("shm", "other"))
+        os.chmod(self.path("shm"), 0o1777)
+        self.m.RAM_BUILD_MB = 1
+        write(self.path("fail-DMRGateway"), "")
+        for code in (1, 0):
+            self.assertEqual(self.m.hotspot_job("install"), code, self.out("host"))
+            self.assertEqual((os.listdir(self.path("shm")), os.path.exists(self.m.BUILD_DIR)), (["other"], False))
+            self.assertIn("The programs are built in memory, to spare the SD card.", self.out("radio"))
+            self.assertEqual(self.m.job_leftovers(self.m.job_now()), bool(code))
+            if code:
+                self.assertRegex(self.out("host"), "make -C %s/dmrgate-build-" % re.escape(self.path("shm")))
+                os.remove(self.path("fail-DMRGateway"))
+        self.assertEqual(self.fetches(), 2)
+        for name, value in (("RAM_BUILD_MB", 10 ** 9), ("RAM_FREE_MB", 10 ** 9), ("RAM_DIR", self.path("none"))):
+            with self.subTest(short=name), unittest.mock.patch.object(self.m, name, value):
+                self.assertEqual(self.m.hotspot_job("rebuild"), 0)
+                self.assertNotIn("in memory", self.out("radio"))
+                self.assertIn("make -C " + self.m.BUILD_DIR, self.out("host"))
+
+    def test_a_damaged_kept_download_is_not_used(self):
+        self.slow_line("off")
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        built = self.m.job_now()["commits"]
+        for harm in ("pack", "config", "lock", "empty"):
+            with self.subTest(harm=harm):
+                kept = os.path.join(self.m.SOURCE_DIR, "MMDVM-Host")
+                if harm == "pack":
+                    path = glob.glob(os.path.join(kept, "objects", "pack", "*.pack"))[0]
+                    os.chmod(path, 0o600)
+                    with open(path, "r+b") as fh:
+                        fh.seek(-30, 2)
+                        fh.write(b"XXXX")
+                elif harm == "config":
+                    write(os.path.join(kept, "config"), "[core\n")
+                elif harm == "lock":
+                    for name in ("index.lock", "shallow.lock", os.path.join("objects", "pack", "tmp_pack_x")):
+                        write(os.path.join(kept, name), "")
+                else:
+                    for path in glob.glob(os.path.join(kept, "objects", "pack", "*")):
+                        os.remove(path)
+                write(self.path("fetched"), "", 0o666)
+                self.assertEqual((self.m.hotspot_job("rebuild"), self.m.job_now()["commits"]), (0, built), self.out("host"))
+                self.assertEqual((self.fetches(), glob.glob(os.path.join(kept, "*.lock")) + glob.glob(os.path.join(kept, "objects", "pack", "tmp_*"))), (0 if harm == "lock" else 1, []))
+                self.assertEqual("The kept source code of MMDVM-Host is damaged. It is downloaded again." in self.out("host"), harm in ("pack", "config"))
 
     def test_packages_on_a_slow_line(self):
         write(self.path("no-packages"), "")
@@ -2683,7 +2783,7 @@ class Install(Base):
         self.m.hotspot_job("install")
         self.assertEqual(self.m.hotspot_job("reset"), 0)
         self.assertFalse(os.path.exists(self.m.PROGRAM_DIR))
-        self.assertFalse(os.path.exists(self.m.BUILD_DIR))
+        self.assertFalse(os.path.exists(self.m.BUILD_DIR) or os.path.exists(self.m.SOURCE_DIR))
         self.assertEqual(self.steps(), {"radio": "wait", "tools": "", "host": "", "net": "", "boot": ""})
         self.assertEqual(self.m.job_now()["message"], "Reset done. Your settings are kept, and so are the Debian packages.")
         self.assertEqual(self.m.load_settings()["nets"][0]["password"], WORD)
@@ -6055,6 +6155,26 @@ DSTAR_JS = M17_JS[:M17_JS.index('  await page.click("#tab-edit");')].replace("DM
   await page.click("#ereload");
   await page.click("#askyes");
   await page.waitForFunction((x) => document.querySelector(x).value === "", field(5, "name"));
+  const tones = () => page.$$eval(".toneset output", (x) => x.map((n) => n.textContent).join(" ")), zero = card.getByRole("button", { name: "Back to 0" });
+  const sent = () => page.waitForResponse((x) => x.url().endsWith("/api/net"));
+  out.tone = [await page.$$eval(".toneset h3, .toneset label", (x) => x.map((n) => n.textContent)), await tones(), await zero.isDisabled()];
+  await page.route("**/api/net", (route) => setTimeout(() => route.continue(), 700));
+  let first = page.waitForRequest("**/api/net"), answer = sent();
+  await page.fill("#tone-hear-bass", "4");
+  await first;
+  await page.fill("#tone-send-treble", "-3");
+  await answer;
+  out.tone.push((await (await sent()).json()).message, await tones());
+  await page.unroute("**/api/net");
+  await page.waitForFunction(() => !document.querySelector(".tone").disabled);
+  out.tone.push((await page.evaluate(() => fetch("/api/settings").then((r) => r.json()))).nets.find((n) => n.name === "DMR2DSTAR").rooms.tone);
+  await page.route("**/api/net", (route) => route.fulfill({ status: 400, contentType: "application/json", body: '{"message":"Not now."}' }));
+  await page.fill("#tone-hear-bass", "9");
+  out.tone.push(await said("Not now."), await tones());
+  await page.unroute("**/api/net");
+  if (input.shots) await page.locator(".toneset").screenshot({ path: input.shots + "/dstar_tone.png" });
+  await zero.click();
+  out.tone.push(await said("back at 0"), await tones(), await zero.isDisabled());
   const add = card.getByRole("button", { name: "Save repeater" });
   const reps = () => page.$$eval(".rep", (x) => x.map((n) => n.firstChild.textContent));
   await add.click();
@@ -6365,6 +6485,34 @@ class DStar(Rooms):
         self.assertEqual(self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"level": 6}}), (200, "Your voice goes to the D-Star rooms 6 dB louder. Wait 15 seconds before you talk."))
         self.assertEqual((self.ini("DMR2DSTAR.ini")["DMR Network"]["VoiceLevel"], self.calls), ("6", [("try-restart", "dmrgate-dmr2dstar.service")]))
 
+    def test_bass_and_treble(self):
+        self.on()
+        tone = lambda value, name="DMR2DSTAR": self.m.save_net({"action": "save", "was": name, "net": {"tone": value}})
+        flat = {"hear_bass": 0, "hear_treble": 0, "send_bass": 0, "send_treble": 0}
+        self.assertEqual((self.about("DMR2DSTAR")["tone"], self.about("DMR2P25")["tone"]), (flat, None))
+        self.assertEqual(tone({"hear_bass": 4, "send_treble": -3, "other": 9}), (200, "Bass and treble are saved. Wait 15 seconds before you talk."))
+        self.assertEqual((self.about("DMR2DSTAR")["tone"], self.calls), (dict(flat, hear_bass=4, send_treble=-3), [("try-restart", "dmrgate-dmr2dstar.service")]))
+        part = self.ini("DMR2DSTAR.ini")["DMR Network"]
+        self.assertEqual([part.get(key) for key in self.m.TONES.values()], ["4", None, None, "-3"])
+        for name in ("DMR2P25.ini", "DMR2M17.ini"):
+            self.assertNotIn("Bass", self.m.ini_text(name, self.m.load_settings(), None))
+        for bad in ({"hear_bass": 13}, {"send_bass": -13}, {"hear_treble": 1.5}, {"hear_bass": True}, {"hear_bass": "3"}, None, [1]):
+            with self.assertRaisesRegex(self.m.SettingsError, "from -12 to [+]12 dB"):
+                tone(bad)
+        with self.assertRaisesRegex(self.m.SettingsError, "Turn DMR2P25 on or off"):
+            tone(flat, "DMR2P25")
+        self.assertEqual(tone(flat)[1], "Bass and treble are back at 0. Wait 15 seconds before you talk.")
+        self.assertNotIn("HearBass", self.ini("DMR2DSTAR.ini")["DMR Network"])
+        for kept, want in (({"hear_bass": -12, "send_bass": 12}, dict(flat, hear_bass=-12, send_bass=12)), ({"hear_bass": 40, "send_bass": 2}, flat), ("loud", flat)):
+            raw = json.loads(read(self.m.CONF_PATH))
+            raw["tone"] = kept
+            write(self.m.CONF_PATH, json.dumps(raw))
+            self.assertEqual(self.m.load_settings()["tone"], want)
+        self.m.old_programs = lambda job: ["DMR2DSTAR"]
+        self.assertEqual(tone(flat), (200, "Saved. It works once DMR2DSTAR is built again: press Update on the Install card, on the Edit tab."))
+        self.m._systemctl = lambda *args, timeout=0: done(1, err="no such unit")
+        self.assertEqual(tone(flat)[0], 500)
+
 
 class Page(Web):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -6560,6 +6708,8 @@ class Page(Web):
         self.assertEqual((out["pick"], out["unpicked"]), (["Pick the module of XRF012, then press Save.", "DMR2DSTAR favorite 1, module"], "Pick the module of XRF012."))
         self.assertEqual((out["added"], out["split"]), (["XRF012 A", "XRF012", "REF001 C is in the list. Press Save to keep it.", "REF001", "C"], ["DCS-012", "W"]))
         self.assertEqual((out["number"], out["rows"], out["wrong"]), ("Saved as Room DCS001 B. 2036027 is its number on the handheld.", ["XRF012/A", "REF001/C", "DCS012/W", "DCS001/B", "/"], self.m.DSTAR.rule))
+        self.assertEqual(out["tone"], [["The voice you hear", "Bass", "Treble", "Your voice in the D-Star rooms", "Bass", "Treble"], "0 dB 0 dB 0 dB 0 dB", True, "Bass and treble are saved. Wait 15 seconds before you talk.", "+4 dB 0 dB 0 dB -3 dB",
+                                       {"hear_bass": 4, "hear_treble": 0, "send_bass": 0, "send_treble": -3}, "Not now.", "+4 dB 0 dB 0 dB -3 dB", "Bass and treble are back at 0. Wait 15 seconds before you talk.", "0 dB 0 dB 0 dB 0 dB", True])
         self.assertEqual((out["hold"], out["favs"], out["color"]), (["XRF012", "text", True], ["1XRF012 A", "2REF001 C", "3Widest", "4Handheld number", "5W9RPT B", "6W1AW C", "7By hand"], ["rgb(255, 68, 204)"] * 2))
         wait = " Wait 15 seconds before you use a D-Star room."
         self.assertEqual(out["rep"], ["Type the repeater's call sign, for example W1AW.", "W9RPT/B", "W9RPT is saved, and W9RPT B is in your favorites." + wait, ["W9RPTD-Plus, w9rpt.example.org"], "W9RPT/B", "", "W1AW", "Pick the module of W1AW."])
