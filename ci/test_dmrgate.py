@@ -6322,6 +6322,8 @@ class DStar(Rooms):
         self.assertEqual(self.ini("DMR2DSTAR.ini")["D-Star Network"]["Repeaters"], ",KB9XYZ")
         self.repeater(call="W9NEW", module="A", link="XRF", host="192.0.2.5")
         self.assertEqual((self.m.settings_now()["repeaters"][-1]["at"], self.ini("DMR2DSTAR.ini")["D-Star Network"]["Repeaters"]), (0, "W9NEW,KB9XYZ"))
+        self.m.tune({"net": "DMR2DSTAR", "tg": "4000"})
+        self.assertEqual(self.repeater(call="KB9XYZ", drop=True)[0], 200)
 
     def test_repeaters_are_read_back_with_care(self):
         self.on()
@@ -6353,6 +6355,7 @@ class DStar(Rooms):
                                   ("DExtra link to KB9XYZ C was refused", "warn", "The repeater turned this Pi away. It may not have that module."), (call("W9RPT  B"), "warn", "Calling W9RPT B"),
                                   ("W9RPT  B is unknown, ignoring link request", "warn", self.m.REP_UNKNOWN % "W9RPT B"), ("D-Plus link to W9GONE B established", "warn", self.m.REP_UNKNOWN % "W9RPT B"),
                                   ("Unlink command issued via UR Call by N0CALL", "ok", "Ready, no room linked")):
+            self.assertRegex(said, "^(?:%s)" % self.b.tells)
             self.say(self.b.units[0], said)
             self.assertEqual((self.row("DMR2DSTAR")["state"], self.row("DMR2DSTAR")["text"]), (state, text), said)
 
@@ -8611,9 +8614,9 @@ class RealDStar(RealRooms):
         self.shows("Linked to XRF012 A")
 
     def test_a_repeater_nobody_can_find(self):
-        self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"repeater": {"call": "W9LOST", "module": "B", "link": "XRF", "host": "nowhere.invalid"}}})
-        self.pick("DMR2DSTAR", "W9LOST B")
-        self.shows(self.m.REP_UNKNOWN % "W9LOST B", 30)
+        self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"repeater": {"call": "W9LST", "module": "B", "link": "XRF", "host": "nowhere.invalid"}}})
+        self.pick("DMR2DSTAR", "W9LST B")
+        self.shows(self.m.REP_UNKNOWN % "W9LST B", 30)
 
     def test_the_handheld_can_leave_and_come_back(self):
         self.assertEqual(self.pick("DMR2DSTAR", "10312")[0], 200)

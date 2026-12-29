@@ -138,7 +138,7 @@ DSTAR = SimpleNamespace(
     udp=62073, back=62074, link=62075, gate=62076, out=62077,
     lists=("dstarrooms",), url=os.environ.get("DMRGATE_DSTAR_URL", " ".join("https://www.pistar.uk/downloads/%s_Hosts.txt" % kind for kind in ("DExtra", "DCS", "DPlus"))),
     path=os.path.join(STATE_DIR, "DStar_Hosts.txt"), json=os.path.join(STATE_DIR, "dstar_rooms.json"), run="/run/dmrgate-dstar/DStar_Hosts.json",
-    least=50, tells="Link command from |Unlink command |[A-Z0-9]{6} [A-Z] is unknown|(DExtra|D-Plus|DCS) link to |DExtra enabled: |Unable to load/parse ", again="by itself")
+    least=50, tells="Link command from |Unlink command |[A-Z0-9 ]{7}[A-Z] is unknown|(DExtra|D-Plus|DCS) link to |DExtra enabled: |Unable to load/parse ", again="by itself")
 M17 = SimpleNamespace(
     name="DMR2M17", mode="M17", words=M17_WORDS, what="M17", prefix=15, last=1223055, span=1777215, lends=True, level="VoiceLevel", digits=0, sample="440484", rule="An M17 room is a reflector and a module, for example M17-M17 C.",
     keys=("m17", "m17link"), inis=("M17Gateway.ini", "DMR2M17.ini"), units=("dmrgate-m17.service", "dmrgate-dmr2m17.service"),
