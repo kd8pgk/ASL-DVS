@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.28.0"
+VERSION = "0.29.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -247,8 +247,225 @@ YSF_EDITS = (
         ("\tif (m_ysfNetwork != nullptr) {\n\t\tm_ysfNetwork->clearDestination();\n\t\tdelete m_ysfNetwork;",
          "\tif (m_ysfNetwork != nullptr) {\n\t\tm_ysfNetwork->writeUnlink(3U);\n\t\tm_ysfNetwork->clearDestination();\n\t\tdelete m_ysfNetwork;"))),
 )
+GAIN_ROWS = """	-2.0F, -0.67F, 0.297941F, 0.663728F, 1.036829F, 1.438136F, 1.890077F, 2.227970F, 2.478289F, 2.667544F, 2.793619F,
+	2.893261F, 3.020630F, 3.138586F, 3.237579F, 3.322570F, 3.432367F, 3.571863F, 3.696650F, 3.814917F, 3.920932F, 4.022503F,
+	4.123569F, 4.228291F, 4.370569F, 4.543700F, 4.707695F, 4.848879F, 5.056757F, 5.326468F, 5.777581F, 6.874496F"""
+CALL_REPORT = OrderedDict([
+    ("CallReport.h", """#pragma once
+
+#include "DMRLookup.h"
+#include "Golay24128.h"
+#include "Log.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <string>
+
+class CCallReport {
+public:
+	explicit CCallReport(const char* way) : m_way(way) {}
+
+	void names(CDMRLookup* lookup) { m_names = lookup; }
+
+	void caller(const std::string& name)
+	{
+		if (m_bursts == 0U && now() - m_heardAt > QUIET)
+			m_heard.clear();
+		if (m_heard.empty() || m_heard.back().frames > 0U)
+			m_heard.push_back(SHeard());
+		m_heard.back().name.clear();
+		for (char c : name) {
+			if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '.')
+				m_heard.back().name += c;
+			else if (!m_heard.back().name.empty())
+				break;
+		}
+	}
+
+	void heard(unsigned int number, unsigned int size, unsigned int length)
+	{
+		if (m_heard.empty())
+			m_heard.push_back(SHeard());
+		SHeard& call = m_heard.back();
+		call.wrong += wrong();
+		call.bits += bits();
+		wrong() = bits() = 0U;
+		m_heardAt = now();
+		call.frames++;
+		call.length = length;
+		unsigned int step = call.frames > 1U ? (number + size - call.last) % size : 1U;
+		if (step == size - 1U && size > 8U) {
+			if (call.lost > 0U)
+				call.lost--;
+			return;
+		}
+		if (step > 1U && step <= size / 2U + 1U)
+			call.lost += step - 1U;
+		call.last = number;
+	}
+
+	void burst(const unsigned char* packet, bool count)
+	{
+		unsigned int type = packet[15U] & 0x3FU;
+		if (type == 0x21U || type == 0x22U)
+			finish("");
+		if ((type & 0x20U) != 0U)
+			return;
+
+		long long at = now();
+		if (m_bursts > 0U && at - m_at > PAUSE) {
+			m_pauses++;
+			if (at - m_at > m_longest)
+				m_longest = at - m_at;
+		}
+		m_at = at;
+		m_bursts++;
+		m_source = (packet[5U] << 16) | (packet[6U] << 8) | packet[7U];
+		for (unsigned int n = 0U; n < 3U; n++)
+			voice(packet + 20U, n * 72U, count);
+		if (count)
+			heard(type & 0x0FU, 6U, 60U);
+	}
+
+	void clock()
+	{
+		if (m_bursts > 0U && now() - m_at > QUIET)
+			finish(", broke off");
+	}
+
+	static unsigned int& wrong() { static unsigned int number = 0U; return number; }
+	static unsigned int& bits() { static unsigned int number = 0U; return number; }
+
+private:
+	struct SHeard {
+		std::string  name;
+		unsigned int frames = 0U;
+		unsigned int length = 0U;
+		unsigned int lost = 0U;
+		unsigned int last = 0U;
+		unsigned int wrong = 0U;
+		unsigned int bits = 0U;
+	};
+
+	static const long long PAUSE = 150;
+	static const long long QUIET = 1500;
+
+	const char*        m_way;
+	CDMRLookup*        m_names = NULL;
+	std::deque<SHeard> m_heard;
+	long long          m_heardAt = 0;
+	long long          m_at = 0;
+	long long          m_longest = 0;
+	unsigned int       m_pauses = 0U;
+	unsigned int       m_bursts = 0U;
+	unsigned int       m_source = 0U;
+	unsigned int       m_voiced = 0U;
+	float              m_gain = 0.0F;
+	double             m_power = 0.0;
+
+	static long long now()
+	{
+		return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+
+	static unsigned int ones(unsigned int number)
+	{
+		unsigned int count = 0U;
+		for (; number != 0U; number &= number - 1U)
+			count++;
+		return count;
+	}
+
+	void voice(const unsigned char* data, unsigned int start, bool count)
+	{
+		static const float GAINS[32U] = {
+GAIN_ROWS };
+
+		bool bit[72U];
+		for (unsigned int n = 0U; n < 72U; n++) {
+			unsigned int at = start + (n < 71U ? n * 4U % 71U : 71U);
+			if (at >= 108U)
+				at += 48U;
+			bit[n] = (data[at >> 3] & (0x80U >> (at & 7U))) != 0U;
+		}
+
+		unsigned int a = 0U, b = 0U, mask = 0U;
+		for (unsigned int n = 0U; n < 24U; n++)
+			a = (a << 1) | (bit[n] ? 1U : 0U);
+		unsigned int first = CGolay24128::decode24128(a);
+		unsigned int noise = first << 4;
+		for (unsigned int n = 24U; n < 47U; n++) {
+			noise = (noise * 173U + 13849U) & 0xFFFFU;
+			mask = (mask << 1) | (noise >> 15);
+			b = (b << 1) | (bit[n] ? 1U : 0U);
+		}
+		b ^= mask;
+		unsigned int bad = ones(a ^ CGolay24128::encode24128(first)) + ones(b ^ (CGolay24128::encode23127(CGolay24128::decode23127(b)) >> 1));
+		if (count) {
+			wrong() += bad;
+			bits() += 47U;
+		}
+
+		unsigned int tone = ((first >> 8) << 3) | (bit[60U] ? 4U : 0U) | (bit[61U] ? 2U : 0U) | (bit[62U] ? 1U : 0U);
+		if (bad > 4U || (tone >= 120U && tone != 124U && tone != 125U))
+			return;
+		m_gain = GAINS[((first & 0x0FU) << 1) | (bit[59U] ? 1U : 0U)] + 0.5F * m_gain;
+		double power = ::pow(2.0, 2.0 * m_gain);
+		if (tone < 120U && power > 300.0) {
+			m_power += power;
+			m_voiced++;
+		}
+	}
+
+	void finish(const char* ending)
+	{
+		if (m_bursts == 0U)
+			return;
+
+		SHeard call;
+		if (!m_heard.empty()) {
+			call = m_heard.front();
+			m_heard.pop_front();
+		}
+		if (call.name.empty() && m_names != NULL)
+			call.name = m_names->findCS(m_source);
+
+		char loss[60U] = "", pauses[60U] = "", errors[40U] = "", loud[40U] = ", only silence";
+		float seconds = float(m_bursts) * 0.06F;
+		if (call.frames > 0U) {
+			seconds = float((call.frames + call.lost) * call.length) / 1000.0F;
+			::snprintf(loss, sizeof(loss), ", %u voice frames, %u lost", call.frames, call.lost);
+		}
+		if (m_pauses > 0U)
+			::snprintf(pauses, sizeof(pauses), ", %u pause%s (longest %.2f seconds)", m_pauses, m_pauses == 1U ? "" : "s", float(m_longest) / 1000.0F);
+		if (call.bits > 0U)
+			::snprintf(errors, sizeof(errors), ", %.1f%% wrong bits", 100.0F * float(call.wrong) / float(call.bits));
+		if (m_voiced > 0U) {
+			double level = 10.0 * ::log10(m_power / m_voiced) - 74.7;
+			::snprintf(loud, sizeof(loud), ", loudness %.0f dB%s", level, level > -13.0 ? " (too loud)" : level < -30.0 ? " (quiet)" : "");
+		}
+		LogMessage("%s %s, %.1f seconds%s%s%s%s%s", m_way, call.name.c_str(), seconds, loss, pauses, errors, loud, ending);
+
+		m_longest = 0;
+		m_pauses = m_bursts = m_voiced = 0U;
+		m_gain = 0.0F;
+		m_power = 0.0;
+	}
+};
+""".replace("GAIN_ROWS", GAIN_ROWS)),
+])
+def call_names(name, lookup="m_dmrlookup"):
+    start = "\tLogMessage(\"Starting %s-%%s\", VERSION);\n" % name
+    return start, start + "\tm_dmrNetwork->names(%s);\n" % lookup
+
+
 LINK_EDITS = (
     ("DMR2YSF.cpp", (
+        call_names("DMR2YSF", "m_lookup"),
+        ("ysfSrc.c_str(), ysfDst.c_str());\n", "ysfSrc.c_str(), ysfDst.c_str());\n\t\t\t\t\t\t\t\tm_dmrNetwork->caller(ysfSrc);\n"),
+        ("\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n", "\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n\t\t\t\t\t\t\tm_dmrNetwork->heard(fn, ft + 1U, 100U);\n"),
         ("\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG)\n\t\t\t\t\t\tbreak;\n",
          "\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG) {\n\t\t\t\t\t\tm_dmrLastDT = DataType;\n\t\t\t\t\t\tbreak;\n\t\t\t\t\t}\n"),
         ("\tif (id == m_lastTG)\n\t\treturn;\n\n\tif (id == m_tgUnlink)\n\t\tsendYSFDisc();\n",
@@ -259,8 +476,25 @@ LINK_EDITS = (
         ("::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n",
          "::memcmp(m_buffer, \"RPTPING\", 7U) == 0 && m_configLen == 0U) {\n\t\t\tunsigned char nak[10U];\n\t\t\t::memcpy(nak + 0U, \"MSTNAK\", 6U);\n"
          "\t\t\t::memcpy(nak + 6U, m_buffer + 7U, 4U);\n\t\t\tm_socket.write(nak, 10U, m_rptAddress, m_rptPort);\n"
-         "\t\t} else if (::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n"),)),
+         "\t\t} else if (::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n"),
+        ("\tunsigned char seqNo = m_buffer[4U];\n", "\tm_out.burst(m_buffer, true);\n\n\tunsigned char seqNo = m_buffer[4U];\n"),
+        ("\tbuffer[54U] = data.getRSSI();\n", "\tbuffer[54U] = data.getRSSI();\n\n\tm_in.burst(buffer, false);\n"),
+        ("void CMMDVMNetwork::clock(unsigned int ms)\n{\n", "void CMMDVMNetwork::clock(unsigned int ms)\n{\n\tm_out.clock();\n\tm_in.clock();\n\n"))),
+    ("MMDVMNetwork.h", (
+        ("#include \"DMRData.h\"\n", "#include \"DMRData.h\"\n#include \"CallReport.h\"\n"),
+        ("\tvoid clock(unsigned int ms);\n",
+         "\tvoid clock(unsigned int ms);\n\n\tvoid names(CDMRLookup* lookup) { m_out.names(lookup); m_in.names(lookup); }\n\n"
+         "\tvoid caller(const std::string& name) { m_in.caller(name); }\n\n\tvoid heard(unsigned int number, unsigned int size, unsigned int length) { m_in.heard(number, size, length); }\n"),
+        ("\tunsigned int               m_talkerAliasLen;\n",
+         "\tunsigned int               m_talkerAliasLen;\n\tCCallReport                m_out{\"Call out from\"};\n\tCCallReport                m_in{\"Call in from\"};\n"))),
+    ("ModeConv.cpp", (
+        ("#include \"ModeConv.h\"\n", "#include \"ModeConv.h\"\n#include \"CallReport.h\"\n"),
+        ("\t\t\tvch[i] ^= WHITENING_DATA[i];\n",
+         "\t\t\tvch[i] ^= WHITENING_DATA[i];\n\n\t\tfor (unsigned int i = 0U; i < 81U; i += 3U) {\n"
+         "\t\t\tunsigned int same = (READ_BIT(vch, i) ? 1U : 0U) + (READ_BIT(vch, i + 1U) ? 1U : 0U) + (READ_BIT(vch, i + 2U) ? 1U : 0U);\n"
+         "\t\t\tCCallReport::wrong() += same == 1U || same == 2U ? 1U : 0U;\n\t\t}\n\t\tCCallReport::bits() += 81U;\n"),)),
 )
+NETWORK_EDITS = LINK_EDITS[1:3]
 LEVEL_EDITS = OrderedDict([
     ("Conf.h", (
         ("  bool         getDMRDebug() const;\n", "  bool         getDMRDebug() const;\n  unsigned int getVoiceLevel() const;\n"),
@@ -286,9 +520,7 @@ NXDN_EDITS = (
 )
 NXLINK_LEVEL = """
 static const float GAINS[32U] = {
-	-2.0F, -0.67F, 0.297941F, 0.663728F, 1.036829F, 1.438136F, 1.890077F, 2.227970F, 2.478289F, 2.667544F, 2.793619F,
-	2.893261F, 3.020630F, 3.138586F, 3.237579F, 3.322570F, 3.432367F, 3.571863F, 3.696650F, 3.814917F, 3.920932F, 4.022503F,
-	4.123569F, 4.228291F, 4.370569F, 4.543700F, 4.707695F, 4.848879F, 5.056757F, 5.326468F, 5.777581F, 6.874496F };
+GAIN_ROWS };
 static const unsigned int TONE_BITS[7U] = { 0U, 1U, 2U, 3U, 37U, 38U, 39U };
 static const unsigned int GAIN_BITS[5U] = { 8U, 9U, 10U, 11U, 36U };
 
@@ -329,9 +561,14 @@ void CModeConv::raise(unsigned char* out, unsigned int offset)
 """
 NXLINK_EDITS = (
     ("DMR2NXDN.cpp", (
+        call_names("DMR2NXDN"),
+        *((line, line + "\t\t\t\t\t%sm_dmrNetwork->caller(netSrc);\n" % deeper) for line, deeper in (
+            ("LogMessage(\"Received NXDN header from %s to %s%s\", netSrc.c_str(), grp ? \"TG \" : \"\", netDst.c_str());\n", ""),
+            ("LogMessage(\"Received NXDN late entry from %s to %s%s\", netSrc.c_str(), grp ? \"TG \" : \"\", netDst.c_str());\n", "\t"))),
+        ("\t\t\t\t\tm_conv.putNXDN(buffer);\n", "\t\t\t\t\tm_conv.putNXDN(buffer);\n\t\t\t\t\tm_dmrNetwork->heard(3U - (buffer[1U] >> 6), 4U, 80U);\n"),
         ("\t\tdmrID = m_defsrcid;\n", "\t\tdmrID = m_nxdnDst;\n"),
         ("\tm_defaultID = m_conf.getDefaultID();\n", "\tm_defaultID = m_conf.getDefaultID();\n\tm_conv.setLevel(m_conf.getVoiceLevel());\n"))),
-    LINK_EDITS[1],
+    *NETWORK_EDITS,
     *LEVEL_EDITS.items(),
     ("ModeConv.h", (
         ("\tvoid putDMR(unsigned char* data);\n", "\tvoid setLevel(unsigned int level);\n\tvoid putDMR(unsigned char* data);\n"),
@@ -344,7 +581,7 @@ NXLINK_EDITS = (
         ("\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\treturn tag[0U];\n",
          "\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\tm_was = m_now = 0.0F;\n\t\t\treturn tag[0U];\n"),
         ("void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset) const\n{",
-         NXLINK_LEVEL.lstrip("\n") + "void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)\n{"),
+         NXLINK_LEVEL.lstrip("\n").replace("GAIN_ROWS", GAIN_ROWS) + "void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)\n{"),
         ("\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n}",
          "\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n\n\traise(out, offset);\n}"))),
 )
@@ -369,6 +606,7 @@ OP25_RULES = ("MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h\n\t\t$(CXX) $(CFLAGS) -
               "%.o: $(VOICE)/%.cc\n\t\t$(CXX) $(CFLAGS) -w -I$(VOICE) -c -o $@ $<\n\n%.o: $(VOICE)/%.c\n\t\t$(CC) -O2 -w -c -o $@ $<\n")
 P25LINK_EDITS = (
     ("DMR2P25.cpp", (
+        call_names("DMR2P25"),
         ("\tbool p25_debug               = m_conf.getP25NetworkDebug();\n",
          "\tbool p25_debug               = m_conf.getP25NetworkDebug();\n\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
         ("\t::fprintf(stderr, \"%s : %s\\n\", p25_dstAddress.c_str(), p25_localAddress.c_str());\n", ""),
@@ -378,9 +616,10 @@ P25LINK_EDITS = (
         ("\t\t\t\tif (p25_cnt > 2U) {\n", "\t\t\t\t{\n"),
         ("\t\t\tif (m_p25Frame[0U] != 0xF0U && m_p25Frame[0U] != 0xF1U) {\n",
          "\t\t\tif (m_p25Frame[0U] != 0xF0U && m_p25Frame[0U] != 0xF1U && (m_p25Frame[0U] != 0x80U || netCall)) {\n"),
-        ("\t\t\t\tm_conv.putP25(m_p25Frame);\n", "\t\t\t\tif (netCall)\n\t\t\t\t\tm_conv.putP25(m_p25Frame);\n"),
+        ("\t\t\t\tm_conv.putP25(m_p25Frame);\n", "\t\t\t\tif (netCall)\n\t\t\t\t\tm_conv.putP25(m_p25Frame);\n"
+         "\t\t\t\tif (m_p25Frame[0U] >= 0x62U && m_p25Frame[0U] <= 0x73U)\n\t\t\t\t\tm_dmrNetwork->heard(m_p25Frame[0U] - 0x62U, 18U, 20U);\n"),
         ("\t\t\t\tif (m_p25Frame[0U] == 0x62U && !m_p25info) {\n",
-         "\t\t\t\tcallWatchdog.start();\n\t\t\t\tif (!netCall && m_p25Frame[0U] != 0x80U) {\n\t\t\t\t\tnetCall = true;\n\t\t\t\t\tnetSrc = 0U;\n\t\t\t\t\tm_p25info = false;\n"),
+         "\t\t\t\tcallWatchdog.start();\n\t\t\t\tif (!netCall && m_p25Frame[0U] != 0x80U) {\n\t\t\t\t\tnetCall = true;\n\t\t\t\t\tnetSrc = 0U;\n\t\t\t\t\tm_p25info = false;\n\t\t\t\t\tm_dmrNetwork->caller(\"\");\n"),
         ("\t\t\t\t} else if (m_p25Frame[0U] == 0x65U && !m_p25info) {\n\t\t\t\t\tm_p25Dst  = (m_p25Frame[1U] << 16) & 0xFF0000U;\n"
          "\t\t\t\t\tm_p25Dst |= (m_p25Frame[2U] << 8)  & 0x00FF00U;\n\t\t\t\t\tm_p25Dst |= (m_p25Frame[3U] << 0)  & 0x0000FFU;\n",
          "\t\t\t\t}\n\t\t\t\tif (m_p25Frame[0U] == 0x65U && !m_p25info) {\n\t\t\t\t\tnetDst  = (m_p25Frame[1U] << 16) & 0xFF0000U;\n"
@@ -398,7 +637,7 @@ P25LINK_EDITS = (
         ("\t\t\tm_dmrSrc = m_p25Src;\n\t\t\tm_dstid = m_p25Dst;\n", "\t\t\tm_dmrSrc = netSrc;\n\t\t\tm_dstid = netDst;\n"),
         ("\t\t\tm_dmrSrc = tx_dmrdata.getSrcId();\n", "\t\t\tm_dmrSrc = tx_dmrdata.getSrcId();\n\t\t\trfSrc = m_dmrSrc;\n"),
         ("\t\tm_dmrNetwork->clock(ms);\n", "\t\tm_dmrNetwork->clock(ms);\n\n\t\tif (ms < 5U)\n\t\t\tCThread::sleep(5U);\n"))),
-    LINK_EDITS[1],
+    *NETWORK_EDITS,
     ("Conf.h", LEVEL_EDITS["Conf.h"]),
     LINK_CONF,
     ("ModeConv.cpp", (EOT_EDIT,)),
@@ -785,6 +1024,7 @@ M17_CARRY = """		if (m17Watch.elapsed() > M17_FRAME_PER) {
 					m_dmrDst = room;
 				m_dmrSrc = id != 0U ? id : m_dmrDst;
 				LogMessage("Received M17 audio: Src: %s (%u) Dst: %u", caller.c_str(), m_dmrSrc, m_dmrDst);
+				m_dmrNetwork->caller(caller);
 				netCall = true;
 				netStream = stream;
 				m_m17Frames = 0U;
@@ -793,6 +1033,7 @@ M17_CARRY = """		if (m17Watch.elapsed() > M17_FRAME_PER) {
 			callWatchdog.start();
 			m_m17Frames++;
 			m_conv.putM17(m_m17Frame);
+			m_dmrNetwork->heard(((m_m17Frame[34U] & 0x7FU) << 8) | m_m17Frame[35U], 0x8000U, 40U);
 			if (last) {
 				LogMessage("M17 received end of voice transmission, %.1f seconds", float(m_m17Frames) / 25.0F);
 				m_conv.putM17EOT();
@@ -858,6 +1099,7 @@ M17_MAKE = (
 )
 M17LINK_EDITS = (
     ("DMR2M17.cpp", (
+        call_names("DMR2M17"),
         ("int main(int argc, char** argv)\n", M17_NAMES + "int main(int argc, char** argv)\n"),
         ("\tm_m17Ref = m_conf.getM17DstName();\n\tchar module = m_m17Ref.c_str()[m_m17Ref.find(' ')+1];\n", "\t::srand(::time(NULL));\n"),
         ("\tm_conv.setM17GainAdjDb(m_conf.getM17GainAdjDb());\n", "\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
@@ -873,7 +1115,7 @@ M17LINK_EDITS = (
          "\t\t\tm17_src[css.size()+1] = 'D';\n", M17_ROOM),
         *CALL_EDITS,
         ("\t\tif (pollTimer.isRunning() && pollTimer.hasExpired()) {\n\t\t\tm_m17Network->writePoll();\n\t\t\tpollTimer.start();\n\t\t}\n", ""))),
-    LINK_EDITS[1],
+    *NETWORK_EDITS,
     ("M17Network.cpp", (
         ("//m_socket(localAddress, localPort),\nm_socket(localPort),\n", "m_socket(localAddress, localPort),\n"),)),
     ("Conf.h", LEVEL_EDITS["Conf.h"]),
@@ -1126,6 +1368,7 @@ DSTAR_CARRY = """		while (starIdle || dstarWatch.elapsed() >= starSent * DStar_F
 					m_dmrDst = linked;
 				m_dmrSrc = number != 0U ? number : m_dmrDst;
 				LogMessage("Received D-Star audio: Src: %s (%u) Dst: %u", from.c_str(), m_dmrSrc, m_dmrDst);
+				m_dmrNetwork->caller(from);
 				netCall = true;
 				netId = id;
 				m_dstarFrames = 0U;
@@ -1136,6 +1379,7 @@ DSTAR_CARRY = """		while (starIdle || dstarWatch.elapsed() >= starSent * DStar_F
 				if ((m_dstarFrame[7U] & 0x40U) == 0U) {
 					m_dstarFrames++;
 					m_conv.putDStar(m_dstarFrame + 9U);
+					m_dmrNetwork->heard(m_dstarFrame[7U] & 0x1FU, 21U, 20U);
 				} else {
 					LogMessage("D-Star received end of voice transmission, %.1f seconds", float(m_dstarFrames) / 50.0F);
 					m_conv.putDStarEOT();
@@ -1255,6 +1499,7 @@ STAR_TONES = (
 STAR_PITCH = ("-4.311767578125 - (2.1336e-2 * ((float)b0+0.5))", "-4.23398 - 2.20417e-2 * (float)b0")
 DSTARLINK_EDITS = (
     ("DMR2M17.cpp", (
+        call_names("DMR2DSTAR"),
         *CALL_EDITS,
         ("#define DStar_FRAME_PER       35U\n", "#define DStar_FRAME_PER       20U\n"),
         ("int main(int argc, char** argv)\n", DSTAR_NAMES + "int main(int argc, char** argv)\n"),
@@ -1280,7 +1525,7 @@ DSTARLINK_EDITS = (
          "\t\t\tcaller = padded(m_dmrlookup->exists(rfSrc) ? m_dmrlookup->findCS(rfSrc) : m_callsign, 8U);\n"),
         ("m_dstarNetwork->writePoll();\n", "m_dstarNetwork->writePoll(\"linux_mmdvm\");\n"))),
     ("DMR2M17.h", ()),
-    LINK_EDITS[1],
+    *NETWORK_EDITS,
     ("Conf.h", tuple((old, swap_names(new, STAR_TONES)) for old, new in LEVEL_EDITS["Conf.h"])),
     ("Conf.cpp", tuple((old, swap_names(new, STAR_TONES)) for old, new in LINK_CONF[1]) + (
         ("\"[DStar Network]\", 13U)", "\"[D-Star Network]\", 16U)"),
@@ -1489,6 +1734,7 @@ void CDStarNetwork::close()
 #include "ambe3600x2400_const.h"
 #include "p25p2_vf.h"
 #include "MBEVocoder.h"
+#include "CallReport.h"
 
 static const float BASE_LEVEL = 8.0F;
 static const float TURN = 6.2831853F;
@@ -1624,7 +1870,10 @@ void MBEVocoder::toDMR(uint8_t* ambe, const uint8_t* in)
 		bits[i] = (in[i >> 3] >> (i & 7)) & 1;
 
 	int b[9];
-	bool lost = m_parts->frame.decode_dstar(bits, b, false) > 6U;
+	unsigned int wrong = m_parts->frame.decode_dstar(bits, b, false);
+	CCallReport::wrong() += wrong;
+	CCallReport::bits() += 48U;
+	bool lost = wrong > 6U;
 	b[8] <<= 1;
 	m_parts->toDmr.turn(m_parts->fromStar.turn(b, true, lost));
 
@@ -1811,8 +2060,8 @@ PROGRAMS = OrderedDict([
     ("link", {"name": "DMR2YSF", "url": "https://github.com/juribeparada/MMDVM_CM.git",
               "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2YSF",
               "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-              "edits": LINK_EDITS,
-              "fix": "every room is reached by its number, a disconnect always goes through, and the first call after a change of room starts as it should"}),
+              "edits": LINK_EDITS, "files": CALL_REPORT,
+              "fix": "every room is reached by its number, a disconnect always goes through, the first call after a change of room starts as it should, and the log tells how each call went"}),
     ("nxdn", {"name": "NXDNGateway", "url": "https://github.com/g4klx/NXDNClients.git",
               "commit": "89230860a19ebe2228179703314af538695f79b1", "folder": "NXDNGateway",
               "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
@@ -1822,8 +2071,8 @@ PROGRAMS = OrderedDict([
     ("nxlink", {"name": "DMR2NXDN", "url": "https://github.com/juribeparada/MMDVM_CM.git",
                 "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2NXDN",
                 "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-                "edits": NXLINK_EDITS,
-                "fix": "a caller without a DMR ID shows the room's number, not your own DMR ID, and your voice can be made louder"}),
+                "edits": NXLINK_EDITS, "files": CALL_REPORT,
+                "fix": "a caller without a DMR ID shows the room's number, not your own DMR ID, your voice can be made louder, and the log tells how each call went"}),
     ("p25", {"name": "P25Gateway", "url": "https://github.com/g4klx/P25Clients.git",
              "commit": "0e549af0ff32ce2ca5c3f8ab499e75ee1f853241", "folder": "P25Gateway",
              "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
@@ -1833,8 +2082,8 @@ PROGRAMS = OrderedDict([
     ("p25link", {"name": "DMR2P25", "url": "https://github.com/juribeparada/MMDVM_CM.git",
                  "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2P25",
                  "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-                 "edits": P25LINK_EDITS, "files": P25_VOICE, "parts": (OP25,),
-                 "fix": "the voice is carried across without turning it into sound, the caller's own DMR ID is shown, a call that breaks off is ended, and it no longer keeps a processor busy"}),
+                 "edits": P25LINK_EDITS, "files": {**CALL_REPORT, **P25_VOICE}, "parts": (OP25,),
+                 "fix": "the voice is carried across without turning it into sound, the caller's own DMR ID is shown, a call that breaks off is ended, it no longer keeps a processor busy, and the log tells how each call went"}),
     ("dstar", {"name": "DStarGateway", "url": "https://github.com/g4klx/DStarGateway.git",
                "commit": DSTAR_COMMIT, "made": "DStarGateway/dstargateway",
                "only": r"^(?:APRS|BaseCommon|Common|DStarBase|DStarGateway|IRCDDB|VersionInfo)/(?:Makefile|[^/]+\.(?:cpp|h))$|^Makefile$",
@@ -1844,8 +2093,8 @@ PROGRAMS = OrderedDict([
     ("dstarlink", {"name": "DMR2DSTAR", "url": "https://github.com/juribeparada/MMDVM_CM.git",
                    "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2M17",
                    "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-                   "edits": DSTARLINK_EDITS, "files": DSTAR_VOICE, "parts": (OP25,), "swap": DSTAR_SWAP,
-                   "fix": "it is made from DMR2M17 and speaks D-Star in place of M17, and the voice is carried across without turning it into sound, with the pitch and tone rules that D-Star voice chips use"}),
+                   "edits": DSTARLINK_EDITS, "files": {**CALL_REPORT, **DSTAR_VOICE}, "parts": (OP25,), "swap": DSTAR_SWAP,
+                   "fix": "it is made from DMR2M17 and speaks D-Star in place of M17, the voice is carried across without turning it into sound, with the pitch and tone rules that D-Star voice chips use, and the log tells how each call went"}),
     ("m17", {"name": "M17Gateway", "url": "https://github.com/g4klx/M17Gateway.git",
              "commit": "c72b989248b14005215469aa24eccc120b46efaa",
              "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -DHAVE_LOG_H -pthread", "LDFLAGS="),
@@ -1855,8 +2104,8 @@ PROGRAMS = OrderedDict([
     ("m17link", {"name": "DMR2M17", "url": "https://github.com/juribeparada/MMDVM_CM.git",
                  "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2M17",
                  "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-                 "edits": M17LINK_EDITS, "files": M17_VOICE, "parts": (OP25,),
-                 "fix": "it works on every kind of Pi, every room is reached by its number, your voice goes out without turning it into sound, and a call always ends as it should"}),
+                 "edits": M17LINK_EDITS, "files": {**CALL_REPORT, **M17_VOICE}, "parts": (OP25,),
+                 "fix": "it works on every kind of Pi, every room is reached by its number, your voice goes out without turning it into sound, a call always ends as it should, and the log tells how each call went"}),
 ])
 HOTSPOT_KEYS = ("host", "net")
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")

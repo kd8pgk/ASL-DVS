@@ -2283,7 +2283,7 @@ class Install(Base):
             self.assertEqual(self.m.hotspot_job("update"), 0, self.out("p25link"))
             self.assertTrue(read(self.path("made")).startswith(self.m.P25_VOICE["MBEVocoder.h"] + "".join(self.op25) + "DMR2P25 "), how)
             self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys + self.m.P25.keys})
-            self.assertIn("Changed MBEVocoder.h, MBEVocoder.cpp, DMR2P25.cpp, MMDVMNetwork.cpp, Conf.h, Conf.cpp, ModeConv.cpp and Makefile: the voice is carried", self.out("p25link"))
+            self.assertIn("Changed CallReport.h, MBEVocoder.h, MBEVocoder.cpp, DMR2P25.cpp, MMDVMNetwork.cpp, MMDVMNetwork.h, Conf.h, Conf.cpp, ModeConv.cpp and Makefile: the voice is carried", self.out("p25link"))
             self.assertFalse(os.path.exists(self.m.BUILD_DIR))
         self.assertTrue(self.m.bridge_ready(self.m.P25))
         self.assertFalse(self.m.status_view()["install"]["update"])
@@ -2300,9 +2300,9 @@ class Install(Base):
         self.assertTrue(read(self.path("made")).startswith(self.m.M17_VOICE["MBEVocoder.h"] + "".join(self.op25) + "DMR2M17 "))
         self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys + self.m.P25.keys + self.m.DSTAR.keys + self.m.M17.keys})
         self.assertIn("Changed Reflectors.h, Reflectors.cpp, M17Network.h, M17Network.cpp and M17Gateway.cpp: a room can be picked again", self.out("m17"))
-        self.assertIn("Changed MBEVocoder.h, MBEVocoder.cpp, DMR2M17.cpp, MMDVMNetwork.cpp, M17Network.cpp, Conf.h, Conf.cpp, ModeConv.h, ModeConv.cpp and Makefile: it works", self.out("m17link"))
+        self.assertIn("Changed CallReport.h, MBEVocoder.h, MBEVocoder.cpp, DMR2M17.cpp, MMDVMNetwork.cpp, MMDVMNetwork.h, M17Network.cpp, Conf.h, Conf.cpp, ModeConv.h, ModeConv.cpp and Makefile: it works", self.out("m17link"))
         self.assertIn("Changed boost/algorithm/string.hpp, boost/circular_buffer.hpp, boost/container_hash/hash.hpp, boost/lexical_cast.hpp, VersionInfo/GitVersion.h, VersionInfo/Makefile, Common/RepeaterHandler.cpp, Common/CacheManager.h, Common/CacheManager.cpp and Common/HostsFilesManager.cpp: it says which room", self.out("dstar"))
-        self.assertIn("Changed DStarNetwork.h, DStarNetwork.cpp, MBEVocoder.h, MBEVocoder.cpp, DMR2DSTAR.cpp, ", self.out("dstarlink"))
+        self.assertIn("Changed CallReport.h, DStarNetwork.h, DStarNetwork.cpp, MBEVocoder.h, MBEVocoder.cpp, DMR2DSTAR.cpp, ", self.out("dstarlink"))
         self.assertIn(", Makefile, ambe.c and ambe_encoder.cc: ", self.out("dstarlink"))
         star = [new for name, edits in self.m.DSTARLINK_EDITS if name.startswith(self.m.OP25_PATH) for _old, new in edits]
         self.assertEqual((read(self.path("star")).count("0.8F"), "-4.311767578125" in read(self.path("star")), all(new in read(self.path("star")) for new in star)), (5, False, True))
@@ -8146,11 +8146,11 @@ def star_sum(data):
 STAR_QUIET, STAR_END = bytes.fromhex("b9e881526173002a6b"), bytes.fromhex("9e8d3288261a3f61e8")
 
 
-def star_frames(call, stream, room, count=48, last=True):
+def star_frames(call, stream, room, count=48, last=True, voice=(STAR_QUIET,)):
     lead = lambda kind: b"DSVT" + bytes([kind]) + b"\0\0\0\x20\0\x01\x02" + stream.to_bytes(2, "big")
     who = bytes(3) + ("%-7sG%sCQCQCQ  %-8s    " % (room[:6], room, call)).encode()
-    voice = [lead(0x20) + bytes([at % 21]) + STAR_QUIET + (b"\x55\x2d\x16" if at % 21 == 0 else b"\x16\x29\xf5") for at in range(count)]
-    return [lead(0x10) + b"\x80" + who + star_sum(who)] + voice + [lead(0x20) + bytes([count % 21 | 0x40]) + STAR_END + b"\x55\x55\x55"] * last
+    said = [lead(0x20) + bytes([at % 21]) + voice[at % len(voice)] + (b"\x55\x2d\x16" if at % 21 == 0 else b"\x16\x29\xf5") for at in range(count)]
+    return [lead(0x10) + b"\x80" + who + star_sum(who)] + said + [lead(0x20) + bytes([count % 21 | 0x40]) + STAR_END + b"\x55\x55\x55"] * last
 
 
 class StarRoom(Room):
@@ -8368,6 +8368,42 @@ class RealRooms(Base):
         print("Bursts heard of two calls in a row: %s" % [call[2] for call in self.heard])
         self.assertGreaterEqual(min(call[2] for call in self.heard), least, self.heard)
 
+    def summed_up(self, room, frames, wait, seconds, bits="", replay=list, who="W9NOID", me="N0CALL"):
+        def told(way, what):
+            before = len(self.lines)
+            what()
+            self.until(lambda: any(way in line for line in self.lines[before:]))
+            return next(line for line in self.lines[before:] if way in line).split(way + " ")[1]
+
+        def rough():
+            gate, bad = ("127.0.0.1", self.m.GATE_UDP), bytes([SPEECH[0] ^ 0x88]) + SPEECH[1:]
+            self.host.sendto(dmrd(1234567, 9, voice=RF_HEAD), gate)
+            for n in range(24):
+                if n != 9:
+                    self.host.sendto(dmrd(1234567, 9, kind=0x10 if n % 6 == 0 else n % 6, count=n + 1, voice=bad), gate)
+                time.sleep(0.4 if n == 15 else 0.06)
+
+        def halting():
+            part = len(frames) * 2 // 5
+            room.say(frames[:part] + frames[part + 1:part * 2], wait)
+            time.sleep(0.35)
+            room.say(frames[part * 2:], wait)
+        time.sleep(4)
+        room.heard.clear()
+        clean = told("Call out from", lambda: self.talk(9, 24, SPEECH))
+        time.sleep(1)
+        sent = replay(room.heard)
+        broken = told("Call out from", rough)
+        time.sleep(1)
+        back = told("Call in from", lambda: room.say(sent, wait))
+        time.sleep(1)
+        halted = told("Call in from", halting)
+        print("\n".join((clean, broken, back, halted)))
+        self.assertEqual(clean, "N0CALL, 1.4 seconds, 24 voice frames, 0 lost, 0.0% wrong bits, loudness -48 dB (quiet)")
+        self.assertRegex(broken, r"^N0CALL, 1\.4 seconds, 23 voice frames, 1 lost, 1 pause \(longest 0\.\d\d seconds\), 1\.4% wrong bits, loudness -48 dB \(quiet\), broke off$")
+        self.assertRegex(back, r"^%s, 1\.[4-6] seconds, \d+ voice frames, 0 lost(?:, \d pauses? \(longest 0\.\d\d seconds\))?%s, loudness -[34]\d dB \(quiet\)$" % (me, bits and ", 0\\.0% wrong bits"))
+        self.assertRegex(halted, r"^%s, %s seconds, \d+ voice frames, 1 lost, 1 pause \(longest 0\.\d\d seconds\)%s, (?:only silence|loudness .*)$" % (who, seconds, bits))
+
     def louder(self, room, linked, read_voice, num="22022"):
         self.assertEqual(self.pick(self.b.name, num)[0], 200)
         self.until(lambda: self.row()["text"] == linked)
@@ -8416,6 +8452,11 @@ class RealRooms(Base):
 
 @unittest.skipUnless(GATEWAY and BUILT["ysf"] and BUILT["link"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_YSFGATEWAY and ASL_TEST_DMR2YSF to built programs to run")
 class RealYsf(RealRooms):
+    def test_a_line_for_each_call(self):
+        self.assertEqual(self.pick("DMR2YSF", "52")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
+        self.summed_up(self.rooms[0], YSF_FRAMES[:1] + YSF_FRAMES[1:4] * 6 + YSF_FRAMES[4:], 0.1, "1.8", r", [\d.]+% wrong bits")
+
     def test_the_tune_cycle_through_two_rooms_and_tgif(self):
         one, two = self.rooms[:2]
         began = time.time()
@@ -8470,6 +8511,11 @@ def nxdn_frames(src, room, count=8):
 @unittest.skipUnless(GATEWAY and BUILT["nxdn"] and BUILT["nxlink"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_NXDNGATEWAY and ASL_TEST_DMR2NXDN to built programs to run")
 class RealNxdn(RealRooms):
     names = ("NXDN",)
+
+    def test_a_line_for_each_call(self):
+        self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
+        self.summed_up(self.rooms[2], nxdn_frames(77, 22022, 24), 0.08, "1.9")
 
     def test_a_typed_id_and_name_ending_reach_the_room(self):
         self.assertEqual(self.m.save_settings({"radio": {"nxid": "4242", "nxend": "2"}})[0], 200)
@@ -8583,6 +8629,11 @@ def p25_frames(src, room, rounds=3):
 class RealP25(RealRooms):
     names = ("P25",)
 
+    def test_a_line_for_each_call(self):
+        self.assertEqual(self.pick("DMR2P25", "22022")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to US-PA Parrot")
+        self.summed_up(self.rooms[4], p25_frames(3101234, 22022, 5), 0.02, "1.8", who="3101234")
+
     def test_the_tune_cycle_through_two_rooms_and_tgif(self):
         one, two = self.rooms[4:6]
         self.assertEqual(self.pick("DMR2P25", "22022"), (200, "Keyed up on Room 22022 on DMR2P25 for you. Leave the handheld on TG 9 to hear it."))
@@ -8639,6 +8690,12 @@ class RealDStar(RealRooms):
 
     def shows(self, text, wait=20):
         self.until(lambda: self.row()["text"] == text, wait)
+
+    def test_a_line_for_each_call(self):
+        self.assertEqual(self.pick("DMR2DSTAR", "XRF012 A")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to XRF012 A")
+        self.summed_up(self.rooms[8], star_frames("W9NOID", 1, "XRF012 A", 90), 0.02, "1.8", r", [\d.]+% wrong bits",
+                       lambda heard: star_frames("N0CALL", 2, "XRF012 A", len(heard) - 1, voice=[data[1:] for data in heard]))
 
     def test_the_tune_cycle_through_rooms_and_tgif(self):
         one, two = self.rooms[8:10]
@@ -8799,6 +8856,11 @@ class RealM17(RealRooms):
 
     def shows(self, text, wait=20):
         self.until(lambda: self.row()["text"] == text, wait)
+
+    def test_a_line_for_each_call(self):
+        self.assertEqual(self.pick("DMR2M17", "440484")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to M17-M17 C")
+        self.summed_up(self.rooms[6], m17_frames("W9NOID M", 40), 0.04, "1.9")
 
     def test_the_tune_cycle_through_rooms_and_tgif(self):
         one, two = self.rooms[6:]
