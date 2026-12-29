@@ -3486,12 +3486,12 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       const field = (what) => page.getByLabel(what, { exact: true });
       await page.click("#tab-gateway");
       out.air = await page.textContent("#air");
-      out.under = await page.evaluate(() => [...document.querySelectorAll("#picks > .card")].every((n) => n.getBoundingClientRect().bottom < document.getElementById("path").getBoundingClientRect().top) && document.getElementById("pend").compareDocumentPosition(document.getElementById("picks")) === 4);
+      out.under = await page.evaluate(() => [...document.querySelectorAll("#picks > .card")].every((n) => n.getBoundingClientRect().bottom < document.getElementById("path").getBoundingClientRect().top) && document.querySelector("#picks > .card").nextElementSibling.id === "notes" && document.getElementById("picks").nextElementSibling.id === "path");
       out.path = await page.$$eval(".stop", (x) => x.map((n) => n.textContent));
       const list = async () => [await page.inputValue("#tnet"), ...await page.$$eval("#favs > :not(.blank)", (x) => x.map((n) => n.className === "fav" ? n.textContent : "(" + n.textContent + ")"))];
       out.lists = [await list()];
       out.favrows = await page.evaluate(() => {
-        const box = document.getElementById("favs"), cards = [...document.querySelectorAll("#picks > *")].map((n) => n.getBoundingClientRect()), rows = [...box.children].map((n) => n.getBoundingClientRect());
+        const box = document.getElementById("favs"), cards = [...document.querySelectorAll("#picks > .card")].map((n) => n.getBoundingClientRect()), rows = [...box.children].map((n) => n.getBoundingClientRect());
         return [rows.length, new Set(rows.map((r) => r.width + "x" + r.height)).size, cards.length, Math.abs(cards[0].width - document.getElementById("air").getBoundingClientRect().width) < 1, box.scrollHeight > box.clientHeight, getComputedStyle(box).overflowY === "scroll"];
       });
       await page.selectOption("#tnet", "TGIF");
@@ -3513,7 +3513,8 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.setViewportSize({ width: size.width, height: await page.evaluate(() => Math.ceil(document.getElementById("tstart").getBoundingClientRect().bottom + scrollY) + 20) });
       await page.evaluate(() => scrollTo(0, 0));
       await said(() => page.click("#tstart"));
-      out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toast"), b = at("tstart"); return [b.top > 0 && b.bottom < innerHeight, t.bottom <= b.top && t.top >= 8, innerHeight - b.bottom < 60]; });
+      await page.waitForTimeout(100);
+      out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toastnote"), b = at("tstart"); return [t.top >= 0 && t.bottom <= innerHeight, t.top >= at("favs").bottom, b.bottom <= t.top]; });
       await page.setViewportSize(size);
       out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); const row = ["tstart", "toff", "txoff"].map(at), net = at("tnet"), end = at("tsave"); return [row.every((b) => b.top >= net.bottom && b.top - net.bottom < 12 && b.bottom <= at("favs").top), row[0].right < row[1].left && row[1].right < row[2].left, Math.abs(row[0].left - net.left) < 1 && Math.abs(row[2].right - end.right) < 1]; });
       const off = (is) => page.waitForFunction((want) => document.getElementById("toff").disabled === want, is);
@@ -3959,7 +3960,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   for (const [width, height] of [[390, 844], [360, 640], [320, 480], [844, 390], [667, 375], [1024, 700]]) {
     await phone.setViewportSize({ width, height });
     const pwr = phone.locator("#p-gateway [data-pwr]");
-    await pwr.locator("button").last().scrollIntoViewIfNeeded();
+    await pwr.evaluate((n) => n.scrollIntoView({ block: "end" }));
     if (await phone.evaluate(() => { const at = (q) => document.querySelector(q).getBoundingClientRect(), a = at("#p-gateway [data-pwr]"), nav = at("nav"); return a.bottom > nav.top + 1 || ["#air", "#picks", "#pend"].map(at).some((n) => n.height && a.top < n.bottom - 1 && a.bottom > n.top + 1 && a.left < n.right - 1 && a.right > n.left + 1); })) out.phone.over.push([width, height]);
     if (input.shots) await phone.screenshot({ path: input.shots + "/pwrphone-" + width + ".png" });
   }
@@ -5497,6 +5498,76 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+NOTES_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], under: {}, seen: {}, after: {}, other: {} };
+  const app = "Mozilla/5.0 (Linux; Android 15) GatewayApp/0.1.0";
+  const sizes = [[1280, 900], [1280, 640], [390, 844], [320, 300], [390, 844, app], [360, 640, app], [844, 390, app]];
+  const one = async ([width, height, userAgent]) => {
+    const name = width + "x" + height + (userAgent ? " app" : "");
+    const page = await (await browser.newContext({ viewport: { width, height }, ...(userAgent ? { userAgent } : {}) })).newPage();
+    page.setDefaultTimeout(9000);
+    page.on("pageerror", (e) => out.errors.push(name + ": " + e));
+    let words = "The first notice.", down = false;
+    await page.route("**/api/status", async (r) => {
+      if (down) return r.fulfill({ status: 500, json: { ok: false, message: "The gateway did not answer." } });
+      const d = await (await r.fetch()).json();
+      d.next = words; d.onpath = false; d.tune.dial = { net: "TGIF", tg: "31665", name: "" }; d.tune.keyed = { on: "TG 5031665", at: d.time }; d.tune.silent = false;
+      return r.fulfill({ json: d });
+    });
+    await page.goto(input.url);
+    await page.waitForSelector("#notes #next:not([hidden])");
+    await page.waitForSelector("#notes #pend:not([hidden])");
+    const top = () => page.evaluate(() => document.querySelector("#favs").getBoundingClientRect().top + (document.scrollingElement.scrollTop || document.querySelector("#p-gateway").scrollTop));
+    const where = () => page.evaluate(() => {
+      const list = document.querySelector("#favs").closest(".card").getBoundingClientRect(), notes = [...document.querySelectorAll("#notes .note:not([hidden])")];
+      return [notes.map((n) => n.firstElementChild.id), notes.every((n) => n.getBoundingClientRect().top >= list.bottom), notes.every((n) => { const b = n.querySelector("button").getBoundingClientRect(), r = n.getBoundingClientRect(); return b.width > 20 && b.right <= r.right && b.left >= r.left && n.scrollWidth <= n.clientWidth; }), document.documentElement.scrollWidth - innerWidth];
+    });
+    const first = await top();
+    await page.click("#tform button[type=submit]");
+    await page.waitForSelector("#notes #toast:not([hidden])");
+    await page.waitForTimeout(100);
+    out.under[name] = await where();
+    out.seen[name] = await page.evaluate(() => { const r = document.querySelector("#toastnote").getBoundingClientRect(), nav = document.querySelector("nav").getBoundingClientRect(), end = nav.top > 100 && document.documentElement.classList.contains("phone") ? nav.top : innerHeight; return r.top >= 0 && r.bottom <= end + 1; });
+    const same = Math.abs(await top() - first) < 1;
+    if (input.shots) await page.screenshot({ path: input.shots + "/notes-" + name.replace(" ", "-") + ".png" });
+    await page.click("#toastnote button");
+    await page.click("#nextnote #next");
+    const asked = page.waitForResponse("**/api/status"); await asked; await page.waitForResponse("**/api/status"); await page.waitForTimeout(150);
+    const left = (await where())[0];
+    await page.focus("#pendnote button");
+    await page.keyboard.press("Enter");
+    const none = [await page.isHidden("#notes"), await page.evaluate(() => document.activeElement.id)];
+    words = "Another notice.";
+    await page.waitForSelector("#notes #next:not([hidden])");
+    const again = await page.textContent("#next");
+    await page.click("#nextnote button");
+    down = true;
+    await page.waitForFunction(() => /Trying again/.test(document.querySelector("#next").textContent) && !document.querySelector("#nextnote").hidden);
+    await page.click("#nextnote button");
+    down = false;
+    await page.waitForFunction(() => document.querySelector("#next").textContent === "Another notice.");
+    out.after[name] = [same, left, none, again, (await where())[0]];
+    await page.click("#tab-edit");
+    await page.waitForSelector("#next:not([hidden])");
+    out.other[name] = await page.evaluate(() => { const n = document.querySelector("#nextnote"), nav = document.querySelector("nav"); return [n.nextElementSibling === nav, getComputedStyle(n.querySelector("button")).display, !!document.querySelector("#notes #toast")]; });
+    await page.click("#tab-gateway");
+    await page.waitForResponse("**/api/status"); await page.waitForTimeout(150);
+    out.after[name].push((await where())[0]);
+    await page.context().close();
+  };
+  await Promise.all([1, 2, 3].map(async () => { while (sizes.length) await one(sizes.shift()); }));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 JOIN_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -6189,9 +6260,9 @@ class Page(Web):
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["plain"]["tabs"], ["Gateway", "Last Heard", "System", "Edit"])
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Power"])
-        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off", "Restart Pi", "Shut down"])
+        self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off", "OK", "Restart Pi", "Shut down"])
         self.assertEqual(out["plainBack"], ["undefined", ""])
-        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "Restart Pi", "Shut down"]})
+        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "OK", "Restart Pi", "Shut down"]})
         self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
         self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "Text size", "Install", "Credits", "Power"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
@@ -6458,6 +6529,23 @@ class Page(Web):
         if out.get("skip"):
             self.skipTest(out["skip"])
         return out
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_notices_are_under_the_favorites(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.Watch.read = lambda watch, args: None
+        self.m._gh_fetch_impl = lambda url, _limit, head=None: HOST_LIST
+        self.m.save_favs({"favs": [{"num": "9050", "net": "TGIF", "label": "ECR"}, {"num": "31665", "net": "TGIF", "label": ""}]})
+        out = self.browse(NOTES_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(len(out["under"]), 7)
+        for size in out["under"]:
+            self.assertEqual(out["under"][size], [["toast", "next", "pend"], True, True, 0], size)
+            self.assertEqual((size, out["seen"][size]), (size, True))
+            self.assertEqual(out["after"][size], [True, ["pend"], [True, "tab-gateway"], "Another notice.", [], []], size)
+            self.assertEqual(out["other"][size], [True, "none", False], size)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_radio_report_on_its_card(self):

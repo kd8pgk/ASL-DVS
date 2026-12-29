@@ -1,6 +1,19 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_24_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_25_0_20261229.py`. Newest entries first.
+
+## 0.25.0 (2026-12-29)
+
+**On the Gateway tab, every notice is below the favorites list and has an OK button.**
+
+- Three things could show there: the banner above the tabs, the line under **On the air now**, and the small box at the bottom of the
+  screen. All three now show directly under the Favorites card, the answer to your last press first. Nothing covers the list, and
+  the list no longer moves down when a notice comes.
+- **OK**, or a click anywhere on the notice, takes it away. It stays away until there is something new to say. The answers to a
+  press still go away by themselves after 5 seconds, or 9 for an error.
+- When an answer would be outside the window, the page moves just far enough to show it.
+- In Gateway Mobile the list gives up some height for the notices. The app itself needs no update.
+- The other tabs are as they were. Questions, such as the one before a restart of the Pi, are still a box in the middle.
 
 ## 0.24.0 (2026-12-29)
 

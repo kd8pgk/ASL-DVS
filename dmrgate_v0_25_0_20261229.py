@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -11034,6 +11034,12 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere}
 dl:last-child>div:last-child{border-bottom:0}
 #next,.say{border:1px solid var(--amber-dim);border-radius:5px;padding:11px 14px;color:var(--amber);background:rgba(255,208,64,.07)}
 #next{margin-bottom:12px}
+#picks,#notes{display:flex;flex-direction:column;gap:12px}
+.note>button{display:none}
+#notes .note{display:flex;align-items:center;gap:12px;padding:8px 10px 8px 14px;border:1px solid var(--border2);border-radius:5px;background:var(--surface2);cursor:pointer;scroll-margin:8px}
+#notes .note:has(>#next,>.say:not(.soft)){border-color:var(--amber-dim);background:rgba(255,208,64,.07)}
+#notes .note>div{position:static;flex:1 1 0;width:auto;min-width:0;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;box-shadow:none;overflow:visible;overflow-wrap:anywhere}
+#notes .note>button{display:block;flex:none}
 .say.soft{color:var(--text);border-color:var(--border2);background:var(--surface2)}
 #air{display:flex;flex-wrap:wrap;align-items:center;gap:4px 28px;min-height:84px;padding:12px 18px;border-radius:5px;border:1px solid var(--border2);background:var(--bg)}
 #air.out{border-color:#a02a3a;background:rgba(200,20,20,.22)}
@@ -11217,7 +11223,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone body{min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .phone header{flex:none;flex-wrap:wrap;gap:4px 16px}.phone header .up{display:block;margin-left:auto}.phone #logout{display:none}
 .phone main{flex:1 1 0;width:100%;max-width:none;display:flex;flex-direction:column;padding:10px 8px 0;overflow:hidden}
-.phone #next{flex:none;margin-bottom:10px;white-space:pre-line;max-height:40%;overflow:auto}
+.phone #app>.note{flex:none;margin-bottom:10px;max-height:40%;overflow:auto}
+.phone #next{margin:0;white-space:pre-line}
 .phone nav{order:1;flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:8px -8px 0;padding:4px 6px 8px;border-top:1px solid var(--border2)}
 .phone nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;padding:0 4px;font-size:13px;letter-spacing:.08em;color:var(--muted);background:transparent}
 .phone nav button[aria-selected=true]{color:var(--blue);background:rgba(34,212,255,.12);box-shadow:0 0 10px rgba(34,212,255,.35)}
@@ -11225,12 +11232,12 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone.typing nav,.phone #path,.phone #tstart,.phone #keyhint,.phone #tsave,.phone #hbad,.phone #hhint,.phone #callcard{display:none}
 .phone .panel{flex:1 1 0;gap:10px;padding:0;border:0;background:none;overflow:auto;overscroll-behavior:contain}
 .phone .panel>*{flex-shrink:0}
-.phone #pend{order:1}
 .phone #air{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 0;align-items:start}
 .phone #air>div:first-child{grid-area:1/1/2/3}.phone #airtime{grid-area:1/3}.phone #airwhat{grid-area:2/1/3/4}
 .phone #airname{min-height:1.45em}
-.phone #picks{flex:1 0 auto;display:flex}
-.phone #picks>.card{flex:1 1 0}
+.phone #picks{flex:1 0 auto;gap:10px}
+.phone #picks>.card{flex:1 0 auto}
+.phone #notes{flex:none;gap:10px}
 .phone #p-gateway [data-pwr]{order:2}.phone #p-gateway [data-pwr] .body{padding:10px}.phone #p-gateway [data-pwr] .hint{display:none}
 .phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
 .phone #tform.mods{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
@@ -11243,7 +11250,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone body:has(#p-edit:not([hidden]) #savebar.dirty) #toast{bottom:calc(var(--bar,70px) + 80px)}
 @media (orientation:landscape) and (min-width:600px){
   .phone #p-gateway{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:max-content 1fr max-content;align-items:start}
-  .phone #picks{grid-area:1/2/4/3;align-self:stretch}.phone #pend{grid-area:2/1}.phone #p-gateway [data-pwr]{grid-area:3/1}
+  .phone #picks{grid-area:1/2/4/3;align-self:stretch}.phone #p-gateway [data-pwr]{grid-area:3/1}
 }
 @media (orientation:landscape) and (min-width:600px) and (max-height:520px){
   .phone #picks h2{display:none}
@@ -11257,17 +11264,17 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="up"><div id="up"></div><div>v__VERSION__</div></div><button class="btn" type="button" id="logout">Log out</button></header>
 <div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">DMR_1701_Gateway</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit" id="login-btn">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div><div class="lg-note">__TLS_NOTE__</div></div><div class="lg-license">DMR_1701_Gateway · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
 <main id="app" hidden>
-<div id="next" role="status" hidden></div>
+<div class="note" id="nextnote" hidden><div id="next" role="status" hidden></div><button class="btn small" type="button">OK</button></div>
 <nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b><small id="airname"></small></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
-<div class="say" id="pend" role="status" hidden></div>
 <div id="picks">
 <section class="card col" style="gap:0"><h2>Favorites</h2>
 <form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><select id="tmod" aria-label="Module" hidden></select><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
 <div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 <p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></form>
 <div id="favs"></div></section>
+<div id="notes" hidden><div class="note" id="pendnote" hidden><div class="say" id="pend" role="status" hidden></div><button class="btn small" type="button">OK</button></div></div>
 </div>
 <section id="path" aria-label="Signal path"></section>
 <section class="card" data-pwr></section>
@@ -11385,7 +11392,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" data-pwr></section>
 </div>
 </main>
-<div id="toast" role="status" hidden></div>
+<div class="note" id="toastnote" hidden><div id="toast" role="status" hidden></div><button class="btn small" type="button">OK</button></div>
 <div id="uf-overlay" role="dialog" aria-modal="true" aria-labelledby="uf-title" hidden><div id="uf-box" tabindex="-1"><div id="uf-hdr"><h2 id="uf-title"></h2><div id="uf-hdr-right">
 <div class="find-bar"><input class="find-inp" id="uf-find-inp" type="text" placeholder="Find" aria-label="Find in this file" spellcheck="false" autocomplete="off" autocapitalize="none"><span class="find-count" id="uf-find-count" role="status"></span><button class="btn small" type="button" id="uf-find-prev" aria-label="Previous match" disabled>Prev</button><button class="btn small" type="button" id="uf-find-next" aria-label="Next match" disabled>Next</button></div>
 <button class="btn small green" type="button" id="uf-save" disabled>Save</button><button class="btn small" type="button" id="uf-copy">Copy</button><button class="btn small" type="button" id="uf-close">Close</button></div></div>
@@ -11493,8 +11500,25 @@ function pasteCmd(cmd) {
   if (c.indexOf('sudo ') === 0 && !/[;&|!<>(){}#\n]/.test(c)) return c;
   return 'sudo sh -c ' + "'" + c.split("'").join("'" + '"' + "'" + '"' + "'") + "'";
 }
-function liftToast(){const t=$("toast"),go=$("tstart").getBoundingClientRect();t.style.bottom="";const at=t.getBoundingClientRect();if(at.height&&go.height&&go.top<at.bottom&&go.bottom>at.top)t.style.bottom=innerHeight-go.top+8+"px";}
-function toast(text,bad){const t=$("toast");t.textContent=say(text);t.className=bad?"bad":"";t.hidden=false;liftToast();clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},bad?9000:5000);}
+const gone={next:"",pend:"",fail:""};
+function seen(n,on){n.hidden=!on;n.parentNode.hidden=!on;$("notes").hidden=![...$("notes").children].some((x)=>!x.hidden);}
+function tell(n,text,key){
+  if(tab==="gateway"&&gone[key]!==text)gone[key]="";
+  if(n.textContent!==text)n.textContent=text;
+  n.dataset.key=key;seen(n,!!text&&!(tab==="gateway"&&gone[key]));
+}
+function seat(){
+  if(tab==="gateway"){$("notes").prepend($("toastnote"),$("nextnote"));seen($("next"),false);}
+  else{document.querySelector("nav").before($("nextnote"));$("app").after($("toastnote"));}
+}
+function dismiss(e){
+  const note=e.currentTarget,n=note.firstElementChild;
+  if(tab!=="gateway"||e.target.tagName!=="BUTTON"&&String(getSelection()))return;
+  if(n.id==="toast")clearTimeout(toastTimer);else gone[n.dataset.key]=n.textContent;
+  const held=note.contains(document.activeElement);seen(n,false);
+  if(held)(document.querySelector("#notes .note:not([hidden])>button")||$("tab-gateway")).focus({preventScroll:true});
+}
+function toast(text,bad){const t=$("toast");t.textContent=say(text);t.className=bad?"bad":"";seen(t,true);if(tab==="gateway")setTimeout(()=>t.parentNode.scrollIntoView({block:"nearest"}),0);clearTimeout(toastTimer);toastTimer=setTimeout(()=>seen(t,false),bad?9000:5000);}
 async function api(path,body){
   const raw=body instanceof Blob,opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":raw?"application/octet-stream":"application/json","X-Requested-With":"XMLHttpRequest"},body:raw?body:JSON.stringify(body)};
   let r,d;
@@ -11954,7 +11978,7 @@ function drawPath(s){
   else if(phone&&t.pending){text=placeText(t)+" is picked. "+(t.keyed&&t.keyed.on!=="TG 9"?"Your handheld was last on "+t.keyed.on+". Change it to TG 9, then press Start or key up once.":"Press Start, or key up once on TG 9, to start it.");soft=false;}
   else if(t.silent)text="Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.";
   else if(t.dial)text="The handheld last keyed "+placeText(t.dial)+"."+(picked?" Go back to TG 9 for "+placeText(t)+".":"");
-  p.textContent=say(text);p.hidden=!text;p.className=soft?"say soft":"say";
+  p.className=soft?"say soft":"say";tell(p,say(text),"pend");
 }
 let favShown=["",""];
 const listTells=CSS.supports("selector(:open)");
@@ -12029,7 +12053,6 @@ async function startPick(){
 function drawGate(s){
   drawStart(s);drawAir(s);drawPath(s);drawFavs(s);drawCalls(s);drawNets(s);
   $("txoff").textContent=s.host.on?"Transmit off":"Transmit on";$("txoff").className="btn "+(s.host.on?"amber":"green");
-  liftToast();
 }
 function trouble(s){
   if(tab==="heard")return heardNets.filter((n)=>n.tone==="bad").map((n)=>n.name+": "+n.text).join("\n");
@@ -12040,7 +12063,7 @@ function drawStatus(s){
   status=s;skew=s.time-Date.now()/1000;
   $("who").textContent=s.call?s.call+(s.id?" · "+s.id.slice(0,7)+"-"+s.id.slice(7):""):"";
   $("up").textContent="Up "+span(s.up);
-  const next=s.onpath&&!phone&&tab==="gateway"?"":say(s.next)||(phone?trouble(s):"");$("next").textContent=next;$("next").hidden=!next;
+  const next=s.onpath&&!phone&&tab==="gateway"?"":say(s.next)||(phone?trouble(s):"");gone.fail="";tell($("next"),next,"next");
   const rows=[["State",s.host.text,s.host.tone]];
   if(s.host.note)rows.push(["Last message",s.host.note,"bad"]);
   rows.push(["Connection",s.radio?"USB serial, "+s.radio.dev:"Not plugged in",s.radio?"":"bad"]);
@@ -12235,12 +12258,12 @@ async function tick(){
   if($("app").hidden)return;
   if(!document.hidden){
     try{const d=await api("/api/status");if(d.version!=="__VERSION__"&&["gateway","heard","system"].includes(tab)&&!unsaved()&&!ufName&&!$("ask").open){location.hash=tab;location.reload();return;}drawStatus(d);if(d.lists!==saved.lists&&!busy&&!(tab==="edit"&&(netOpen||$("nets").contains(document.activeElement))))await reload();if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
-    catch(e){if($("app").hidden)return;$("next").textContent=e.message+" Trying again.";$("next").hidden=false;}
+    catch(e){if($("app").hidden)return;tell($("next"),e.message+" Trying again.","fail");}
   }
   clearTimeout(timer);timer=setTimeout(tick,tab==="system"?(upBusy?1500:5000):tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
 const TABS=phone?["gateway","heard","edit"]:["gateway","heard","system","edit"];
-function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
+function show(name){tab=name;seat();for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 if(phone){
   document.documentElement.classList.add("phone");
@@ -12259,6 +12282,7 @@ if(phone){
   };
 }
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
+seat();for(const n of["nextnote","pendnote","toastnote"])$(n).addEventListener("click",dismiss);
 $("tnum").addEventListener("input",()=>{$("tnum").value=typedNum($("tnum").value,$("tnet").value);});
 tmodLook=modules($("tnum"),$("tmod"),()=>{});
 const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;
