@@ -1318,7 +1318,7 @@ def link_crc(data):
     return bytes((value & 0xFF, value >> 8))
 
 
-BUILT = "proto=1\nview=10\ngit=0123456789abcdef0123\ngit_time=1766966400\nrelease=v1.9.0\nsource=official\nboard=dm1701\nfeatures=DEBUGLINK,HOSTLINK,USB\nuptime_ms=7200000\npreset=full\noff=\n"
+FIRMWARE = "proto=1\nview=10\ngit=0123456789abcdef0123\ngit_time=1766966400\nrelease=v1.9.0\nsource=official\nboard=dm1701\nfeatures=DEBUGLINK,HOSTLINK,USB\nuptime_ms=7200000\npreset=full\noff=\n"
 VIEWS = {5: "section=hotspot\nhostlink=idle\nhostlink.left=closed\nhs.starts=4\n",
          7: "section=features\nbattery=low\nbattery_pct=18\nbattery_mv=7300\ncharging=1\n",
          21: "section=crash\ncrash.built=1\ncrash.valid=1\ncrash.kind=5\ncrash.uptime_ms=5400000\ncrash.build=aabbccddeeff0011\n",
@@ -1326,7 +1326,7 @@ VIEWS = {5: "section=hotspot\nhostlink=idle\nhostlink.left=closed\nhs.starts=4\n
 
 
 class UsbRadio(threading.Thread):
-    def __init__(self, version=BUILT, views=None, log=("7000000 hotspot closed\n", "7100000 key up\n"), lost=3, noise=b"", answers=True):
+    def __init__(self, version=FIRMWARE, views=None, log=("7000000 hotspot closed\n", "7100000 key up\n"), lost=3, noise=b"", answers=True):
         super().__init__(daemon=True)
         self.fd, self.port_fd = os.openpty()
         self.port = os.ttyname(self.port_fd)
@@ -6557,7 +6557,7 @@ class Page(Web):
         self.m._gh_fetch_impl = lambda url, _limit, head=None: HOST_LIST
         self.m.REPORT_PATH = self.path("report.json")
         views = {str(section): text for section, text in VIEWS.items()}
-        full = json.dumps({"mono": time.monotonic(), "version": BUILT, "views": views, "log": []})
+        full = json.dumps({"mono": time.monotonic(), "version": FIRMWARE, "views": views, "log": []})
         out = self.browse(REPORT_JS, full=full, path=self.m.REPORT_PATH, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual(out["errors"], [])
         self.assertEqual((out["none"][0], out["none"][1]), ([], "The hotspot connection doesn't report battery or temperature. Check those on the radio."))
