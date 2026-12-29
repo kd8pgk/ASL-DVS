@@ -4212,7 +4212,9 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.words[i] = await page.evaluate(() => [document.querySelector("#next").textContent, document.querySelector("#pend").textContent]);
   };
   out.words = [];
-  await Promise.all([plain(), phone(), size(390, 844), size(360, 640), size(320, 480), size(844, 390), size(1024, 700), size(320, 480, input.states[5]), size(844, 390, input.states[5]), size(667, 375, input.states[3]), ...input.states.map(words)]);
+  const sizes = [[390, 844], [360, 640], [320, 480], [844, 390], [1024, 700], [320, 480, input.states[5]], [844, 390, input.states[5]], [667, 375, input.states[3]]];
+  const jobs = [plain, phone, ...sizes.map((x) => () => size(...x)), ...input.states.map((state, i) => () => words(state, i))];
+  await Promise.all(Array.from({ length: 4 }, async () => { while (jobs.length) await jobs.shift()(); }));
   console.log(JSON.stringify(out));
   await browser.close();
 })();
