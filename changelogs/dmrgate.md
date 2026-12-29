@@ -1,6 +1,38 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_19_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_20_0_20261229.py`. Newest entries first.
+
+## 0.20.0 (2026-12-29)
+
+**DMR2M17: M17 rooms on your DMR handheld.**
+
+- **DMR2M17** is the last card on the Edit tab, off until you press Turn on. Its two programs, M17Gateway and DMR2M17,
+  are built when you press Update on the Install card.
+- **A room is a reflector and a module,** such as M17-USA and Mod-C. Search the reflector, press it, and pick the module
+  in its dropdown menu. The Gateway tab has the same menu beside the box you type in.
+- **ECHO** plays back what you say. It runs on this Pi and needs no room, so try it first.
+- **There is no "All Modules".** A hotspot asks an M17 reflector for one module, and @ALL is not one of them. It is only
+  the address a call carries inside the module you are in.
+- The room list names the reflectors, not their modules. A module that a reflector does not have shows as "The reflector
+  turned this Pi away".
+- **An ending for your M17 call sign** (Hotspot settings, while DMR2M17 is on): two letters, for example N0CALL-AB.
+  The rooms then see it on this gateway and on your voice. It tells it apart from your other node. A call sign and its ending have
+  9 characters in M17, so it needs a call sign of up to 6.
+- **It uses prefix 15.** Each room has a number that never changes: M17-USA C is 15700770 on the handheld, and 15000000
+  leaves the room. The card tells the number of your first favorite. While DMR2M17 is off, a DMR network can use prefix 15.
+- **Your voice in the rooms** can be 3, 6 or 9 dB louder, as in the P25 and NXDN rooms.
+- **Both programs are changed before they are built.** DMR2M17 as published runs on some kinds of Pi only, reaches one
+  room, and can spoil the call after one that broke off. M17Gateway as published does not go back to the room you just
+  left, and keeps a room's old address after it moved.
+- The voice from the handheld goes to M17 without being turned into sound, with the same part of the OP25 project as
+  DMR2P25. The voice from M17 is turned into sound and coded again.
+- DMR2YSF, DMR2NXDN, DMR2P25 and DMR2M17 are always the last four networks, in that order.
+- The System tab has an M17 log with Copy, and the two services. Reset and Remove cover M17 as well.
+- **Correction to the Credits card and to 0.18.0.** It said that DMR2P25 as built on your Pi is under the GNU GPL
+  version 3. Four of its files are under version 2 only, and that does not go together with version 3 in a program that is
+  passed on. So DMR2P25 and DMR2M17 are built on your Pi, for use there, and neither is given out as a finished program.
+
+Not tried yet: a real M17 room, a Pi, and a real handheld. The tests ran the real programs against a stand-in for a reflector.
 
 ## 0.19.0 (2026-12-28)
 
@@ -24,8 +56,8 @@ Current file: `dmrgate_v0_19_0_20261228.py`. Newest entries first.
   are built when you press Update on the Install card.
 - **It uses prefix 1.** Room 22022 is 1022022 on the handheld, and 1000000 leaves the room.
 - **The voice goes from one mode to the other directly.** DMR2P25 as published turns the voice into sound and codes
-  it again; here the parts of the voice are carried across. That part comes from the OP25 project, so DMR2P25 as built
-  on your Pi is under the GNU GPL version 3. The Credits card names everyone.
+  it again; here the parts of the voice are carried across. That part comes from the OP25 project, so DMR2P25 is
+  built on your Pi, for use there. The Credits card names everyone. (Corrected in 0.20.0.)
 - **DMR2P25 is changed before it is built,** in the same places as DMR2NXDN: a caller without a DMR ID no longer
   shows with somebody else's, and it is signed in again within seconds when it is restarted alone.
 - **Your voice in the rooms** (on the DMR2NXDN and DMR2P25 cards while they are on): as it comes, or 3, 6 or 9 dB
