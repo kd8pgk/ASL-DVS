@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.22.0"
+VERSION = "0.22.1"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -2823,6 +2823,23 @@ def bridges_last(nets):
     return sorted(nets, key=lambda net: BRIDGES.index(bridge_of(net)) if bridge_of(net) else -1)
 
 
+def net_prefix(net, old, others, mates, asked, saved):
+    stays = old is not None and server_of(old) == server_of(net)
+    free = free_prefix(others, net)
+    if not mates and free is None and not stays and not saved:
+        raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %s." % _spell(["%d is kept for %s" % row for row in kept_prefixes(others).items()]))
+    prefix = mates[0]["prefix"] if mates and not stays else _choice(asked, PREFIXES, "the prefix")
+    same = next((n for n in others if n["prefix"] == prefix and n not in mates and not bridge_of(n)), None)
+    fits = any(prefix_fits(n, prefix, others) for n in [net] + mates) or saved or (free is None and stays)
+    if (same or not fits) and old and prefix == old["prefix"] and free is not None:
+        prefix, same, fits = free, None, True
+    if not fits:
+        raise SettingsError("Prefix %d is kept for %s. Pick another one." % (prefix, kept_prefixes(others)[prefix]))
+    if same:
+        raise SettingsError("%s already uses %s. Each server needs its own." % (same["name"], "prefix %d" % prefix if prefix else "no prefix"))
+    return prefix
+
+
 def put_net(nets, raw, was="", saved=False):
     if not isinstance(raw, dict):
         raise SettingsError("Type the network's name and address.")
@@ -2852,19 +2869,7 @@ def put_net(nets, raw, was="", saved=False):
     mates = [n for n in others if server_of(n) == server_of(net)]
     if old is None and len([n for n in nets if not bridge_of(n)]) >= NET_MAX:
         raise SettingsError("The list holds %d networks." % NET_MAX)
-    stays = old is not None and server_of(old) == server_of(net)
-    free = free_prefix(others, net)
-    if not mates and free is None and not stays and not saved:
-        raise SettingsError("Every prefix is in use, so there is no room for one more server. Prefix %s." % _spell(["%d is kept for %s" % row for row in kept_prefixes(others).items()]))
-    prefix = mates[0]["prefix"] if mates and not stays else _choice(raw.get("prefix", 0), PREFIXES, "the prefix")
-    same = next((n for n in others if n["prefix"] == prefix and n not in mates and not bridge_of(n)), None)
-    fits = any(prefix_fits(n, prefix, others) for n in [net] + mates) or saved or (free is None and stays)
-    if (same or not fits) and old and prefix == old["prefix"] and free is not None:
-        prefix, same, fits = free, None, True
-    if not fits:
-        raise SettingsError("Prefix %d is kept for %s. Pick another one." % (prefix, kept_prefixes(others)[prefix]))
-    if same:
-        raise SettingsError("%s already uses %s. Each server needs its own." % (same["name"], "prefix %d" % prefix if prefix else "no prefix"))
+    prefix = net_prefix(net, old, others, mates, raw.get("prefix", 0), saved)
     net.update(password=word, prefix=prefix, on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
     nets = [net if n is old else dict(n, prefix=prefix) if n in mates else n for n in nets] + ([] if old else [net])
     return bridges_last(nets)
@@ -3054,18 +3059,29 @@ def used_nets(settings):
     return [net for net in settings["nets"] if net["on"] and net["password"] and (not bridge_of(net) or bridge_ready(bridge_of(net)))]
 
 
-def net_links(settings):
-    first = (open_net(settings), tune_now(settings)["net"])
-    return [(next((net for name in first for net in group if net["name"] == name), group[0]), [net["name"] for net in group])
-            for group in by_server(used_nets(settings))]
+Look = collections.namedtuple("Look", "settings nets tune open silent links main")
+
+
+def look(settings):
+    nets = used_nets(settings)
+    tune = settings["tunes"][-1] if settings["tunes"] and find_net(nets, settings["tunes"][-1]["net"]) else {"net": "", "tg": "", "at": 0}
+    first = find_net(nets, settings["open"]) or find_net(nets, tune["net"]) or {"name": ""}
+    links = [(next((net for name in (first["name"], tune["net"]) for net in group if net["name"] == name), group[0]), [net["name"] for net in group])
+             for group in by_server(nets)]
+    return Look(settings, nets, tune, first["name"], tune["tg"] == OFF_TG and not settings["open"], links,
+                next((net["name"] for net, _names in links if not net["prefix"]), ""))
+
+
+def tune_now(settings):
+    return look(settings).tune
+
+
+def open_net(settings):
+    return look(settings).open
 
 
 def link_tags(links):
     return net_tags([{"name": names[0]} for _net, names in links])
-
-
-def main_net(settings):
-    return next((net["name"] for net, _names in net_links(settings) if not net["prefix"]), "")
 
 
 SIGNED_IN = ("ok", "warn")
@@ -3101,42 +3117,43 @@ def send_off(settings, net):
     log_event("Disconnect sent to %s" % net["name"])
 
 
-def held_nets(settings, calls):
+def held_nets(use, calls):
     used = dict(KEYS)
     for call in calls:
-        on = place(settings, call["to"], call["at"])
+        on = place(use, call["to"], call["at"])
         if call["way"] == "in" and call["to"] and on["tg"] != OFF_TG:
             used[on["net"]] = max(used.get(on["net"], 0), call["at"])
     out = []
-    for net, names in net_links(settings):
+    for net, names in use.links:
         off = max(OFFS.get(name, 0) for name in names)
-        if max(used.get(name, 0) for name in names) > off or (not off and open_net(settings) in names and not silent(settings)):
+        if max(used.get(name, 0) for name in names) > off or (not off and use.open in names and not use.silent):
             out.append((net, names))
     return out
 
 
 def signed_in(settings, name):
     seen = WATCH.refresh(settings["radio"]["limit"])
-    return next((row["state"] for row in net_states(settings, units_state(), seen) if row["name"] == name), "") in SIGNED_IN
+    return next((row["state"] for row in net_states(look(settings), units_state(), seen) if row["name"] == name), "") in SIGNED_IN
 
 
-def slot_held(settings, net, seen):
+def slot_held(use, net, seen):
     calls = [call for call in seen["calls"] if call["to"]]
     if seen["now"] or not calls:
         return 0
     last = calls[-1]
     end = last["at"] + last["secs"]
-    if end < seen["net_since"] or any({net, place(settings, last["to"], last["at"])["net"]} <= set(names) for _net, names in net_links(settings)):
+    if end < seen["net_since"] or any({net, place(use, last["to"], last["at"])["net"]} <= set(names) for _net, names in use.links):
         return 0
     return max(0, end + (RF_HOLD if last["way"] == "in" else NET_HOLD) - time.time())
 
 
 def leave_net(settings, target):
-    held = [(net, names) for net, names in held_nets(settings, WATCH.refresh(settings["radio"]["limit"])["calls"]) if target not in names]
-    now = [net for net, names in held if open_net(settings) in names]
+    use = look(settings)
+    held = [(net, names) for net, names in held_nets(use, WATCH.refresh(settings["radio"]["limit"])["calls"]) if target not in names]
+    now = [net for net, names in held if use.open in names]
     for net in now:
         if signed_in(settings, net["name"]):
-            time.sleep(slot_held(settings, net["name"], WATCH.refresh(settings["radio"]["limit"])))
+            time.sleep(slot_held(use, net["name"], WATCH.refresh(settings["radio"]["limit"])))
             send_off(settings, net)
             time.sleep(0.4)
     return [net for net, _names in held if net not in now]
@@ -3153,42 +3170,41 @@ def leave_rest(nets):
             time.sleep(RF_HOLD)
 
 
-def held_off(settings, pick, now):
+def held_off(use, pick, now):
     if not now or now["way"] == "in":
         return bool(now)
-    on = place(settings, now["to"], now["at"])
+    on = place(use, now["to"], now["at"])
     return pick["tg"] != OFF_TG and (on["net"], on["tg"]) == (pick["net"], pick["tg"])
 
 
 def key_pick(pick):
-    settings, net = settings_now(), pick["net"]
-    limit = settings["radio"]["limit"]
-    if open_net(settings) != net or keyed_net(settings, WATCH.refresh(limit)["calls"]) not in ("", net):
+    use, net = look(settings_now()), pick["net"]
+    limit = use.settings["radio"]["limit"]
+    if use.open != net or keyed_net(use, WATCH.refresh(limit)["calls"]) not in ("", net):
         code, said = tune({"net": net, "tg": pick["tg"]})
         if code != 200:
             return code, said
         time.sleep(1)
     end = time.time() + KEY_WAIT
     while True:
-        settings, seen = settings_now(), WATCH.refresh(limit)
-        now = tune_now(settings)
-        if (now["net"], now["tg"]) != (net, pick["tg"]):
+        use, seen = look(settings_now()), WATCH.refresh(limit)
+        if (use.tune["net"], use.tune["tg"]) != (net, pick["tg"]):
             return 409, "The pick changed, so nothing was sent. Press Start again."
-        state = next(row for row in net_states(settings, units_state(), seen) if row["name"] == net)
-        held = slot_held(settings, net, seen)
+        state = next(row for row in net_states(use, units_state(), seen) if row["name"] == net)
+        held = slot_held(use, net, seen)
         if state["state"] in SIGNED_IN and not held:
             break
         if time.time() > end:
             return 409, "Nothing was sent: " + ("another network was in use until just now. Press Start again." if held else "%s is not signed in yet. Try again when its dot is green." % net)
         WATCH.hurry()
         time.sleep(min(held, 1) or 1)
-    if held_off(settings, pick, seen["now"]):
+    if held_off(use, pick, seen["now"]):
         return 409, "Someone is talking. Press Start again when they stop."
     try:
         if pick["tg"] != OFF_TG and not pick["tg"].endswith("#"):
-            send_off(settings, find_net(settings["nets"], net))
+            send_off(use.settings, find_net(use.settings["nets"], net))
             time.sleep(0.4)
-        key_up(settings)
+        key_up(use.settings)
     except OSError as exc:
         log_event("Start: the key-up could not be sent: %s" % exc, "err")
         return 500, "The key-up could not be sent: %s" % exc
@@ -3229,11 +3245,12 @@ def tune_cycle(body):
         return 409, "A start is already on its way."
     try:
         settings, rest = settings_now(), []
-        off = body.get("off") is True
-        target = {"net": tune_now(settings)["net"], "tg": OFF_TG} if off else {"net": body.get("net"), "tg": pick_num(find_net(settings["nets"], body.get("net")), body.get("tg"))}
-        if find_net(used_nets(settings), target["net"]) and no_key(target) is None:
+        use, off = look(settings), body.get("off") is True
+        target = {"net": use.tune["net"], "tg": OFF_TG} if off else {"net": body.get("net"), "tg": pick_num(find_net(settings["nets"], body.get("net")), body.get("tg"))}
+        net = find_net(use.nets, target["net"])
+        if net and no_key(target) is None:
             try:
-                rest = leave_net(settings, find_net(used_nets(settings), target["net"])["name"])
+                rest = leave_net(settings, net["name"])
             except OSError as exc:
                 log_event("The disconnect could not be sent: %s" % exc, "err")
         code, said = tune(body)
@@ -3242,27 +3259,11 @@ def tune_cycle(body):
             return code, said
         leave_rest(rest)
         settings, now = settings_now(), WATCH.refresh(settings["radio"]["limit"])["now"]
-        if now and now["way"] == "out" and held_off(settings, pick, now):
+        if now and now["way"] == "out" and held_off(look(settings), pick, now):
             return 200, "%s on %s is connected. Someone is talking on it now." % (pick_text(pick["tg"], pick["net"]), pick["net"])
         return key_pick(pick)
     finally:
         KEY_LOCK.release()
-
-
-def tune_now(settings):
-    if settings["tunes"] and find_net(used_nets(settings), settings["tunes"][-1]["net"]):
-        return settings["tunes"][-1]
-    return {"net": "", "tg": "", "at": 0}
-
-
-def silent(settings):
-    return tune_now(settings)["tg"] == OFF_TG and not settings["open"]
-
-
-def open_net(settings):
-    nets = used_nets(settings)
-    net = find_net(nets, settings["open"]) or find_net(nets, tune_now(settings)["net"])
-    return net["name"] if net else ""
 
 
 def net_tags(nets):
@@ -3320,6 +3321,9 @@ def freq_hz(settings):
 INI_HEAD = "# Written by DMR_1701_Gateway from its settings page. Changes here are replaced.\n"
 
 
+LOG_SHOWN = ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)])
+
+
 def host_sections(settings, port):
     r = settings["radio"]
     hz = freq_hz(settings)
@@ -3329,7 +3333,7 @@ def host_sections(settings, port):
     return [
         ("General", [("Callsign", r["call"]), ("Id", hotspot_id(settings)), ("Timeout", r["limit"]), ("Duplex", 0),
                      ("RFModeHang", 10), ("NetModeHang", 3), ("Daemon", 0)]),
-        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        LOG_SHOWN,
         ("MQTT", [("Host", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", "mmdvm")]),
         ("CW Id", [("Enable", 1 if r["cwid"] else 0), ("Time", r["cwid"] or 10), ("Callsign", r["call"])]),
         ("Modem", [("Protocol", "uart"), ("UARTPort", port), ("UARTSpeed", 115200), ("RXFrequency", hz),
@@ -3356,12 +3360,12 @@ def net_rules(net, names, tune, quiet):
 
 
 def net_sections(settings):
-    out = []
-    links = net_links(settings)
-    in_use = open_net(settings)
-    for n, ((net, names), tag) in enumerate(zip(links, link_tags(links)), 1):
+    out, use = [], look(settings)
+    for n, ((net, names), tag) in enumerate(zip(use.links, link_tags(use.links)), 1):
         host, _, port = net["address"].rpartition(":")
-        out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + ([("Local", bridge_of(net).back)] if bridge_of(net) else []) + net_rules(net, names, tune_now(settings), silent(settings) or in_use not in ["", *names]) +
+        local = [("Local", bridge_of(net).back)] if bridge_of(net) else []
+        rules = net_rules(net, names, use.tune, use.silent or use.open not in ["", *names])
+        out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + local + rules +
                     [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)]))
     return out
 
@@ -3373,7 +3377,7 @@ def gateway_sections(settings):
         ("General", [("Id", hotspot_id(settings)), ("Timeout", 10), ("RFTimeout", RF_TIMEOUT), ("NetTimeout", NET_TIMEOUT),
                      ("RptAddress", "127.0.0.1"), ("RptPort", HOST_UDP), ("LocalAddress", "127.0.0.1"),
                      ("LocalPort", GATE_UDP), ("RuleTrace", 0), ("Daemon", 0), ("Debug", 0)]),
-        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        LOG_SHOWN,
         ("Voice", [("Enabled", 0)]),
         ("Info", [("Callsign", r["call"]), ("TXFrequency", hz), ("RXFrequency", hz), ("Power", 1), ("ColorCode", r["cc"]),
                   ("Duplex", 0), ("Slot1", 0), ("Slot2", 1), ("Latitude", "0.0"), ("Longitude", "0.0"), ("Height", 0),
@@ -3404,13 +3408,27 @@ def program_mqtt(name):
     return ("MQTT", [("Address", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", name)])
 
 
+def log_part(name):
+    return ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", name)])
+
+
+def id_part(head, key, path):
+    return (head, [(key, path), ("Time", 24)])
+
+
+def dmr_part(settings, bridge, *more):
+    level = settings["levels"].get(bridge.name)
+    return ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", bridge.back), ("LocalAddress", "127.0.0.1"),
+                            ("LocalPort", bridge.udp), *more, ("Debug", 0)] + ([(bridge.level, level)] if level else []))
+
+
 def ysf_sections(settings):
     r = settings["radio"]
     return [
         ("General", [("Callsign", r["call"]), ("Suffix", "ND"), ("Id", hotspot_id(settings)), ("RptAddress", "127.0.0.1"), ("RptPort", YSF.link),
                      ("LocalAddress", "127.0.0.1"), ("LocalPort", YSF.gate), ("WiresXCommandPassthrough", 0), ("Debug", 0), ("Daemon", 0)]),
         program_info(settings),
-        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        LOG_SHOWN,
         ("APRS", [("Enable", 0)]),
         program_mqtt("ysf-gateway"),
         ("Network", [("InactivityTimeout", 0), ("Revert", 0), ("Debug", 0)]),
@@ -3422,20 +3440,13 @@ def ysf_sections(settings):
 
 
 def ysf_link_sections(settings):
-    r = settings["radio"]
     return [
-        ("YSF Network", [("Callsign", r["call"]), ("GatewayAddress", "127.0.0.1"), ("GatewayPort", YSF.gate), ("LocalAddress", "127.0.0.1"),
+        ("YSF Network", [("Callsign", settings["radio"]["call"]), ("GatewayAddress", "127.0.0.1"), ("GatewayPort", YSF.gate), ("LocalAddress", "127.0.0.1"),
                          ("LocalPort", YSF.link), ("DT1", "1,34,97,95,43,3,17,0,0,0"), ("DT2", "0,0,0,0,108,32,28,32,3,8"), ("Daemon", 0), ("Debug", 0)]),
-        ("DMR Network", [("Id", r["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", YSF.back), ("LocalAddress", "127.0.0.1"),
-                         ("LocalPort", YSF.udp), ("DefaultDstTG", 9), ("TGUnlink", OFF_TG), ("Debug", 0)]),
-        ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
-        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2YSF")]),
+        dmr_part(settings, YSF, ("DefaultDstTG", 9), ("TGUnlink", OFF_TG)),
+        id_part("DMR Id Lookup", "File", link_ids(settings)),
+        log_part("DMR2YSF"),
     ]
-
-
-def voice_level(settings, bridge):
-    level = settings["levels"][bridge.name]
-    return [(bridge.level, level)] if level else []
 
 
 def nxdn_sections(settings):
@@ -3445,8 +3456,8 @@ def nxdn_sections(settings):
         program_info(settings),
         ("Voice", [("Enabled", 0)]),
         ("APRS", [("Enable", 0)]),
-        ("Id Lookup", [("Name", nx_ids(settings)), ("Time", 24)]),
-        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        id_part("Id Lookup", "Name", nx_ids(settings)),
+        LOG_SHOWN,
         program_mqtt("nxdn-gateway"),
         ("Network", [("Port", NXDN.out), ("HostsFile1", NXDN.run), ("HostsFile2", "/dev/null"), ("ReloadTime", 0), ("ParrotPort", 0), ("NXDN2DMRPort", 0),
                      ("RFHangTime", 0), ("NetHangTime", 0), ("Debug", 0)]),
@@ -3459,11 +3470,10 @@ def nxdn_link_sections(settings):
     return [
         ("NXDN Network", [("GatewayAddress", "127.0.0.1"), ("GatewayPort", NXDN.gate), ("LocalAddress", "127.0.0.1"), ("LocalPort", NXDN.link),
                           ("DefaultID", settings["radio"]["nxid"] or NX_LAST), ("Daemon", 0)]),
-        ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.back), ("LocalAddress", "127.0.0.1"),
-                         ("LocalPort", NXDN.udp), ("Debug", 0)] + voice_level(settings, NXDN)),
-        ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
-        ("NXDN Id Lookup", [("File", nx_ids(settings)), ("Time", 24)]),
-        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2NXDN")]),
+        dmr_part(settings, NXDN),
+        id_part("DMR Id Lookup", "File", link_ids(settings)),
+        id_part("NXDN Id Lookup", "File", nx_ids(settings)),
+        log_part("DMR2NXDN"),
     ]
 
 
@@ -3473,8 +3483,8 @@ def p25_sections(settings):
         program_info(settings),
         ("Voice", [("Enabled", 0)]),
         ("APRS", [("Enable", 0)]),
-        ("Id Lookup", [("Name", OWN_ID_PATH), ("Time", 24)]),
-        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        id_part("Id Lookup", "Name", OWN_ID_PATH),
+        LOG_SHOWN,
         program_mqtt("p25-gateway"),
         ("Network", [("Port", P25.out), ("HostsFile1", P25.run), ("HostsFile2", "/dev/null"), ("ReloadTime", 0), ("ParrotPort", 0), ("P252DMRPort", 0),
                      ("RFHangTime", 0), ("NetHangTime", 0), ("Debug", 0)]),
@@ -3487,10 +3497,9 @@ def p25_link_sections(settings):
     return [
         ("P25 Network", [("Callsign", settings["radio"]["call"]), ("LocalAddress", "127.0.0.1"), ("LocalPort", P25.link), ("DstAddress", "127.0.0.1"),
                          ("DstPort", P25.gate), ("Debug", 0)]),
-        ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", P25.back), ("LocalAddress", "127.0.0.1"),
-                         ("LocalPort", P25.udp), ("Debug", 0)] + voice_level(settings, P25)),
-        ("DMR Id Lookup", [("File", OWN_ID_PATH), ("Time", 24)]),
-        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2P25")]),
+        dmr_part(settings, P25),
+        id_part("DMR Id Lookup", "File", OWN_ID_PATH),
+        log_part("DMR2P25"),
     ]
 
 
@@ -3500,7 +3509,7 @@ def m17_sections(settings):
         program_info(settings),
         ("Voice", [("Enabled", 0)]),
         ("APRS", [("Enable", 0)]),
-        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "M17Gateway")]),
+        log_part("M17Gateway"),
         ("Network", [("Port", M17.out), ("HostsFile1", M17.run), ("HostsFile2", "/dev/null"), ("ReloadTime", 0), ("HangTime", 0), ("Revert", 0), ("Debug", 0)]),
         ("Remote Commands", [("Enable", 0)]),
     ]
@@ -3510,10 +3519,9 @@ def m17_link_sections(settings):
     return [
         ("M17 Network", [("Callsign", room_name(settings["radio"], "m17end")), ("LocalAddress", "127.0.0.1"), ("LocalPort", M17.link), ("DstAddress", "127.0.0.1"),
                          ("DstPort", M17.gate), ("Daemon", 0), ("Debug", 0)]),
-        ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", M17.back), ("LocalAddress", "127.0.0.1"),
-                         ("LocalPort", M17.udp), ("Debug", 0)] + voice_level(settings, M17)),
-        ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
-        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2M17")]),
+        dmr_part(settings, M17),
+        id_part("DMR Id Lookup", "File", link_ids(settings)),
+        log_part("DMR2M17"),
     ]
 
 
@@ -3525,7 +3533,7 @@ def ini_page(name, settings, port=None):
         return [(head, head, rows) for head, rows in host_sections(settings, port or _last_port())]
     if name in BRIDGE_PAGES:
         return [(head, head, rows) for head, rows in BRIDGE_PAGES[name](settings)]
-    nets = iter(net_links(settings))
+    nets = iter(look(settings).links)
     return [(head, NET_HEAD + server_of(next(nets)[0]) if head.startswith(NET_HEAD) else head, rows) for head, rows in gateway_sections(settings)]
 
 
@@ -4077,8 +4085,9 @@ def keys_wanted(settings):
 
 
 def old_programs(job):
+    wanted = keys_wanted(settings_now())
     return [prog["name"] for key, prog in PROGRAMS.items()
-            if key in keys_wanted(settings_now()) and job["commits"].get(key) and job["commits"][key] != prog["commit"] + edits_id(prog) and os.path.isfile(program_path(key))]
+            if key in wanted and job["commits"].get(key) and job["commits"][key] != prog["commit"] + edits_id(prog) and os.path.isfile(program_path(key))]
 
 
 def programs_ready():
@@ -4217,10 +4226,10 @@ def job_progress(job):
 
 def job_steps(job, radio, units):
     out = []
-    settings = settings_now()
-    wanted = [bridge for bridge in BRIDGES if bridge_wanted(settings, bridge)]
+    settings, complete = settings_now(), hotspot_complete()
+    wanted, bridges = keys_wanted(settings), [bridge for bridge in BRIDGES if bridge_wanted(settings, bridge)]
     for key, (name, note) in STEPS.items():
-        if key in BRIDGE_KEYS and key not in keys_wanted(settings):
+        if key in BRIDGE_KEYS and key not in wanted:
             continue
         state = job["steps"].get(key, "")
         if job["running"] and state == "run":
@@ -4233,13 +4242,13 @@ def job_steps(job, radio, units):
                 state = "ok"
             if state == "ok" and job["commits"].get(key):
                 note = "%s, version %s" % (note, job["commits"][key][:7])
-        elif key == "tools" and hotspot_complete() and state not in ("fail", "stop"):
+        elif key == "tools" and complete and state not in ("fail", "stop"):
             state = "ok"
         elif key == "boot":
-            on = [units.get(name, {}).get("enabled") for name in (*HOTSPOT_UNITS, *[unit for bridge in wanted for unit in bridge.units])]
-            if hotspot_complete() and all(on):
+            on = [units.get(name, {}).get("enabled") for name in (*HOTSPOT_UNITS, *[unit for bridge in bridges for unit in bridge.units])]
+            if complete and all(on):
                 state = "ok"
-            elif hotspot_complete() and state not in ("fail", "stop"):
+            elif complete and state not in ("fail", "stop"):
                 state = "wait"
                 note = "Starts when your settings are saved"
         out.append({"key": key, "name": name, "note": note, "state": state, "log": step_stamp(key)})
@@ -5496,37 +5505,36 @@ def host_state(complete, radio, units, seen):
     return {"tone": "bad", "text": "Not running, trying again", "note": note}
 
 
-def spot(settings, net, tg):
-    names = [net] + next((names for _net, names in net_links(settings) if net in names), [])
-    name = next((f["label"] for name in names for f in settings["favs"] if (f["net"], f["num"]) == (name, tg)), "")
+def spot(use, net, tg):
+    names = [net] + next((names for _net, names in use.links if net in names), [])
+    name = next((f["label"] for name in names for f in use.settings["favs"] if (f["net"], f["num"]) == (name, tg)), "")
     if not name and bridge_named(net):
         name = (room_find(bridge_named(net), tg) or ("", ""))[1]
     return {"net": net, "tg": tg, "name": "" if bridge_named(net) and name == room_text(bridge_named(net), tg) else name}
 
 
-def place(settings, to, at):
-    main = main_net(settings)
+def place(use, to, at):
     if not to.startswith("TG "):
-        return spot(settings, main, to + "#" if to else "")
+        return spot(use, use.main, to + "#" if to else "")
     num = to[3:]
     if num == "9":
-        tune = next((t for t in reversed(settings["tunes"]) if t["at"] <= at), None)
-        return spot(settings, tune["net"], tune["tg"]) if tune else spot(settings, main, num)
+        tune = next((t for t in reversed(use.settings["tunes"]) if t["at"] <= at), None)
+        return spot(use, tune["net"], tune["tg"]) if tune else spot(use, use.main, num)
     if num.isdigit():
-        for net, _names in net_links(settings):
+        for net, _names in use.links:
             rest = own_tg(net, int(num))
             if rest or (rest == 0 and bridge_of(net)):
-                return spot(settings, net["name"], str(rest or OFF_TG))
-    return spot(settings, main, num)
+                return spot(use, net["name"], str(rest or OFF_TG))
+    return spot(use, use.main, num)
 
 
-def tune_view(settings, calls):
-    tune = tune_now(settings)
+def tune_view(use, calls):
+    tune = use.tune
     since = [call for call in calls if call["at"] >= tune["at"]]
-    out = dict(spot(settings, tune["net"], tune["tg"]), pending=bool(tune["tg"]) and KEYED["at"] < tune["at"] and not any(call["to"] == "TG 9" for call in since))
-    out.update(off=tune["tg"] == OFF_TG, silent=silent(settings))
+    out = dict(spot(use, tune["net"], tune["tg"]), pending=bool(tune["tg"]) and KEYED["at"] < tune["at"] and not any(call["to"] == "TG 9" for call in since))
+    out.update(off=tune["tg"] == OFF_TG, silent=use.silent)
     dialed = [call for call in since if call["way"] == "in"]
-    out["dial"] = place(settings, dialed[-1]["to"], dialed[-1]["at"]) if dialed and dialed[-1]["to"] not in ("TG 9", "") else None
+    out["dial"] = place(use, dialed[-1]["to"], dialed[-1]["at"]) if dialed and dialed[-1]["to"] not in ("TG 9", "") else None
     keyed = [call for call in calls if call["way"] == "in" and call["to"]]
     out["keyed"] = {"on": tg_text(keyed[-1]["to"] + "#") if keyed[-1]["to"].isdigit() else keyed[-1]["to"], "at": keyed[-1]["at"]} if keyed else None
     return out
@@ -5551,14 +5559,12 @@ def own_drops(drops, tag):
     return [at for at in drops.get(tag, []) if time.time() - at < DROPS_SEC and not any(abs(at - other) < DROPS_NEAR for other in rest)]
 
 
-def net_states(settings, units, seen, old=False):
-    links = net_links(settings)
-    tags = {name: tag for (_net, names), tag in zip(links, link_tags(links)) for name in names}
-    mates = {name: names for _net, names in links for name in names}
+def net_states(use, units, seen, old=False):
+    tags = {name: tag for (_net, names), tag in zip(use.links, link_tags(use.links)) for name in names}
+    mates = {name: names for _net, names in use.links for name in names}
     active = units.get(NET_UNIT, {}).get("active")
-    in_use = open_net(settings)
     out = []
-    for net in settings["nets"]:
+    for net in use.settings["nets"]:
         now, bridge = seen["nets"].get(tags.get(net["name"])), bridge_of(net)
         if not net["on"]:
             now = {"state": "off", "text": "Off", "since": 0}
@@ -5571,11 +5577,11 @@ def net_states(settings, units, seen, old=False):
         elif not bridge and len(own_drops(seen["drops"], tags.get(net["name"]))) >= DROPS_TOLD:
             now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
         elif now and now["text"] == NAME_SAYS:
-            now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(links) < 2 else NAME_OLD if old else NAME_NEW))
+            now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(use.links) < 2 else NAME_OLD if old else NAME_NEW))
         elif bridge and now and now["state"] == "ok":
             now = room_state(bridge, units, seen, now)
         out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags,
-                        quiet=net["name"] in tags and (silent(settings) or in_use not in ["", *mates[net["name"]]]),
+                        quiet=net["name"] in tags and (use.silent or use.open not in ["", *mates[net["name"]]]),
                         shares=mates[net["name"]][0] if net["name"] in tags and mates[net["name"]][0] != net["name"] else ""))
     return out
 
@@ -5586,6 +5592,7 @@ def lists_mark(settings):
 
 def status_view():
     settings = settings_now()
+    use = look(settings)
     units = units_state()
     radio = find_radio()
     job = job_now()
@@ -5597,10 +5604,10 @@ def status_view():
     old = old_programs(job) if complete else []
     update = "" if job["running"] else UPDATE_SAYS % _spell(old) if old else " ".join("%s: %s" % (name, BRIDGE_BUILD) for name in bridges_missing(settings)[:1])
     upnext = next_step(settings, job, complete, radio, units, other_hotspot()) or update
-    tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
+    tune = tune_view(use, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
-            call["place"] = place(settings, call["to"], call["at"])
+            call["place"] = place(use, call["to"], call["at"])
             if settings["radio"]["call"] and call["from"] == settings["radio"]["id"]:
                 call["from"] = settings["radio"]["call"]
             name, heard = call.pop("heard", ("", ""))
@@ -5612,7 +5619,7 @@ def status_view():
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
         "next": upnext, "onpath": upnext in (PLUG_SAYS, OFF_SAYS),
         "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
-        "nets": net_states(settings, units, seen, bool(old)), "tune": tune, "main": main_net(settings), "open": open_net(settings),
+        "nets": net_states(use, units, seen, bool(old)), "tune": tune, "main": use.main, "open": use.open,
         "lost": lost_call(seen["calls"]) if running else None, "now": seen["now"], "last": seen["last"], "calls": seen["calls"][::-1], "today": seen["today"],
         "power": POWERS[settings["radio"]["power"]],
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
@@ -5975,7 +5982,8 @@ def tune(body):
     missing = settings_missing(settings)
     if missing:
         return 409, "Add %s first." % _spell(missing)
-    name = (tune_now(settings)["net"] or main_net(settings) or used_nets(settings)[0]["name"]) if off else body.get("net")
+    use = look(settings)
+    name = (use.tune["net"] or use.main or use.nets[0]["name"]) if off else body.get("net")
     typed = tg = OFF_TG if off else pick_num(find_net(settings["nets"], name), body.get("tg"))
     note = ""
 
@@ -6014,30 +6022,30 @@ def keep_port():
     return True
 
 
-def keyed_net(settings, calls):
-    since = tune_now(settings)["at"]
-    keyed = [call for call in calls if call["way"] == "in" and call["to"].startswith("TG ") and call["at"] >= since]
-    last = place(settings, keyed[-1]["to"], keyed[-1]["at"]) if keyed else {"tg": OFF_TG}
+def keyed_net(use, calls):
+    keyed = [call for call in calls if call["way"] == "in" and call["to"].startswith("TG ") and call["at"] >= use.tune["at"]]
+    last = place(use, keyed[-1]["to"], keyed[-1]["at"]) if keyed else {"tg": OFF_TG}
     return last["net"] if last["tg"] != OFF_TG else ""
 
 
-def in_a_call(settings, now):
+def in_a_call(use, now):
     if not now or now["way"] == "in" or not now["to"].startswith("TG "):
         return bool(now)
-    return place(settings, now["to"], now["at"])["net"] == open_net(settings)
+    return place(use, now["to"], now["at"])["net"] == use.open
 
 
 def keep_net():
     settings, job = settings_now(), job_now()
-    if (len(net_links(settings)) < 2 and not silent(settings)) or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
+    use = look(settings)
+    if (len(use.links) < 2 and not use.silent) or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
         return False
     limit = settings["radio"]["limit"]
     seen = WATCH.refresh(limit)
     if seen["now"] and seen["now"]["way"] == "in":
         return False
-    name = keyed_net(settings, seen["calls"])
-    if name and (silent(settings) or name != open_net(settings)):
-        change_settings(lambda new: new.update(open=keyed_net(new, seen["calls"]) or new["open"]))
+    name = keyed_net(use, seen["calls"])
+    if name and (use.silent or name != use.open):
+        change_settings(lambda new: new.update(open=keyed_net(look(new), seen["calls"]) or new["open"]))
         if open_net(settings_now()) == name:
             log_event("The handheld keyed up on %s. The other networks are quiet now." % name)
     with HOTSPOT_LOCK:
@@ -6045,7 +6053,7 @@ def keep_net():
         if not file_old(NET_INI, gateway_ini(settings)) or units_state()[NET_UNIT]["active"] not in ("active", "activating"):
             return False
         WATCH.hurry()
-        if in_a_call(settings, WATCH.refresh(limit)["now"]):
+        if in_a_call(look(settings), WATCH.refresh(limit)["now"]):
             return False
         bad = networks_restart(rooms=False)
     if bad:
@@ -6382,7 +6390,7 @@ def system_view():
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "others": others_view(units[HOST_UNIT]["active"] in ("active", "activating")), "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
-                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in net_links(settings) if not bridge_of(net)]},
+                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in look(settings).links if not bridge_of(net)]},
             "sd": sd_state(), "update": update_view()}
 
 
@@ -10113,7 +10121,8 @@ def rooms_json(settings, bridge):
     if bridge is M17:
         return "".join("%s %s %d\n" % (row[1], row[3], row[4]) for row in rooms_now(bridge).values())
     mine = [row for row in settings["favs"] + settings["tunes"] if row["net"] == bridge.name]
-    rows = [room_find(bridge, num) for num in sorted({(row.get("num") or row.get("tg")) for row in mine} - {OFF_TG}, key=int)]
+    nums = {row.get("num") or row.get("tg") for row in mine} - {OFF_TG}
+    rows = [room_find(bridge, num) for num in sorted(filter(str.isdigit, nums), key=int)]
     if bridge is not YSF:
         return json.dumps({"reflectors": [{"designator": int(row[0]), "name": row[1], "port": row[4], "ipv4": row[3], "ipv6": None} for row in filter(None, rows)]}, indent=1) + "\n"
     return json.dumps({"reflectors": [{"designator": number, "country": name[:2], "name": name[3:], "use_xx_prefix": False, "user_count": "000",
@@ -10474,17 +10483,14 @@ class Handler(BaseHTTPRequestHandler):
     def get_files(self):
         self._json(200, files_view())
 
-    def get_file(self):
+    def get_file(self, view=file_view):
         try:
-            self._json(200, file_view(self._query("name")))
+            self._json(200, view(self._query("name")))
         except SettingsError as exc:
             self._say(400, str(exc))
 
     def get_library_file(self):
-        try:
-            self._json(200, lib_view(self._query("name")))
-        except SettingsError as exc:
-            self._say(400, str(exc))
+        self.get_file(lib_view)
 
     def get_library_download(self):
         path = lib_path(self._query("name"))

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import ast
+import collections
 import contextlib
 import glob
 import hashlib
@@ -345,12 +346,12 @@ class Networks(Base):
         up = {name: {"active": "active"} for name in ("mmdvmhost.service", "dmrgateway.service")}
         self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 TGIF, Logged into the master successfully")
         s = self.m.settings_now()
-        rows = {net["name"]: (net["state"], net["quiet"], net["shares"]) for net in self.m.net_states(s, up, self.m.WATCH.refresh(180))}
+        rows = {net["name"]: (net["state"], net["quiet"], net["shares"]) for net in self.m.net_states(self.m.look(s), up, self.m.WATCH.refresh(180))}
         self.assertEqual(rows, {"BrandMeister": ("wait", True, ""), "TGIF": ("ok", False, ""), "TGIF 2": ("ok", False, "TGIF"), "BM 2": ("wait", True, "BrandMeister"), "DMR2YSF": ("wait", False, ""), "DMR2NXDN": ("off", False, ""), "DMR2P25": ("off", False, ""), "DMR2M17": ("off", False, "")})
-        self.assertEqual(self.m.place(s, "TG 5009050", time.time()), {"net": "TGIF 2", "tg": "9050", "name": "ECR"})
-        self.assertEqual(self.m.place(s, "TG 91", time.time())["net"], "BrandMeister")
+        self.assertEqual(self.m.place(self.m.look(s), "TG 5009050", time.time()), {"net": "TGIF 2", "tg": "9050", "name": "ECR"})
+        self.assertEqual(self.m.place(self.m.look(s), "TG 91", time.time())["net"], "BrandMeister")
         self.m.tune({"net": "BM 2", "tg": "3100"})
-        self.assertEqual(self.m.place(self.m.settings_now(), "TG 91", time.time())["net"], "BM 2")
+        self.assertEqual(self.m.place(self.m.look(self.m.settings_now()), "TG 91", time.time())["net"], "BM 2")
 
     def test_a_direct_call_on_the_server_in_use_restarts_nothing(self):
         self.three()
@@ -413,7 +414,7 @@ class Networks(Base):
         for typed, tg, more in (("12009050", "9050", "12009050 is its number on the handheld."), ("1209050", "1209050", "If you meant TG 9050, type 9050."), ("1209", "1209", ""), ("12000000", "12000000", ""), ("9050", "9050", "")):
             self.assertEqual(self.m.tune({"net": "ADN", "tg": typed}), (200, "TG %s is picked.%s%s" % (tg, more and " " + more, said)))
             self.assertEqual(self.rules()["ADN"], ["TGRewrite=2,9,2,%s,1" % tg, "TGRewrite=2,12000001,2,1,999999"])
-        at = lambda to: [self.m.place(self.m.settings_now(), to, time.time())[key] for key in ("net", "tg")]
+        at = lambda to: [self.m.place(self.m.look(self.m.settings_now()), to, time.time())[key] for key in ("net", "tg")]
         self.assertEqual((at("TG 12031665"), at("TG 2031665"), at("TG 9")), (["ADN", "31665"], ["BrandMeister", "2031665"], ["ADN", "9050"]))
 
     def test_a_typed_favorite_gets_the_talkgroup_s_own_number(self):
@@ -1705,7 +1706,7 @@ class Status(Base):
         now = time.time()
 
         def text(name="TGIF"):
-            return next(net["text"] for net in self.m.net_states(self.m.settings_now(), self.m.units_state(), self.m.WATCH.refresh(180)) if net["name"] == name)
+            return next(net["text"] for net in self.m.net_states(self.m.look(self.m.settings_now()), self.m.units_state(), self.m.WATCH.refresh(180)) if net["name"] == name)
         self.m.WATCH.read = lambda args: None
         for n in range(self.m.DROPS_TOLD):
             self.m.WATCH.feed("dmrgateway.service", now - 1000 + n, "M: 2026-12-27 12:00:00.000 TGIF, Logged into the master successfully")
@@ -1733,7 +1734,7 @@ class Status(Base):
             self.m.WATCH.feed("dmrgateway.service", at, "W: 2026-12-28 13:46:58.000 %s, Connection to the master has timed out, retrying connection" % name)
             self.m.WATCH.feed("dmrgateway.service", at + 10, "M: 2026-12-28 13:47:08.000 %s, Logged into the master successfully" % name)
         self.assertEqual([len(self.m.WATCH.drops[name]) for name in ("TGIF", "BrandMeister")], [self.m.DROPS_TOLD] * 2)
-        self.assertEqual({net["text"] for net in self.m.net_states(self.m.settings_now(), self.m.units_state(), self.m.WATCH.refresh(180)) if net["used"]}, {"Signed in"})
+        self.assertEqual({net["text"] for net in self.m.net_states(self.m.look(self.m.settings_now()), self.m.units_state(), self.m.WATCH.refresh(180)) if net["used"]}, {"Signed in"})
 
     def test_copy_all_has_the_three_logs_and_the_network_states(self):
         self.two()
@@ -4431,6 +4432,39 @@ class Ysf(Rooms):
         self.assertNotIn("YSFGateway.ini", [row["name"] for row in self.m.files_view()["files"]])
         self.assertEqual(self.m.reset_plan()["remove"], [])
 
+    def test_a_refresh_reads_as_little_with_many_calls_as_with_none(self):
+        self.two()
+        self.installed()
+        for bridge in self.m.BRIDGES:
+            self.built(bridge)
+            self.switch(name=bridge.name)
+        now, seen, real, opened = time.time(), self.m.WATCH.refresh(180), open, []
+        calls = [{"way": "in" if n % 2 else "out", "from": "3101234", "to": to, "secs": 2.0, "at": now - 60 + n, "loss": None, "cut": False}
+                 for n, to in enumerate(["TG 9", "TG 91", "TG 5009050", "TG 7044444", "TG 9022022", "TG 1009050", "TG 15000001"] * 3)]
+
+        def spy(path, *more, **kinds):
+            opened.append(str(path))
+            return real(path, *more, **kinds)
+
+        def reads(rows):
+            self.m.WATCH.refresh = lambda limit: dict(seen, calls=[dict(row) for row in rows], last=None)
+            opened.clear()
+            with unittest.mock.patch("builtins.open", spy):
+                view = self.m.status_view()
+            return sorted(path for path in opened if path.startswith(self.path("units"))), [call["place"]["net"] for call in view["calls"]]
+        idle, _none = reads([])
+        busy, places = reads(calls)
+        self.assertEqual(busy, idle)
+        self.assertLess(max(collections.Counter(busy).values()), 9)
+        self.assertEqual(set(places), {"BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2M17"})
+
+    def test_a_number_that_is_no_room_in_a_settings_file_changed_by_hand(self):
+        self.ready(("44444", "ECR"))
+        s = json.loads(json.dumps(self.m.settings_now()))
+        good = self.m.rooms_json(s, self.b)
+        s["tunes"].append({"net": "DMR2YSF", "tg": "9990#", "at": 1.0})
+        self.assertEqual(self.m.rooms_json(self.m.clean_settings(s), self.b), good)
+
     def test_its_row_is_kept_as_it_is(self):
         self.fill()
         with self.assertRaisesRegex(self.m.SettingsError, "The name DMR2YSF is kept for the YSF rooms"):
@@ -4554,8 +4588,8 @@ class Ysf(Rooms):
         with self.assertRaisesRegex(self.m.SettingsError, "The room list is not on this Pi yet"):
             self.m.tune({"net": "DMR2YSF", "tg": "52"})
         s = self.m.settings_now()
-        self.assertEqual([self.m.place(s, to, time.time())["tg"] for to in ("TG 9", "TG 7000099", "TG 7000000")], ["52", "99", "4000"])
-        self.assertEqual(self.m.place(s, "TG 7000000", time.time())["net"], "DMR2YSF")
+        self.assertEqual([self.m.place(self.m.look(s), to, time.time())["tg"] for to in ("TG 9", "TG 7000099", "TG 7000000")], ["52", "99", "4000"])
+        self.assertEqual(self.m.place(self.m.look(s), "TG 7000000", time.time())["net"], "DMR2YSF")
         self.assertIn("This Pi is silent now", self.m.tune({"off": True})[1])
         self.assertEqual(self.m.tune_now(self.m.settings_now())["net"], "DMR2YSF")
 
@@ -4798,8 +4832,8 @@ class Nxdn(Rooms):
             with self.assertRaisesRegex(self.m.SettingsError, words):
                 self.m.tune({"net": "DMR2NXDN", "tg": num})
         s = self.m.settings_now()
-        self.assertEqual([self.m.place(s, to, time.time())["tg"] for to in ("TG 9", "TG 9022022", "TG 9000000")], ["137", "22022", "4000"])
-        self.assertEqual(self.m.spot(s, "DMR2NXDN", "10200")["name"], "NXDN North America")
+        self.assertEqual([self.m.place(self.m.look(s), to, time.time())["tg"] for to in ("TG 9", "TG 9022022", "TG 9000000")], ["137", "22022", "4000"])
+        self.assertEqual(self.m.spot(self.m.look(s), "DMR2NXDN", "10200")["name"], "NXDN North America")
 
     def test_the_files_nxdn_writes(self):
         self.ready(("22022", "Parrot"))
@@ -5064,7 +5098,7 @@ class P25(Rooms):
         self.m.save_favs({"favs": [{"num": "1009050", "net": "DMR2P25", "label": "W2ECR - East Coast Reflector"}]})
         self.assertIn("Room 22022 is picked.", self.m.tune({"net": "DMR2P25", "tg": "1022022"})[1])
         s = self.m.settings_now()
-        self.assertEqual((self.m.spot(s, "DMR2P25", "9050")["name"], self.m.place(s, "TG 1009050", time.time())), ("W2ECR - East Coast Reflector", {"net": "DMR2P25", "tg": "9050", "name": "W2ECR - East Coast Reflector"}))
+        self.assertEqual((self.m.spot(self.m.look(s), "DMR2P25", "9050")["name"], self.m.place(self.m.look(s), "TG 1009050", time.time())), ("W2ECR - East Coast Reflector", {"net": "DMR2P25", "tg": "9050", "name": "W2ECR - East Coast Reflector"}))
         part = next(part for part in read(self.m.ini_path("DMRGateway.ini")).split("\n\n") if "\nName=DMR2P25\n" in part)
         self.assertEqual([line for line in part.splitlines() if "Rewrite" in line], ["TGRewrite=2,9,2,22022,1", "TGRewrite=2,1000001,2,1,65535", "TGRewrite=2,1000000,2,4000,1"])
         gate, link = self.ini("P25Gateway.ini"), self.ini("DMR2P25.ini")
@@ -5356,8 +5390,8 @@ class M17(Rooms):
         self.assertIn("Room M17-USA C is picked.", self.m.tune({"net": "DMR2M17", "tg": "usa c"})[1])
         s = self.m.settings_now()
         for num, tg, name in (("440484", "440484", "The main room"), ("700770", "700770", ""), ("700769", "700769", ""), ("0", "4000", ""), ("1", "1", "Room ECHO"), ("1223055", "1223055", "")):
-            self.assertEqual(self.m.place(s, "TG %d" % (15000000 + int(num)), time.time()), {"net": "DMR2M17", "tg": tg, "name": name})
-        self.assertEqual(self.m.place(s, "TG 14999999", time.time())["net"], "BrandMeister")
+            self.assertEqual(self.m.place(self.m.look(s), "TG %d" % (15000000 + int(num)), time.time()), {"net": "DMR2M17", "tg": tg, "name": name})
+        self.assertEqual(self.m.place(self.m.look(s), "TG 14999999", time.time())["net"], "BrandMeister")
         part = next(part for part in read(self.m.ini_path("DMRGateway.ini")).split("\n\n") if "\nName=DMR2M17\n" in part)
         self.assertEqual([line for line in part.splitlines() if "Rewrite" in line], ["TGRewrite=2,9,2,700770,1", "TGRewrite=2,15000001,2,1,1777215", "TGRewrite=2,15000000,2,4000,1"])
         gate, link = self.ini("M17Gateway.ini"), self.ini("DMR2M17.ini")
@@ -6259,7 +6293,7 @@ class Start(Base):
         self.m.tune({"off": True})
         quiet = lambda: [net["quiet"] for net in self.m.status_view()["nets"] if not self.m.bridge_named(net["name"])]
         self.assertEqual((quiet(), self.m.status_view()["tune"]["silent"]), ([True, True], True))
-        self.assertTrue(self.m.silent(self.m.load_settings()))
+        self.assertTrue(self.m.look(self.m.load_settings()).silent)
         self.assertIn("\nNetwork in use: none, disconnected\n", self.m.log_view("all"))
         self.key("TG 9")
         self.assertFalse(self.m.keep_net())
@@ -6276,7 +6310,7 @@ class Start(Base):
         self.pick("BrandMeister", "91")
         self.net("TGIF", on=False)
         self.m.tune({"off": True})
-        self.assertEqual(self.m.net_rules(*self.m.net_links(self.m.settings_now())[0], self.m.tune_now(self.m.settings_now()), True)[0], ("TGRewrite", QUIET.partition("=")[2]))
+        self.assertEqual(self.m.net_rules(*self.m.look(self.m.settings_now()).links[0], self.m.tune_now(self.m.settings_now()), True)[0], ("TGRewrite", QUIET.partition("=")[2]))
         self.assertIn(QUIET, read(self.m.CONFIG_DIR, "DMRGateway.ini"))
         self.key("TG 3100")
         self.assertTrue(self.m.keep_net())
