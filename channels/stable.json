@@ -56,13 +56,13 @@
    "version": "2.130.0"
   },
   "lastheard": {
-   "blob": "410970eef3d0dd5f2a40fc708bfdb0f44796d12e",
-   "commit": "1c89880afe9aea6f22bdbcfb3b74ad3e76a12e8f",
-   "file": "lastheard_v0_83_0_20261223.py",
-   "landed": "2026-12-23T21:17:19Z",
-   "promoted": "2026-12-28T08:15:10Z",
+   "blob": "211a42d63d55760a7e6cb8c3355cbfbe81ead8a9",
+   "commit": "3e96994fa934e12d462fa98912cb167a60660908",
+   "file": "lastheard_v0_83_1_20261224.py",
+   "landed": "2026-12-25T00:38:19Z",
+   "promoted": "2026-12-29T16:33:30Z",
    "reason": "count",
-   "version": "0.83.0"
+   "version": "0.83.1"
   },
   "nodecontrol": {
    "blob": "8a90b4e4d34c218668cd49f230c049972f91f9ad",
@@ -119,13 +119,13 @@
    "version": "0.18.5"
   },
   "piper_dashboard": {
-   "blob": "96ff512e3fe68011e7707601e91e7d5a879a10fd",
-   "commit": "7fb2cebf1d75be2b4e0fc423d29e370e4a988b50",
-   "file": "piper_dashboard_v0_11_0_20261226.py",
-   "landed": "2026-12-26T14:52:01Z",
-   "promoted": "2026-12-29T14:52:01Z",
+   "blob": "b0e3cf96351cc43ea36c76f6be3e688c030021c7",
+   "commit": "cf5dab492c438f4fbef8972fd5289ae9fef9f632",
+   "file": "piper_dashboard_v0_12_0_20261226.py",
+   "landed": "2026-12-26T16:17:47Z",
+   "promoted": "2026-12-29T16:17:47Z",
    "reason": "count",
-   "version": "0.11.0"
+   "version": "0.12.0"
   },
   "routerflasher": {
    "blob": "2f86d5da8ae16be6505b3f798db65cfbf7fba682",
