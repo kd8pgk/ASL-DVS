@@ -42,7 +42,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.134.1"
+VERSION ="2.134.2"
 DATE_STR ="2026-12-29"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -3965,7 +3965,7 @@ def _quiesce_active_connections():
         return []
     return lines
 
-def _quiesce_state_write(job_id, stopped, started_at=None, full=None):
+def _quiesce_state_write(job_id, stopped, started_at=None, full=None, failed=False):
     state = {
         "job_id": job_id,
         "started_at": started_at or time.time(),
@@ -3973,6 +3973,8 @@ def _quiesce_state_write(job_id, stopped, started_at=None, full=None):
     }
     if full is not None:
         state["full"] = full
+    if failed:
+        state["failed"] = True
     payload = json.dumps(state, indent=2).encode("utf-8")
     try:
         ensure_dirs()
@@ -4012,6 +4014,22 @@ def _quiesce_state_clear():
 def _quiesce_is_active():
     return os.path.exists(_QUIESCE_STATE_PATH)
 
+def _quiesce_paused():
+    state = _quiesce_state_read()
+    return None if state is None or state.get("failed") else state
+
+_UNIT_GONE = {"not-found": "not installed any more", "masked": "masked"}
+
+def _quiesce_gone(label, unit, who):
+    try:
+        r = subprocess.run(["systemctl", "show", "-p", "LoadState", "--value", unit], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    why = _UNIT_GONE.get((r.stdout or "").strip())
+    if why:
+        log_event(f"{who}: {label} ({unit}) is {why}, so it is off the list", "warn")
+    return bool(why)
+
 def _quiesce_stop_one(unit):
     try:
         result = subprocess.run(
@@ -4039,7 +4057,7 @@ def _quiesce_services(job_id, console_job_id=None, scope="diskimg"):
             _diskimg_console_append(console_job_id, text)
 
     with _quiesce_lock:
-        held = _quiesce_state_read()
+        held = _quiesce_paused()
         if held is not None and held.get("job_id") != job_id:
             who = "Quiet System" if held.get("job_id") == QUIET_JOB_ID else "a disk-image job"
             return False, [], f"Services are already paused by {who} -- restore them first."
@@ -4102,13 +4120,13 @@ def _unquiesce_services(console_job_id=None, _already_locked=False, keep=None):
         if state is None:
             return True, []
         stopped = state.get("stopped") or []
-        held = [e for e in stopped if e[2] in keep] if keep is not None else []
 
-        def _done():
-            if keep is None:
+        def _done(failed=()):
+            left = [e for e in state["stopped"] if e[2] in failed or e[2] in (keep or ())]
+            if keep is None and not left:
                 _quiesce_state_clear()
             else:
-                _quiesce_state_write(state.get("job_id"), held, started_at=state.get("started_at"))
+                _quiesce_state_write(state.get("job_id"), left, started_at=state.get("started_at"), failed=keep is None)
 
         if keep is not None:
             stopped = [e for e in stopped if e[2] not in keep]
@@ -4134,6 +4152,9 @@ def _unquiesce_services(console_job_id=None, _already_locked=False, keep=None):
                 continue
             state_now = systemctl_is_active(unit)
             ok = start_ok and state_now in ("active", "activating")
+            if not ok and _quiesce_gone(label, unit, "Unquiesce"):
+                _console(f"  [tier {tier}] {label} ({unit}): not there any more, skipped")
+                continue
             results.append((label, unit, ok, state_now))
             _console(f"  [tier {tier}] {label} ({unit}): {'restarted' if ok else 'FAILED (now ' + state_now + ')'}")
             log_event(
@@ -4142,8 +4163,8 @@ def _unquiesce_services(console_job_id=None, _already_locked=False, keep=None):
             )
 
         all_ok = all(ok for _l, _u, ok, _s in results)
+        _done({u for _l, u, ok, _s in results if not ok})
         if all_ok:
-            _done()
             _console("Unquiesce complete -- all services restarted. Node is back on the air.")
         else:
             failed = ", ".join(f"{l} ({u})" for l, u, ok, _s in results if not ok)
@@ -4256,6 +4277,8 @@ def _quiesce_startup_sweep():
     if state is None:
         return
     stopped = state.get("stopped") or []
+    if state.get("failed"):
+        stopped = [e for e in stopped if _unit_enabled_state(e[2]) != "disabled"]
     if not stopped:
         _quiesce_state_clear()
         return
@@ -4330,12 +4353,12 @@ def _quiesce_startup_queue(job_id, stopped, started_at=None):
             if start_ok:
                 log_event(f"STARTUP RECOVERY: start queued for {label} ({unit})", "info")
                 pending.append((tier, label, unit))
-            else:
+            elif not _quiesce_gone(label, unit, "STARTUP RECOVERY"):
                 log_event(f"STARTUP RECOVERY: {label} ({unit}) could not be started: "
                           f"{detail or 'systemctl start failed'}", "err")
                 failed.append((tier, label, unit))
         if failed:
-            _quiesce_state_write(job_id, list(reversed(failed)), started_at=started_at)
+            _quiesce_state_write(job_id, list(reversed(failed)), started_at=started_at, failed=True)
         else:
             _quiesce_state_clear()
     if failed:
@@ -6880,7 +6903,7 @@ def quiet_start():
     job = _diskimg_job_snapshot()
     if job and job.get("state") == "running":
         return False, "A disk-image job is running -- Quiet System is not needed (or wait for it).", "warn"
-    if _quiesce_is_active():
+    if _quiesce_paused():
         st = quiet_status()
         if st["on"]:
             return False, "The system is already quiet.", "info"
@@ -6955,7 +6978,7 @@ def full_quiet_start():
         return False, "A disk-image job is running -- wait for it to finish."
     before = _mem_free_mb()
     with _quiesce_lock:
-        state = _quiesce_state_read()
+        state = _quiesce_paused()
         if state is not None and state.get("job_id") != QUIET_JOB_ID:
             return False, "Services are paused by a disk-image job -- wait for it to finish."
         stopped = list(state["stopped"]) if state else []

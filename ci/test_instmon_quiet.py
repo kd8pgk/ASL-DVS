@@ -40,6 +40,7 @@ class Systemd:
         self.transient = set(transient)
         self.stuck = set(stuck)
         self.along = along or {}
+        self.gone, self.broken, self.disabled = set(), set(), set()
         self.calls = []
 
     def active(self, unit):
@@ -53,6 +54,10 @@ class Systemd:
                 out = "".join(f"{u} loaded active waiting x\n" for u in sorted(self.timers))
             else:
                 out = "".join(f"{u} loaded active {s} x\n" for u, s in sorted(self.units.items()))
+        elif cmd[:4] == ["systemctl", "show", "-p", "LoadState"]:
+            out = "not-found\n" if cmd[-1] in self.gone else "loaded\n"
+        elif cmd[:2] == ["systemctl", "is-enabled"]:
+            out = "disabled\n" if cmd[2] in self.disabled else "enabled\n"
         elif cmd[:2] == ["systemctl", "show"]:
             out = "\n".join(f"Id={u}\nTransient={'yes' if u in self.transient else 'no'}\nRefuseManualStop=no\n" for u in cmd[2:] if "." in u)
         elif cmd[:2] == ["systemctl", "stop"]:
@@ -62,8 +67,12 @@ class Systemd:
                     self.units.pop(u, None)
                     self.timers.discard(u)
         elif cmd[:2] == ["systemctl", "start"]:
-            self.calls.append(("start", cmd[2]))
-            self.timers.add(cmd[2]) if cmd[2].endswith(".timer") else self.units.setdefault(cmd[2], "running")
+            unit = cmd[-1]
+            self.calls.append(("start", unit))
+            if unit in self.gone or unit in self.broken:
+                rc = 5
+            else:
+                self.timers.add(unit) if unit.endswith(".timer") else self.units.setdefault(unit, "running")
         return subprocess.CompletedProcess(cmd, rc, out, "")
 
     def did(self, verb):
@@ -179,6 +188,78 @@ class FullQuiet(Base):
         self.assertNotIn("pibrary.service", self.sd.units)
         im.full_quiet_end()
         self.assertIn("pibrary.service", self.sd.units)
+
+    def kept(self):
+        state = im._quiesce_state_read()
+        return None if state is None else [e[2] for e in state["stopped"]]
+
+    def test_a_service_that_is_gone_does_not_leave_the_pause_on(self):
+        im.full_quiet_start()
+        self.sd.gone.add("bluetooth.service")
+        self.assertTrue(im.full_quiet_end())
+        self.assertFalse(im._quiesce_is_active())
+        self.assertIn("asterisk.service", self.sd.units)
+        self.assertTrue(any("bluetooth.service" in line and "not installed any more" in line for line in self.log))
+        self.assertFalse(any("Reboot recommended" in line for line in self.log))
+
+    def test_what_you_turned_off_stays_off_after_a_service_failed(self):
+        im.full_quiet_start()
+        self.sd.broken.add("cups.service")
+        self.assertFalse(im.full_quiet_end())
+        self.assertEqual(self.kept(), ["cups.service"])
+        for unit in ("asterisk.service", "analog_bridge.service"):
+            del self.sd.units[unit]
+        self.sd.broken.clear()
+        self.sd.calls.clear()
+        im.full_quiet_start()
+        self.assertNotIn("asterisk.service", self.kept())
+        self.assertTrue(im.full_quiet_end())
+        self.assertIsNone(self.kept())
+        self.assertFalse({"asterisk.service", "analog_bridge.service", "cups.service"} & set(self.sd.did("start")))
+        self.assertIn("sysmon.service", self.sd.units)
+
+    def test_restore_tries_only_what_failed_again(self):
+        im.full_quiet_start()
+        self.sd.broken.add("cups.service")
+        im.full_quiet_end()
+        self.assertTrue(im.quiet_status()["on"])
+        self.sd.broken.clear()
+        self.sd.calls.clear()
+        self.assertTrue(im.quiet_restore()[0])
+        self.assertEqual(self.sd.did("start"), ["cups.service"])
+        self.assertFalse(im._quiesce_is_active())
+
+    def test_a_quiet_you_started_keeps_its_own_list_when_a_service_fails(self):
+        im.quiet_start()
+        mine = set(self.kept())
+        im.full_quiet_start()
+        self.sd.broken.add("cups.service")
+        self.assertFalse(im.full_quiet_end())
+        self.assertEqual(set(self.kept()), mine | {"cups.service"})
+        self.sd.broken.clear()
+        self.assertTrue(im.quiet_restore()[0])
+        self.assertTrue(mine | {"cups.service"} <= set(self.sd.units) | self.sd.timers)
+
+    def test_a_failed_disk_image_list_does_not_block_an_install(self):
+        im._quiesce_state_write("job1", [(1, "SysMon", "sysmon.service")])
+        self.assertFalse(im.full_quiet_start()[0])
+        im._quiesce_state_write("job1", [(1, "SysMon", "sysmon.service")], failed=True)
+        self.assertEqual(im.full_quiet_start(), (True, ""))
+
+    def test_a_restart_of_instmon_starts_only_what_should_run(self):
+        self.sd.units = {"instmon.service": "running"}
+        self.sd.gone, self.sd.disabled = {"mmdvmhost.service"}, {"asterisk.service"}
+        rows = [(2, "Hotspot", "mmdvmhost.service"), (3, "Asterisk", "asterisk.service"), (2, "cups", "cups.service")]
+        with mock.patch.object(im.threading, "Thread"):
+            im._quiesce_state_write(im.QUIET_JOB_ID, rows, failed=True)
+            im._quiesce_startup_sweep()
+            self.assertEqual(set(self.sd.units), {"instmon.service", "cups.service"})
+            self.assertIsNone(self.kept())
+            del self.sd.units["cups.service"]
+            im._quiesce_state_write(im.QUIET_JOB_ID, rows)
+            im._quiesce_startup_sweep()
+            self.assertEqual(set(self.sd.units), {"instmon.service", "cups.service", "asterisk.service"})
+            self.assertIsNone(self.kept())
 
     def test_uninstalled_tools_are_forgotten_and_the_rest_come_back(self):
         im.full_quiet_start()

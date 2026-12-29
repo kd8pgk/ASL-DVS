@@ -1,6 +1,18 @@
 # instmon changelog
 
-Current file: `instmon_v2_134_1_20261229.py`.
+Current file: `instmon_v2_134_2_20261229.py`.
+
+## 2.134.2 (2026-12-29)
+
+**An install no longer starts services you turned off.** After an update of instmon, Asterisk, USRP2M17, SvxLink and the DM-1701 hotspot came on although they had not been running.
+
+- **The cause:** an install pauses the other services and starts them again. When one of them could not be started, instmon kept the whole list, and the pause counted as still on. The next install, or a restart of instmon, then started everything on that old list again.
+- **Only what really failed stays on the list.** **Restore** on the System tab tries those again. The next install begins with a new list, so it starts only what was running just before it.
+- **A service that is not installed any more, or is masked, comes off the list.** It no longer counts as a failure and no longer asks for a reboot. This is what a Full Update before 2.134.1 left behind when it uninstalled DMR_1701_Gateway.
+- When instmon restarts, a failed service that is turned off (disabled) is not started.
+- A disk-image job that could not start a service again no longer blocks the next install.
+- Tests: `ci/test_instmon_quiet.py`.
+- Not yet tried on a real node.
 
 ## 2.134.1 (2026-12-29)
 
