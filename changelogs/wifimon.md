@@ -1,6 +1,14 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_71_0_20261226.py`. Newest entries first.
+Current file: `wifimon_v5_72_0_20261229.py`. Newest entries first.
+
+## 5.72.0 (2026-12-29)
+
+**Faster replies.** Every request the page makes on an open connection was answered about 44 ms late.
+
+- **The cause:** a reply goes out in two pieces, the headers and then the content. The system held the second piece back until the browser had confirmed the first, which takes about 44 ms. The server now sends both at once (`disable_nagle_algorithm`), as Node Talker, Node Recorder and Node Monitor already do.
+- Tests: `ci/test_servers.py` now fails for any tool whose replies all wait on an open connection.
+- Not yet tried on a real node.
 
 ## 5.71.0 (2026-12-26)
 

@@ -39,6 +39,7 @@ case "$cmd" in
       n="${x%.service}"
       [ $first -eq 1 ] || echo
       first=0
+      echo "Id=$x"
       if [ -f "$D/$n.state" ]; then
         echo "LoadState=loaded"
         echo "ActiveState=$(state "$n")"

@@ -30,8 +30,8 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.20.0"
-DATE_STR = "2026-12-27"
+VERSION = "0.20.1"
+DATE_STR = "2026-12-29"
 APP_NAME = "Pibrary"
 
 INSTALL_BIN_PATH = "/usr/local/bin/pibrary.py"
@@ -9783,6 +9783,7 @@ class PibraryHandler(http.server.BaseHTTPRequestHandler):
     server_version = f"pibrary/{VERSION}"
     protocol_version = "HTTP/1.1"
     timeout = 60
+    disable_nagle_algorithm = True
 
     def send_response(self, code, message=None):
         self._keep_ok = False

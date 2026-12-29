@@ -1,6 +1,16 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_135_20261223.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_136_20261229.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.136-pi02w (2026-12-29)
+
+**Faster replies.** Every request the page makes on an open connection was answered about 44 ms late.
+
+- **The cause:** a reply goes out in two pieces, the headers and then the content. The system held the second piece back until the browser had confirmed the first, which takes about 44 ms. The server now sends both at once (`disable_nagle_algorithm`), as Node Talker, Node Recorder and Node Monitor already do.
+- Measured on a test machine: `/api/config` went from 44 ms to 0.2 ms.
+- **Login:** the cursor goes to the password box whenever the login screen shows (shared `login_focus_inject`).
+- Tests: `ci/test_servers.py` now fails for any tool whose replies all wait on an open connection.
+- Not yet tried on a real node. The full build is unchanged.
 
 ## 9.3.135-pi02w (2026-12-23)
 

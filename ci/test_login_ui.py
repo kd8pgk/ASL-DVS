@@ -94,6 +94,15 @@ class EveryToolUsesIt(unittest.TestCase):
                                  if key not in ("nodecontrol", "nodecontrol_pi02w") else r'"login-pw"\)\.encode')
                 self.assertIn('id="%s"' % field, src)
 
+    def test_the_cursor_goes_to_the_password_box(self):
+        with open(os.path.join(ROOT, "shared", "confio.py"), encoding="utf-8") as f:
+            users = ast.literal_eval(re.search(r'"login_focus_inject": (\([^)]*\))', f.read()).group(1))
+        for key in users:
+            with self.subTest(tool=key):
+                with open(tool_file(key), encoding="utf-8") as f:
+                    src = f.read()
+                self.assertRegex(src, r"(?<!def )login_focus_inject\s*\(")
+
 
 if __name__ == "__main__":
     unittest.main()

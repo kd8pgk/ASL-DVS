@@ -42,8 +42,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.133.0"
-DATE_STR ="2026-12-27"
+VERSION ="2.134.0"
+DATE_STR ="2026-12-29"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -15295,6 +15295,7 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
     server_version =f"instmon/{VERSION }"
     protocol_version = "HTTP/1.1"
     timeout =60 
+    disable_nagle_algorithm = True
 
     def send_header(self, keyword, value):
         if keyword.lower() in ("content-length", "transfer-encoding"):

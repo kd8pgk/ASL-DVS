@@ -1,6 +1,14 @@
 # Pibrary changelog
 
-Current file: `pibrary_v0_20_0_20261227.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+Current file: `pibrary_v0_20_1_20261229.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+
+## 0.20.1 (2026-12-29)
+
+**Faster replies.** Every request the page makes on an open connection was answered about 44 ms late.
+
+- **The cause:** a reply goes out in two pieces, the headers and then the content. The system held the second piece back until the browser had confirmed the first, which takes about 44 ms. The server now sends both at once (`disable_nagle_algorithm`), as Node Talker, Node Recorder and Node Monitor already do.
+- Tests: `ci/test_servers.py` now fails for any tool whose replies all wait on an open connection.
+- Not yet tried on a real node.
 
 ## 0.20.0 (2026-12-27)
 

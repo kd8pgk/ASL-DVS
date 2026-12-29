@@ -1,6 +1,14 @@
 # instmon changelog
 
-Current file: `instmon_v2_133_0_20261227.py`.
+Current file: `instmon_v2_134_0_20261229.py`.
+
+## 2.134.0 (2026-12-29)
+
+**Faster replies.** Every request the page makes on an open connection was answered about 44 ms late.
+
+- **The cause:** a reply goes out in two pieces, the headers and then the content. The system held the second piece back until the browser had confirmed the first, which takes about 44 ms. The server now sends both at once (`disable_nagle_algorithm`), as Node Talker, Node Recorder and Node Monitor already do.
+- Tests: `ci/test_servers.py` now fails for any tool whose replies all wait on an open connection.
+- Not yet tried on a real node.
 
 ## 2.133.0 (2026-12-27)
 
