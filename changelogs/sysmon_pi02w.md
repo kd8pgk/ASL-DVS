@@ -1,6 +1,25 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_117_20261227.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_118_20261229.py`. Newest entries first.
+
+## 6.13.118-pi02w (2026-12-29)
+
+**Less work in the background, and faster replies.** This is a release: how the readings are taken changed. What the page shows stays the same, apart from the last two points under Background.
+
+**Background.** SysMon reads the node every 10 seconds and tests the pinned services every 30, day and night, with or without a page open. On a test machine without the services that started 76 programs a minute; it is 22 now. On a node with the services installed the old number was higher.
+
+- **All pinned services are asked for in one `systemctl` call** (shared `svc_unit_info`). It was one call per service to see if it is installed, and one more for its state.
+- **The listening ports are read once** and used for both the services' port tests and the check for ports used twice. It was one `ss` per service with a port, and one more.
+- **The host name, the kernel version and the uptime are read directly**, without starting `hostname`, `uname` and `uptime` every 10 seconds. The uptime is written the same way.
+- **A port test looks for that exact port.** It also accepted a longer number that starts the same, so a service on port 22 passed when only 2222 was open.
+- **A pinned service with an `@` in its name** (one copy of a template, such as `name@1.service`) gets a pass or a fail. It always read as not installed.
+
+**Faster replies.** Every request the page makes on an open connection was answered about 44 ms late.
+
+- **The cause:** a reply goes out in two pieces, the headers and then the content. The system held the second piece back until the browser had confirmed the first, which takes about 44 ms. The server now sends both at once (`disable_nagle_algorithm`), as Node Talker, Node Recorder and Node Monitor already do.
+- Measured on a test machine: `/api/hardware` went from 48 ms to 4 ms.
+
+Tests: new `ci/test_sysmon_background.py`. `ci/test_servers.py` now fails for any tool whose replies all wait on an open connection. The old and the new quick tests gave the same answers for 4,000 made-up nodes, and the uptime text matched the `uptime` program for 525 values. Not yet tried on a real node. The full build is unchanged.
 
 ## 6.13.117-pi02w (2026-12-27)
 

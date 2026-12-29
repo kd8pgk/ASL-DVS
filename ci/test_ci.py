@@ -4676,6 +4676,28 @@ class InstmonSuiteInstallTests(unittest.TestCase):
         self.assertEqual(len(self.systemctl("stop")), 1)
         self.assertEqual(self.health, [])
 
+    def test_only_the_gateway_goes_over_the_old_version(self):
+        tools = [c["category"] for c in self.m.COMPONENTS if c["category"] != "instmon"]
+        self.assertEqual([c for c in tools if self.comp(c).get("in_place")], ["dmrgate"])
+        for category in tools:
+            result, runs = self.update(category)
+            self.assertEqual(result, ("updated", "v1.0 -> v2.0"), category)
+            self.assertEqual([flag for _path, flag in runs], ["--install"] if category == "dmrgate" else ["--uninstall", "--install"], category)
+
+    def test_a_gateway_that_fails_is_put_back_without_an_uninstall(self):
+        result, runs = self.update("dmrgate", new_rc=1)
+        self.assertEqual(result[0], "skipped")
+        self.assertIn("rolled back", result[1])
+        self.assertEqual([flag for _path, flag in runs], ["--install", "--install"])
+
+    def test_a_gateway_you_stopped_is_left_stopped(self):
+        self.active = "inactive"
+        self.m.user_stopped_mark("dmrgate")
+        result, runs = self.update("dmrgate")
+        self.assertTrue(result[1].endswith("; left stopped, as you had it"), result)
+        self.assertEqual([flag for _path, flag in runs], ["--install"])
+        self.assertEqual(len(self.systemctl("stop")), 1)
+
     def test_a_failed_rollback_of_a_running_service_still_needs_attention(self):
         self.health_result = (False, "never answered")
         result, _runs = self.update(new_rc=1)

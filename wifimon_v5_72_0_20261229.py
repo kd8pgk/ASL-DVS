@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.71.0"
+APP_VERSION = "5.72.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -7897,6 +7897,7 @@ class _Handler(BaseHTTPRequestHandler):
     sys_version = ""
     protocol_version = "HTTP/1.1"
     timeout = 30
+    disable_nagle_algorithm = True
     _refresh_cookie: Optional[str] = None
     _defer = False
     _deferred: Optional[Tuple[int, object, Optional[List[Tuple[str, str]]]]] = None

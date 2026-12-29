@@ -42,8 +42,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.133.0"
-DATE_STR ="2026-12-27"
+VERSION ="2.134.1"
+DATE_STR ="2026-12-29"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -3216,6 +3216,7 @@ COMPONENTS =[
 "install_link":"/usr/local/bin/dmrgate.py",
 "unit_paths":{"dmrgate":("/usr/local/bin/dmrgate.py","/usr/local/lib/asl_dvs/dmrgate")},
 "category":"dmrgate",
+"in_place":True ,
 },
 {
 "name":"instmon",
@@ -8914,9 +8915,13 @@ def _fu_update_one(comp, row, new_path):
                          "old_ver": old_ver, "new_ver": new_ver})
     _fu_save()
 
-    _fu_set(current=f"{name}: uninstalling v{old_ver}")
-    log_event(f"Full Update: {name}: uninstalling v{old_ver}", "info")
-    rc = _fu_run_cli(installed_link(comp), "--uninstall")
+    rc = 0
+    if comp.get("in_place"):
+        log_event(f"Full Update: {name}: v{new_ver} goes over v{old_ver} without an uninstall, so what it built stays", "info")
+    else:
+        _fu_set(current=f"{name}: uninstalling v{old_ver}")
+        log_event(f"Full Update: {name}: uninstalling v{old_ver}", "info")
+        rc = _fu_run_cli(installed_link(comp), "--uninstall")
     quiet_forget(comp["service"])
     if _fu_stop_ev.is_set():
         ok, state = False, "stopped by you"
@@ -13226,7 +13231,7 @@ function wireButtons() {
           if (!confirm('Full Update from GitHub?\\n\\n' + (comps.length ? 'One at a time:\\n' + comps.join('\\n') + '\\n\\n' : '') +
                        (scr.length ? 'New scripts:\\n' + scr.join('\\n') + '\\n\\n' : '') +
                        (man.length ? 'Manuals:\\n' + man.join('\\n') + '\\n\\n' : '') +
-                       'GitHub is checked again first. Then full quieting: every service this node can do without is stopped, Asterisk and the bridges too, so the node is off the air until it ends. Each component is uninstalled and the new version installed; one that fails is put back and skipped. Then the manuals that are new or changed on GitHub are downloaded. instmon goes last -- this page reconnects after it restarts.')) { btn.disabled = false; return; }
+                       'GitHub is checked again first. Then full quieting: every service this node can do without is stopped, Asterisk and the bridges too, so the node is off the air until it ends. Each component is uninstalled and the new version installed (DMR_1701_Gateway goes over the old one, so its hotspot programs stay); one that fails is put back and skipped. Then the manuals that are new or changed on GitHub are downloaded. instmon goes last -- this page reconnects after it restarts.')) { btn.disabled = false; return; }
           await postAction({action: 'full_update', confirm: true});
         } else if (action === 'gh_update') {
           if (btn.dataset.older === '1') {
@@ -14604,8 +14609,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
   <div id="gh-notes" class="small muted" style="display:none;margin-top:.35rem">
     Full Update: downloads and checks every newer file first, then full quieting: it stops every service the node can
     do without (Asterisk and the bridges too) and clears the memory. Then it uninstalls the old and
-    installs the new one component at a time (instmon last). A component that fails is put back, skipped and
-    listed at the end. New install scripts only go to the Scripts library -- they are never run for you.
+    installs the new one component at a time (instmon last). DMR_1701_Gateway is installed over the old version, so its
+    hotspot programs stay. A component that fails is put back, skipped and listed at the end. New install scripts only go to the Scripts library -- they are never run for you.
     Stop Full Update puts the tool it is on back to the version it had and skips the rest.
     Quiet System is on the System tab.</div>
 </div>
@@ -15295,6 +15300,7 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
     server_version =f"instmon/{VERSION }"
     protocol_version = "HTTP/1.1"
     timeout =60 
+    disable_nagle_algorithm = True
 
     def send_header(self, keyword, value):
         if keyword.lower() in ("content-length", "transfer-encoding"):

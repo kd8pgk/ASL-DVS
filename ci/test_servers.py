@@ -23,21 +23,21 @@ SHARED_AUTH_STATE = "/run/asl_dvs/auth_session.json"
 
 SERVERS = {
     "nodecontrol": {"file": "nodecontrol_v9_3_132_20261218.py", "port": 8989, "scheme": "http"},
-    "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_135_20261223.py", "port": 8989, "scheme": "https", "plain_loopback": True},
+    "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_136_20261229.py", "port": 8989, "scheme": "https", "plain_loopback": True},
     "sysmon": {"file": "sysmon_v6_14_7_20261227.py", "port": 9999, "scheme": "https", "plain_loopback": True},
-    "sysmon_pi02w": {"file": "sysmon_pi02w_v6_13_117_20261227.py", "port": 9999, "scheme": "https", "plain_loopback": True},
+    "sysmon_pi02w": {"file": "sysmon_pi02w_v6_13_118_20261229.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "nodetalker": {"file": "nodetalker_v0_17_23_20261226.py", "port": 8993, "scheme": "https", "health": "/api/health", "plain_loopback": True},
     "amp_nodetalker": {"file": "amp_nodetalker_v0_3_7_20261101.py", "port": 8993, "scheme": "https", "health": "/api/health"},
     "noderecorder": {"file": "noderecorder_v0_27_0_20261226.py", "port": 8995, "scheme": "https", "health": "/api/health", "plain_loopback": True},
     "piper_dashboard": {"file": "piper_dashboard_v0_19_0_20261226.py", "port": 8765, "scheme": "http", "health": "/api/status", "health_expect": b"engine_ok"},
-    "pibrary": {"file": "pibrary_v0_20_0_20261227.py", "port": 9000, "scheme": "http", "health": "/api/health",
+    "pibrary": {"file": "pibrary_v0_20_1_20261229.py", "port": 9000, "scheme": "http", "health": "/api/health",
                 "dirs_env": {"PIBRARY_CONFIG_DIR": "config", "PIBRARY_STAGE_DIR": "staged"}, "login_password": True},
-    "instmon": {"file": "instmon_v2_133_0_20261227.py", "port": 8990, "scheme": "http", "health": "/",
+    "instmon": {"file": "instmon_v2_134_1_20261229.py", "port": 8990, "scheme": "http", "health": "/", "light": "/api/whoami",
                 "health_expect": b"<html", "error_keys": ("message",),
                 "dirs_env": {"INSTMON_CONFIG_DIR": "config", "INSTMON_LIBRARY_DIR": "library"},
                 "files_env": {"INSTMON_SUITELOG": "run/suitelog.jsonl", "INSTMON_SUITELOG_FLAG": "run/suitelog.on",
                               "INSTMON_RECORDER_STATUS_URL": None}},
-    "wifimon": {"file": "wifimon_v5_71_0_20261226.py", "port": 8991, "scheme": "http", "health": "/api/whoami",
+    "wifimon": {"file": "wifimon_v5_72_0_20261229.py", "port": 8991, "scheme": "http", "health": "/api/whoami",
                 "health_expect": b'"version"', "error_keys": ("message",)},
     "44helper": {"file": "44helper_v0_1_120_20261227.py", "port": 9997, "scheme": "http",
                  "error_keys": ("message",)},
@@ -323,6 +323,24 @@ def make_case(key):
             status, _, body = self.server.request("GET", self.server.spec["health"])
             self.assertEqual(status, 200)
             self.assertIn(self.server.spec.get("health_expect", b'"ok"'), body)
+
+        def test_replies_on_an_open_connection_do_not_wait(self):
+            spec = self.server.spec
+            if spec["scheme"] == "https":
+                conn = http.client.HTTPSConnection("127.0.0.1", spec["port"], timeout=10, context=ssl._create_unverified_context())
+            else:
+                conn = http.client.HTTPConnection("127.0.0.1", spec["port"], timeout=10)
+            took = []
+            try:
+                for _ in range(8):
+                    began = time.monotonic()
+                    conn.request("GET", spec.get("light", spec["health"]))
+                    conn.getresponse().read()
+                    took.append(time.monotonic() - began)
+            finally:
+                conn.close()
+            self.assertLess(min(took[1:]), 0.03, "every reply waited: it is sent in two pieces and the second is held back "
+                                                 "(disable_nagle_algorithm)")
 
         @unittest.skipUnless(key in WORK_MS, "this tool does not report its own work time yet")
         def test_a_get_reply_says_how_long_the_server_worked(self):

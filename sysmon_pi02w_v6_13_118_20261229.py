@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.117-pi02w"
+VERSION      = "6.13.118-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -516,14 +516,24 @@ def _run_with_stderr(cmd: list, timeout: int = 5) -> "tuple[str, str]":
         return "", ""
 
 def get_hostname() -> str:
-    return _run(["hostname", "-s"]) or "unknown"
+    return _socket.gethostname().split(".", 1)[0] or "unknown"
 
 def get_kernel() -> str:
-    return _run(["uname", "-r"]) or "unknown"
+    return os.uname().release or "unknown"
 
 def get_uptime() -> str:
-    raw = _run(["uptime", "-p"])
-    return raw.replace("up ", "", 1) if raw.startswith("up ") else raw or "unknown"
+    try:
+        secs = int(float(Path("/proc/uptime").read_text().split()[0]))
+    except (OSError, ValueError, IndexError) as e:
+        log.debug("get_uptime: %s", e)
+        return "unknown"
+    parts = []
+    for name, size in (("decade", 315360000), ("year", 31536000), ("week", 604800), ("day", 86400), ("hour", 3600),
+                       ("minute", 60)):
+        n, secs = divmod(secs, size)
+        if n or name == "minute":
+            parts.append(f"{n} {name}{'' if n == 1 else 's'}")
+    return ", ".join(parts)
 
 def get_load() -> dict:
     try:
@@ -692,6 +702,16 @@ def get_service_installed(unit: str) -> bool:
     r = _run(["systemctl", "list-unit-files", "--no-pager", "--no-legend", unit],
              timeout=5)
     return bool(r.strip())
+
+def svc_unit_info(units, run):
+    out = {}
+    text = run(["show", "-p", "Id,LoadState,ActiveState,SubState,Result,ExecMainStatus,NRestarts,ActiveEnterTimestampMonotonic",
+                *units]) or ""
+    for block in text.split("\n\n"):
+        kv = dict(ln.split("=", 1) for ln in block.splitlines() if "=" in ln)
+        if kv.get("Id"):
+            out[kv["Id"]] = kv
+    return out
 
 _ROOT_EXEMPT_UNITS = {
     "asterisk.service", "fail2ban.service",
@@ -1341,26 +1361,22 @@ def _m17hosts_fetch() -> dict:
     return {"ok": False, "changed": False, "source": "",
             "count": 0, "generated": "", "error": last_error}
 
-def _probe_socket(port: str, proto: str) -> bool:
-    try:
-        flag = "-tlnp" if proto == "tcp" else "-ulnp"
-        raw  = _run(["ss", flag], timeout=4)
-        return f":{port}" in raw
-    except Exception as e:
-        log.debug("_probe_socket: %s", e)
-        return False
-
-def run_quick_tests(pinned: list) -> dict:
+def run_quick_tests(pinned: list, listening: list) -> dict:
     results: dict = {}
+    units = [e["unit"] for e in pinned if "group" not in e and _validate_unit(e["unit"])]
+    info = svc_unit_info(units, lambda args: _run(["systemctl", *args], timeout=10)) if units else {}
+    open_ports = {(e["proto"], e["port"]) for e in listening}
     for entry in pinned:
         if "group" in entry:
             continue
         unit = entry["unit"]
-        if not get_service_installed(unit):
+        kv = info.get(unit)
+        installed = kv.get("LoadState") != "not-found" if kv else get_service_installed(unit)
+        if not installed:
             results[unit] = "na"
             continue
 
-        state = get_service_state(unit)
+        state = kv.get("ActiveState") if kv else get_service_state(unit)
         if state not in ("active", "activating", "reloading"):
             results[unit] = "fail"
             continue
@@ -1370,7 +1386,7 @@ def run_quick_tests(pinned: list) -> dict:
         port  = entry.get("port",  "-")
         proto = entry.get("proto", "-")
         if port not in ("-", "parse", "", None):
-            if not _probe_socket(port, proto):
+            if ("tcp" if proto == "tcp" else "udp", port) not in open_ports:
                 ok = False
 
         cfg_path = entry.get("config", "-")
@@ -1422,15 +1438,14 @@ def _parse_ss_entries(raw: str) -> list:
         })
     return entries
 
-def check_port_duplicates() -> dict:
-    raw = _ss_tlnpu_fetch()
-    if not raw:
-        return {}
+def check_port_duplicates(listening: "list | None" = None) -> dict:
+    if listening is None:
+        listening = _parse_ss_entries(_ss_tlnpu_fetch())
 
     seen_pid:  "dict[str, set]" = {}
     all_procs: "dict[str, list]" = {}
 
-    for e in _parse_ss_entries(raw):
+    for e in listening:
         key = f"{e['proto']}:{e['port']}"
         if key not in seen_pid:
             seen_pid[key]  = set()
@@ -1572,13 +1587,14 @@ def _bg_poll_loop() -> None:
             poll_count += 1
 
             if poll_count % 3 == 0:
+                listening = _parse_ss_entries(_ss_tlnpu_fetch())
                 try:
-                    qt = run_quick_tests(_pinned)
+                    qt = run_quick_tests(_pinned, listening)
                     _update_state(quick_tests=qt)
                 except Exception as exc:
                     _log(f"bg_poll: quick_tests error — {exc}", stderr=True)
                 try:
-                    pc = check_port_duplicates()
+                    pc = check_port_duplicates(listening)
                     _update_state(port_conflicts=pc)
                 except Exception as exc:
                     _log(f"bg_poll: port_conflicts error — {exc}", stderr=True)
@@ -13916,6 +13932,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     timeout = 20
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):
         pass
