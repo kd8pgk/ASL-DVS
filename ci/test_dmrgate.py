@@ -8491,7 +8491,7 @@ class RealDStar(RealRooms):
         self.until(lambda: self.row()["text"] == text, wait)
 
     def test_the_tune_cycle_through_rooms_and_tgif(self):
-        one, two = self.rooms[8:]
+        one, two = self.rooms[8:10]
         self.assertEqual(self.pick("DMR2DSTAR", "XRF012 A"), (200, "Keyed up on Room XRF012 A on DMR2DSTAR for you. Leave the handheld on TG 9 to hear it."))
         self.shows("Linked to XRF012 A")
         self.assertEqual(one.asked, b"N0CALL  BA")
