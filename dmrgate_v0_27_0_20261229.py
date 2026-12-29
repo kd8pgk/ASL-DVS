@@ -6308,8 +6308,8 @@ def units_state():
 
 ROOM_HEARD_RE = re.compile(r"Received (?:(?:YSF Header|M17 audio|D-Star audio): Src:|NXDN (?:header|late entry) from) ([A-Za-z0-9]\S{2,9})\s")
 ROOM_NAMED = r"(?:M17-\w{3}|(?:XRF|DCS|REF)\d{3}|%s) [A-Z]" % STAR_CALL
-ROOM_CALL_RE = re.compile(r"(?:(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"|(?:Switched|Linking) to reflector (\d+(?! )|%s))" % ROOM_NAMED)
-ROOM_LOST_RE = re.compile(r"(?:Trying to find non existent YSF reflector with an id of|Unable to find reflector) (\d+(?! )|%s)" % ROOM_NAMED)
+ROOM_CALL_RE = re.compile(r"(?:(?:Connect|\(re-\)connection) to (\d+) - \"([^\"]*?) *\"|(?:Switched|Linking) to reflector (%s|\d+))" % ROOM_NAMED)
+ROOM_LOST_RE = re.compile(r"(?:Trying to find non existent YSF reflector with an id of|Unable to find reflector) (%s|\d+)" % ROOM_NAMED)
 STAR_SAYS = tuple((re.compile(words.replace("ROOM", r"((?:XRF|DCS|REF)\d{3} [A-Z]|%s +[A-Z])" % STAR_CALL).replace("LINK", "(?:DExtra|D-Plus|DCS) link to")), shown) for words, shown in (
     ("Link command from .+ to ROOM issued via ", "Linking to reflector %s"), ("ROOM is unknown, ignoring link request", "Unable to find reflector %s"),
     ("LINK ROOM established", "Linked to %s"), ("LINK ROOM has failed, relinking", "Link lost to %s"), ("LINK ROOM was refused", "Linking rejected by %s"),

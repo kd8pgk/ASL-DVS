@@ -2296,7 +2296,7 @@ class Install(Base):
         self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys + self.m.P25.keys + self.m.DSTAR.keys + self.m.M17.keys})
         self.assertIn("Changed Reflectors.h, Reflectors.cpp, M17Network.h, M17Network.cpp and M17Gateway.cpp: a room can be picked again", self.out("m17"))
         self.assertIn("Changed MBEVocoder.h, MBEVocoder.cpp, DMR2M17.cpp, MMDVMNetwork.cpp, M17Network.cpp, Conf.h, Conf.cpp, ModeConv.h, ModeConv.cpp and Makefile: it works", self.out("m17link"))
-        self.assertIn("Changed boost/algorithm/string.hpp, boost/circular_buffer.hpp, boost/container_hash/hash.hpp, boost/lexical_cast.hpp, VersionInfo/GitVersion.h, VersionInfo/Makefile and Common/RepeaterHandler.cpp: it says which room", self.out("dstar"))
+        self.assertIn("Changed boost/algorithm/string.hpp, boost/circular_buffer.hpp, boost/container_hash/hash.hpp, boost/lexical_cast.hpp, VersionInfo/GitVersion.h, VersionInfo/Makefile, Common/RepeaterHandler.cpp, Common/CacheManager.h, Common/CacheManager.cpp and Common/HostsFilesManager.cpp: it says which room", self.out("dstar"))
         self.assertIn("Changed DStarNetwork.h, DStarNetwork.cpp, MBEVocoder.h, MBEVocoder.cpp, DMR2DSTAR.cpp, ", self.out("dstarlink"))
         self.assertNotIn("M17Network", self.out("dstarlink"))
         self.assertTrue(self.m.bridge_ready(self.m.M17) and self.m.bridge_ready(self.m.DSTAR))
@@ -6345,6 +6345,7 @@ class DStar(Rooms):
         self.on()
         self.repeater(call="W9RPT", module="B", link="REF")
         self.repeater(call="KB9XYZ", module="C", link="XRF", host="192.0.2.5")
+        self.repeater(call="9A1RPT", module="A", link="REF")
         self.m.tune({"net": "DMR2DSTAR", "tg": "W9RPT B"})
         up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
         self.m.units_state = lambda: {name: dict(up) for name in self.m.shown_units()}
@@ -6353,7 +6354,7 @@ class DStar(Rooms):
         for said, state, text in ((call("W9RPT  B"), "warn", "Calling W9RPT B"), ("D-Plus link to W9RPT  B established", "ok", "Linked to W9RPT B"), ("D-Plus link to W9RPT  B has failed", "warn", "The repeater closed the link. Press Start to call it again."),
                                   (call("W9RPT  B"), "warn", "Calling W9RPT B"), ("D-Plus link to W9RPT  B was refused", "warn", self.m.REP_REFUSED), (call("KB9XYZ C"), "warn", "Calling KB9XYZ C"),
                                   ("DExtra link to KB9XYZ C was refused", "warn", "The repeater turned this Pi away. It may not have that module."), (call("W9RPT  B"), "warn", "Calling W9RPT B"),
-                                  ("W9RPT  B is unknown, ignoring link request", "warn", self.m.REP_UNKNOWN % "W9RPT B"), ("D-Plus link to W9GONE B established", "warn", self.m.REP_UNKNOWN % "W9RPT B"),
+                                  ("W9RPT  B is unknown, ignoring link request", "warn", self.m.REP_UNKNOWN % "W9RPT B"), ("D-Plus link to W9GONE B established", "warn", self.m.REP_UNKNOWN % "W9RPT B"), (call("9A1RPT A"), "warn", "Calling 9A1RPT A"), ("D-Plus link to 9A1RPT A established", "ok", "Linked to 9A1RPT A"),
                                   ("Unlink command issued via UR Call by N0CALL", "ok", "Ready, no room linked")):
             self.assertRegex(said, "^(?:%s)" % self.b.tells)
             self.say(self.b.units[0], said)
