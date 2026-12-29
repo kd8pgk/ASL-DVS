@@ -1,6 +1,27 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_23_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_24_0_20261229.py`. Newest entries first.
+
+## 0.24.0 (2026-12-29)
+
+**The DM-1701 card shows what the radio says about itself.**
+
+- Just before the hotspot starts, the gateway asks the DM-1701 a few questions over the same USB cable (RadioFoundry's debug link)
+  and lets go of the port again. The **DM-1701** card on the Edit tab then shows:
+  - **Firmware build**: the release, who built it, its commit and its date.
+  - **Battery** (or the supply voltage), only if the radio reports one. It is as it was when the hotspot started.
+  - **Hotspot last ended**: closed by the Pi, ended on the radio, the USB connection lost, or nothing heard from the Pi.
+  - **Radio last started**: switched on, or restarted by its watchdog, a crash or low voltage, and when.
+  - **Last crash**, if the radio kept one.
+- **Copy all** has the same lines and **the DM-1701's own log**, with the time of each line. The radio hands each line out once, so
+  the gateway keeps them until the Pi restarts (the newest 12,000 letters or so).
+- **Nothing on the radio is changed.** Three questions are used: the version, the status pages and the log. No command that keys up,
+  tunes, writes or restarts the radio is in the program.
+- **It never holds up the hotspot.** A radio that does not answer costs about a second, a slow one 4 seconds, and the hotspot starts
+  in any case. An older RadioFoundry without this link only gets the line "The radio gave none".
+- After the update, the gateway renews the hotspot's service by itself and restarts the hotspot once, when nobody is talking. The
+  hotspot programs are not built again.
+- It has been tried with a made-up radio only. Which of these lines a real DM-1701 gives is not known yet.
 
 ## 0.23.0 (2026-12-29)
 

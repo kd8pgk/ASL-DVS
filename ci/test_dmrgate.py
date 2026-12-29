@@ -11,6 +11,7 @@ import json
 import os
 import pwd
 import re
+import select
 import shutil
 import signal
 import socket
@@ -1306,6 +1307,225 @@ class Radio(Base):
         self.assertEqual(self.calls, [("try-restart", "mmdvmhost.service")])
         with unittest.mock.patch.object(self.m, "_last_port", lambda: self.path("dev", "ttyACM1")):
             self.assertFalse(self.m.keep_port())
+
+
+def link_crc(data):
+    value = 0xFFFF
+    for byte in data:
+        value ^= byte << 8
+        for _ in range(8):
+            value = ((value << 1) ^ 0x1021) & 0xFFFF if value & 0x8000 else (value << 1) & 0xFFFF
+    return bytes((value & 0xFF, value >> 8))
+
+
+BUILT = "proto=1\nview=10\ngit=0123456789abcdef0123\ngit_time=1766966400\nrelease=v1.9.0\nsource=official\nboard=dm1701\nfeatures=DEBUGLINK,HOSTLINK,USB\nuptime_ms=7200000\npreset=full\noff=\n"
+VIEWS = {5: "section=hotspot\nhostlink=idle\nhostlink.left=closed\nhs.starts=4\n",
+         7: "section=features\nbattery=low\nbattery_pct=18\nbattery_mv=7300\ncharging=1\n",
+         21: "section=crash\ncrash.built=1\ncrash.valid=1\ncrash.kind=5\ncrash.uptime_ms=5400000\ncrash.build=aabbccddeeff0011\n",
+         23: "section=reset\nreset.built=1\nreset.cause=watchdog\nreset.why=none\nreset.uptime_ms=5400000\n"}
+
+
+class UsbRadio(threading.Thread):
+    def __init__(self, version=BUILT, views=None, log=("7000000 hotspot closed\n", "7100000 key up\n"), lost=3, noise=b"", answers=True):
+        super().__init__(daemon=True)
+        self.fd, self.port_fd = os.openpty()
+        self.port = os.ttyname(self.port_fd)
+        self.version, self.views, self.log, self.lost, self.noise, self.answers = version, VIEWS if views is None else views, list(log), lost, noise, answers
+        self.asked, self.bad, self.on = [], [], True
+
+    def say(self, command, seq, payload):
+        body = bytes((command, seq)) + len(payload).to_bytes(2, "little") + payload
+        os.write(self.fd, self.noise + b"\xa5\x5a" + body + link_crc(body))
+
+    def reply(self, command, seq, payload):
+        if command == 0x02 and self.version is not None:
+            return b"\0" + self.version.encode()
+        if command == 0x09 and payload[0] in self.views:
+            return b"\0" + (7200000).to_bytes(4, "little") + b"\xff" + self.views[payload[0]].encode()
+        if command == 0x08 and self.log is not None:
+            said, lost = self.log.pop(0) if self.log else "", self.lost
+            self.lost = 0
+            return b"\0" + lost.to_bytes(4, "little") + bytes((bool(self.log),)) + said.encode()
+        return b"\x02" if command == 0x09 else b"\x01"
+
+    def run(self):
+        buf = b""
+        while self.on:
+            if not select.select([self.fd], [], [], 0.05)[0]:
+                continue
+            buf += os.read(self.fd, 4096)
+            while len(buf) >= 8 and len(buf) >= 8 + buf[4]:
+                size = buf[4] + 256 * buf[5]
+                body, tail, head, buf = buf[2:6 + size], buf[6 + size:8 + size], buf[:2], buf[8 + size:]
+                if head != b"\xa5\x5a" or link_crc(body) != tail:
+                    self.bad.append(body)
+                self.asked.append((body[0], body[4:]))
+                if self.answers:
+                    self.say(body[0] | 0x80, body[1], self.reply(body[0], body[1], body[4:]))
+
+    def stop(self):
+        self.on = False
+        self.join(2)
+        os.close(self.fd)
+        os.close(self.port_fd)
+
+
+class RadioReport(Base):
+    def setUp(self):
+        super().setUp()
+        self.kept, self.m.REPORT_PATH = self.m.REPORT_PATH, self.path("report.json")
+        self.m.write_reader()
+
+    def read(self, radio, port=""):
+        radio.start()
+        self.addCleanup(radio.stop)
+        write(self.path("host.ini"), "[Modem]\nUARTPort=%s\n" % (port or radio.port))
+        began = time.monotonic()
+        said = subprocess.run([self.m.REPORT_TOOL, self.path("host.ini"), self.m.REPORT_PATH], capture_output=True, text=True, timeout=20)
+        self.took = time.monotonic() - began
+        self.assertEqual(said.stderr, "")
+        return said.returncode
+
+    def rows(self):
+        return {name: (text, tone) for name, text, tone, _at in self.m.report_rows(self.m.radio_report())}
+
+    def test_the_check_value_of_the_documentation(self):
+        reader = {"__name__": "reader"}
+        exec(compile(self.m.RADIO_READER, "reader", "exec"), reader)
+        self.assertEqual((reader["crc"](b"123456789"), link_crc(b"123456789")), (b"\xb1\x29", b"\xb1\x29"))
+
+    def test_everything_the_radio_can_say(self):
+        radio = UsbRadio()
+        self.assertEqual(self.read(radio), 0)
+        self.assertEqual(radio.bad, [])
+        self.assertEqual(radio.asked, [(2, b""), (9, b"\x05"), (9, b"\x07"), (9, b"\x15"), (9, b"\x17"), (8, b""), (8, b"")])
+        self.assertEqual(self.rows(), {
+            "Firmware build": ("v1.9.0, official build, 0123456789, 2025-12-29", ""),
+            "Battery": ("Low, 18%, 7.3 V, charging", "warn"),
+            "Hotspot last ended": ("Closed by the Pi, for a stop or a restart", ""),
+            "Radio last started": ("Restarted by its watchdog: the firmware had stopped answering", "warn"),
+            "Last crash": ("A hang, 90 minutes after a start, build aabbccddee", ""),
+            "Radio report": ("Read when the hotspot started", "")})
+        at = {name: at for name, _text, _tone, at in self.m.report_rows(self.m.radio_report())}
+        self.assertAlmostEqual(at["Radio report"], time.time(), delta=5)
+        self.assertAlmostEqual(at["Radio last started"], time.time() - 7200, delta=5)
+        log = self.m.report_log(self.m.radio_report())
+        self.assertEqual(log[0], "(3 older lines were lost)")
+        self.assertEqual([line.partition("  ")[2] for line in log[1:]], ["hotspot closed", "key up"])
+        self.assertAlmostEqual(time.mktime(time.strptime(time.strftime("%Y-%m-%d ") + log[2][:8], "%Y-%m-%d %H:%M:%S")) % 86400, (time.time() - 100) % 86400, delta=5)
+
+    def test_only_questions_that_change_nothing_are_in_the_reader(self):
+        self.assertEqual(re.findall(r"^VERSION, LOG, VIEW = (.+)$", self.m.RADIO_READER, re.M), ["0x02, 0x08, 0x09"])
+        self.assertEqual(sorted(set(re.findall(r"\.ask\((\w+)", self.m.RADIO_READER))), ["LOG", "VERSION", "VIEW"])
+
+    def test_a_radio_that_says_nothing_does_not_hold_up_the_hotspot(self):
+        for radio in (UsbRadio(answers=False), UsbRadio(version=None)):
+            self.assertEqual(self.read(radio), 0)
+            self.assertLess(self.took, 3)
+            self.assertEqual({command for command, _payload in radio.asked}, {2})
+            self.assertEqual(self.rows(), {"Radio report": ("The radio gave none when the hotspot started. An older RadioFoundry may not have it", "off")})
+
+    def test_a_radio_that_is_unplugged_while_it_is_asked(self):
+        radio = UsbRadio()
+        radio.reply = lambda command, seq, payload: os.close(radio.fd) or setattr(radio, "on", False)
+        radio.say = lambda command, seq, payload: None
+        radio.stop = lambda: os.close(radio.port_fd)
+        self.assertEqual(self.read(radio), 1)
+        self.assertLess(self.took, 0.9)
+        self.assertIsNone(self.m.radio_report())
+
+    def test_a_radio_that_talks_without_end_is_left(self):
+        radio = UsbRadio(log=["%d line\n" % n for n in range(100000)])
+        radio.reply = lambda command, seq, payload, reply=radio.reply: time.sleep(0.45) or reply(command, seq, payload)
+        self.assertEqual(self.read(radio), 0)
+        self.assertLess(self.took, 6)
+        self.assertIn("Firmware build", self.rows())
+
+    def test_noise_on_the_line_is_passed_over(self):
+        radio = UsbRadio(noise=b"\xe0\x03\x00\xa5\xa5\x5a\x82\x01\x02\x00\x00\x41\x00\x00")
+        self.assertEqual(self.read(radio), 0)
+        self.assertEqual(self.rows()["Battery"], ("Low, 18%, 7.3 V, charging", "warn"))
+
+    def test_a_radio_with_less_to_say(self):
+        self.read(UsbRadio(version="proto=1\ngit=abc\n", views={7: "section=features\nbattery=none\nbattery_pct=0\nbattery_mv=0\n", 23: "section=reset\nreset.cause=software\nreset.why=crash\n"}, log=()))
+        self.assertEqual(self.rows(), {"Firmware build": ("abc", ""), "Radio last started": ("Restarted after a crash", "warn"), "Radio report": ("Read when the hotspot started", "")})
+        self.assertNotIn("warn", {tone for text, tone in self.m.WHY_SAYS.values() if "USB" in text})
+
+    def test_lines_the_radio_gave_before_are_kept(self):
+        self.read(UsbRadio(log=("1000 first\n",), lost=0))
+        self.read(UsbRadio(log=("2000 second\n",), lost=0))
+        self.read(UsbRadio(answers=False))
+        self.assertEqual([line.partition("  ")[2] for line in self.m.report_log(self.m.radio_report())], ["first", "second"])
+        for n in range(4):
+            self.read(UsbRadio(log=["%d %s\n" % (n, "x" * 900)] * 8, lost=0))
+        with open(self.m.REPORT_PATH, encoding="utf-8") as fh:
+            self.assertLess(sum(len(row[3]) for row in json.load(fh)["log"]), 12001)
+
+    def test_no_radio_leaves_the_last_report(self):
+        self.read(UsbRadio())
+        before = self.rows()
+        self.assertEqual(self.read(UsbRadio(), self.path("dev", "gone").replace(self.tmp, "/dev")), 1)
+        self.assertEqual(self.rows(), before)
+
+    def test_a_damaged_report_is_no_report(self):
+        self.assertIsNone(self.m.radio_report())
+        for text in ("", "{", "[]", "{\"mono\": 1}", json.dumps({"mono": "x", "version": "", "views": {}, "log": []}), json.dumps({"mono": 1, "version": "", "views": {}, "log": [[1, 2]]}), " " * 300000,
+                     *('{"mono": %s, "version": "git=1", "views": {}, "log": [[%s, %s, 0, "1 x"]]}' % row for row in (("NaN", "1", "1"), ("Infinity", "1", "1"), ("-5", "1", "1"), ("1e300", "1", "1"), ("1", "NaN", "1"), ("1", "1", "1" + "0" * 400)))):
+            write(self.m.REPORT_PATH, text)
+            self.assertIsNone(self.m.radio_report(), text[:40])
+        self.assertEqual(self.m.report_rows(None), [])
+        write(self.path("other"), json.dumps({"mono": 1, "version": "git=1", "views": {}, "log": []}))
+        os.remove(self.m.REPORT_PATH)
+        os.symlink(self.path("other"), self.m.REPORT_PATH)
+        self.assertIsNone(self.m.radio_report())
+
+    def test_copy_all_and_the_page_log_have_it(self):
+        self.fill()
+        self.installed()
+        self.m._run = lambda cmd, timeout=0: ""
+        self.assertNotIn("DM-1701's own log", self.m.log_view("all"))
+        self.read(UsbRadio())
+        self.m.status_view()
+        self.m.report_told()
+        self.m.report_told()
+        text = self.m.log_view("all")
+        self.assertRegex(text, r"\nBattery: Low, 18%, 7\.3 V, charging, [A-Z][a-z]{2} [0-9]{2} [0-9:]{8}\n")
+        self.assertRegex(text, r"\n== The DM-1701's own log ==\n\(3 older lines were lost\)\n[0-9:]{8}  hotspot closed\n[0-9:]{8}  key up\n")
+        self.assertEqual(text.count("DM-1701: Firmware build: "), 1)
+
+    def test_an_older_install_gets_the_new_service_once(self):
+        self.fill()
+        self.installed()
+        self.m.WATCH.read = lambda args: None
+        unit = self.path("units", "mmdvmhost.service")
+        self.assertFalse(self.m.keep_units())
+        text = self.m.hotspot_units()["mmdvmhost.service"]
+        write(unit, "".join(line for line in text.splitlines(True) if not line.startswith(("ExecStartPre", "RuntimeDirectory"))))
+        os.remove(self.m.REPORT_TOOL)
+        with unittest.mock.patch.object(self.m, "job_now", lambda: {"running": True}):
+            self.assertFalse(self.m.keep_units())
+        with unittest.mock.patch.object(self.m.WATCH, "refresh", lambda limit: {"now": {"way": "in"}}):
+            self.assertFalse(self.m.keep_units())
+        self.assertEqual(self.calls, [])
+        self.assertTrue(self.m.keep_units())
+        self.assertEqual(self.calls, [("daemon-reload",), ("try-restart", "mmdvmhost.service")])
+        with open(unit, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), text)
+        self.assertTrue(os.access(self.m.REPORT_TOOL, os.X_OK))
+        self.assertFalse(self.m.keep_units())
+        self.assertEqual(len(self.calls), 2)
+
+    def test_the_service_reads_the_radio_first_and_starts_without_it(self):
+        text = self.m.hotspot_units()["mmdvmhost.service"]
+        self.assertIn("RuntimeDirectory=dmrgate-radio\nRuntimeDirectoryPreserve=yes\nExecStartPre=-/usr/bin/timeout 10 %s ${CREDENTIALS_DIRECTORY}/MMDVM-Host.ini %s\nExecStart=" % (self.m.REPORT_TOOL, self.m.REPORT_PATH), text)
+        self.assertEqual(self.kept, "/run/dmrgate-radio/report.json")
+        self.assertNotIn("ExecStartPre", self.m.hotspot_units()["dmrgateway.service"])
+        if shutil.which("systemd-analyze"):
+            self.fill()
+            self.installed()
+            path = self.path("units", "mmdvmhost.service")
+            got = subprocess.run(["systemd-analyze", "verify", path], capture_output=True, text=True, timeout=60)
+            self.assertEqual([line for line in (got.stderr + got.stdout).splitlines() if path in line], [])
 
 
 class Units(Base):
@@ -4632,7 +4852,8 @@ class Ysf(Rooms):
         self.assertIn("\nPartOf=dmrgate-ysf.service\n", units["dmrgate-dmr2ysf.service"])
         self.assertNotIn("PartOf", units["dmrgate-ysf.service"])
         self.assertIn("\nLoadCredential=ysf_rooms.json:%s\nRuntimeDirectory=dmrgate-ysf\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/ysf_rooms.json /run/dmrgate-ysf/rooms.json\nExecStart=" % self.m.YSF.json, units["dmrgate-ysf.service"])
-        self.assertNotIn("ExecStartPre", units["dmrgate-dmr2ysf.service"] + "".join(self.m.hotspot_units().values()))
+        self.assertNotIn("ExecStartPre", units["dmrgate-dmr2ysf.service"] + self.m.hotspot_units()["dmrgateway.service"])
+        self.assertEqual(self.m.hotspot_units()["mmdvmhost.service"].count("ExecStartPre"), 1)
         self.assertFalse(set(units) & set(self.m.DVS_UNITS))
         self.assertEqual(len({self.m.HOST_UDP, self.m.GATE_UDP, *[getattr(bridge, port) for bridge in self.m.BRIDGES for port in ("udp", "back", "link", "gate", "out")]}), 22)
         if shutil.which("systemd-analyze"):
@@ -5238,6 +5459,42 @@ class P25(Rooms):
         self.assertIn("\nVoiceLevel=9\n", self.m.ini_text("DMR2NXDN.ini", self.m.load_settings(), None))
         self.m._systemctl = lambda *args, timeout=0: done(1, err="no such unit")
         self.assertEqual(level(3)[0], 500)
+
+
+REPORT_JS = r"""
+const fs = require("fs"), input = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }), out = { errors: [], wide: {} };
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  const names = ["Firmware build", "Battery", "Hotspot last ended", "Radio last started", "Last crash", "Radio report"];
+  const read = () => page.evaluate((names) => [[...document.querySelectorAll("#facts > div")].map((d) => [d.querySelector("dt").textContent, d.querySelector("dd").textContent, d.querySelector("dd").className]).filter((x) => names.includes(x[0])), document.querySelector("#dmhint").textContent], names);
+  await page.goto(input.url);
+  await page.waitForSelector("#favs .fav");
+  await page.click("#tab-edit");
+  await page.click("[data-fold=dmbody]");
+  await page.waitForFunction(() => document.querySelectorAll("#facts > div").length > 3);
+  out.none = await read();
+  fs.writeFileSync(input.path, input.full);
+  await page.waitForFunction(() => /Battery/.test(document.querySelector("#facts").textContent));
+  out.full = await read();
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
+  await page.click("#dmcopy");
+  await page.waitForFunction(() => window.copied);
+  out.copied = await page.evaluate(() => window.copied);
+  for (const w of [1280, 390, 320]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    out.wide[w] = await page.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, document.querySelector("#facts").scrollWidth - document.querySelector("#facts").clientWidth));
+    if (input.shots) await (await page.$("section:has(#dmhead)")).screenshot({ path: input.shots + "/report" + w + ".png" });
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
 
 
 JOIN_JS = r"""
@@ -6201,6 +6458,27 @@ class Page(Web):
         if out.get("skip"):
             self.skipTest(out["skip"])
         return out
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_radio_report_on_its_card(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.plug_in()
+        self.m.Watch.read = lambda watch, args: None
+        self.m._gh_fetch_impl = lambda url, _limit, head=None: HOST_LIST
+        self.m.REPORT_PATH = self.path("report.json")
+        views = {str(section): text for section, text in VIEWS.items()}
+        full = json.dumps({"mono": time.monotonic(), "version": BUILT, "views": views, "log": []})
+        out = self.browse(REPORT_JS, full=full, path=self.m.REPORT_PATH, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual((out["none"][0], out["none"][1]), ([], "The hotspot connection doesn't report battery or temperature. Check those on the radio."))
+        self.assertEqual([row[0] for row in out["full"][0]], ["Firmware build", "Battery", "Hotspot last ended", "Radio last started", "Last crash", "Radio report"])
+        self.assertRegex(out["full"][0][1][1], r"^Low, 18%, 7\.3 V, charging, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{2}:[0-9]{2}")
+        self.assertEqual([row[2] for row in out["full"][0]], ["", "warn", "", "warn", "", ""])
+        self.assertEqual(out["full"][1], "The battery is as it was when the hotspot started. To see it now, look on the radio.")
+        self.assertIn("\nBattery: Low, 18%", out["copied"])
+        self.assertEqual(out["wide"], {"1280": 0, "390": 0, "320": 0})
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_an_import_makes_one_card_of_two(self):

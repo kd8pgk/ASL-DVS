@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.23.0"
+VERSION = "0.24.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -3779,10 +3779,142 @@ WantedBy=multi-user.target
        "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path, run, program_path(key), ini)
 
 
+REPORT_RUN = "/run/dmrgate-radio"
+REPORT_PATH = os.path.join(REPORT_RUN, "report.json")
+REPORT_TOOL = os.path.join(PROGRAM_DIR, "bin", "dm1701-report")
+REPORT_MAX = 262144
+RADIO_READER = r'''#!/usr/bin/python3 -I
+import contextlib
+import json
+import os
+import re
+import select
+import sys
+import termios
+import time
+import tty
+
+VERSION, LOG, VIEW = 0x02, 0x08, 0x09
+SECTIONS = (5, 7, 21, 23)
+WHOLE, FIRST = 4.0, 0.5
+KEPT = 12000
+
+
+def crc(data):
+    value = 0xFFFF
+    for byte in data:
+        value ^= byte << 8
+        for _ in range(8):
+            value = (value << 1 ^ 0x1021 if value & 0x8000 else value << 1) & 0xFFFF
+    return value.to_bytes(2, "little")
+
+
+class Link:
+    def __init__(self, fd, end):
+        self.fd, self.end, self.seq, self.buf = fd, end, 0, b""
+
+    def frame(self, until):
+        while True:
+            at = self.buf.find(b"\xa5\x5a")
+            self.buf = self.buf[at:] if at >= 0 else self.buf[-1:]
+            if at >= 0 and len(self.buf) >= 6:
+                size = int.from_bytes(self.buf[4:6], "little")
+                if size > 1024:
+                    self.buf = self.buf[2:]
+                    continue
+                if len(self.buf) >= size + 8:
+                    body, tail = self.buf[2:size + 6], self.buf[size + 6:size + 8]
+                    if crc(body) == tail:
+                        self.buf = self.buf[size + 8:]
+                        return body[0], body[1], body[4:]
+                    self.buf = self.buf[2:]
+                    continue
+            left = min(until, self.end) - time.monotonic()
+            if left <= 0 or not select.select([self.fd], [], [], left)[0]:
+                return None
+            more = os.read(self.fd, 2048)
+            if not more:
+                raise OSError("the radio is gone")
+            self.buf += more
+
+    def ask(self, command, payload=b"", tries=2):
+        for _ in range(tries):
+            self.seq = self.seq + 1 & 0xFF
+            body = bytes((command, self.seq)) + len(payload).to_bytes(2, "little") + payload
+            os.write(self.fd, b"\xa5\x5a" + body + crc(body))
+            until = time.monotonic() + FIRST
+            while True:
+                got = self.frame(until)
+                if got is None:
+                    break
+                if got[:2] == (command | 0x80, self.seq):
+                    return got[2][1:] if got[2][:1] == b"\0" else None
+        return None
+
+
+def read(port, old):
+    out = {"mono": time.monotonic(), "version": "", "views": {}, "log": old}
+    fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        tty.setraw(fd)
+        mode = termios.tcgetattr(fd)
+        mode[4] = mode[5] = termios.B115200
+        termios.tcsetattr(fd, termios.TCSANOW, mode)
+        termios.tcflush(fd, termios.TCIOFLUSH)
+        link = Link(fd, time.monotonic() + WHOLE)
+        out["version"] = (link.ask(VERSION) or b"").decode("ascii", "replace")
+        if not out["version"]:
+            return out
+        for section in SECTIONS:
+            got = link.ask(VIEW, bytes((section,)))
+            if got:
+                out["views"][str(section)] = got[5:].decode("ascii", "replace")
+        said, lost, more = "", 0, 1
+        while more and len(said) < 8000:
+            got = link.ask(LOG, tries=1)
+            if not got or len(got) < 5:
+                break
+            lost, more, said = lost + int.from_bytes(got[:4], "little"), got[4], said + got[5:].decode("ascii", "replace")
+        if said or lost:
+            up = re.search(r"^uptime_ms=(\d{1,15})$", out["version"], re.M)
+            out["log"] = old + [[out["mono"], int(up.group(1)) if up else 0, lost, said]]
+    finally:
+        with contextlib.suppress(OSError, termios.error):
+            termios.tcflush(fd, termios.TCOFLUSH)
+        os.close(fd)
+    while len(out["log"]) > 1 and sum(len(row[3]) for row in out["log"]) > KEPT:
+        out["log"] = out["log"][1:]
+    return out
+
+
+def main(ini, path):
+    with open(ini, encoding="utf-8") as fh:
+        port = re.search(r"^UARTPort=(/dev/\S+)$", fh.read(), re.M).group(1)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            old = [row for row in json.load(fh)["log"] if len(row) == 4 and isinstance(row[3], str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        old = []
+    report = read(port, old)
+    with open(path + ".new", "w", encoding="utf-8") as fh:
+        json.dump(report, fh)
+    os.replace(path + ".new", path)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1], sys.argv[2])
+    except (OSError, AttributeError, termios.error):
+        sys.exit(1)
+'''
+
+
 def hotspot_units():
+    read = "RuntimeDirectory=%s\nRuntimeDirectoryPreserve=yes\nExecStartPre=-/usr/bin/timeout 10 %s ${CREDENTIALS_DIRECTORY}/%s %s\n" % (
+        os.path.basename(REPORT_RUN), REPORT_TOOL, HOST_INI, REPORT_PATH)
     return OrderedDict([
         (NET_UNIT, unit_text("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "net", NET_INI, after=[bridge.units[1] for bridge in BRIDGES])),
-        (HOST_UNIT, unit_text("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", "host", HOST_INI, (NET_UNIT,), (NET_UNIT,))),
+        (HOST_UNIT, unit_text("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", "host", HOST_INI, (NET_UNIT,), (NET_UNIT,), run=read)),
     ])
 
 
@@ -3798,6 +3930,124 @@ def bridge_units(bridge):
 
 def bridge_units_old(bridge):
     return [(name, text) for name, text in bridge_units(bridge).items() if unit_owner(name) == "ours" and file_old(os.path.join(UNIT_DIR, name), text)]
+
+
+def write_reader():
+    os.makedirs(os.path.dirname(REPORT_TOOL), exist_ok=True)
+    atomic_write(REPORT_TOOL, RADIO_READER, mode=0o755, skip_same=True)
+
+
+def report_words(text):
+    rows = (line.partition("=") for line in text.splitlines()) if isinstance(text, str) else ()
+    return {key: "".join(ch for ch in value if " " <= ch <= "~").strip()[:80] for key, sep, value in rows if sep}
+
+
+def _whole(value):
+    return int(value) if isinstance(value, str) and re.fullmatch(r"\d{1,12}", value) else 0
+
+
+REPORT = {"stamp": None, "now": None, "told": None}
+
+
+def _within(value, most):
+    if not 0 <= value <= most:
+        raise ValueError("out of range")
+    return value
+
+
+def radio_report():
+    try:
+        fd = os.open(REPORT_PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        if stamp == REPORT["stamp"]:
+            return REPORT["now"]
+        body = fh.read(REPORT_MAX + 1) if stat.S_ISREG(st.st_mode) else b""
+    try:
+        raw = json.loads(body) if len(body) <= REPORT_MAX else None
+        words = report_words(raw["version"])
+        for section in ("5", "7", "21", "23"):
+            words.update(report_words(raw["views"].get(section, "")))
+        now = {"mono": _within(raw["mono"], time.monotonic() + 1), "words": words,
+               "log": [(_within(mono, time.monotonic() + 1), _within(up, 1e12), _within(lost, 1e12), str(said)) for mono, up, lost, said in raw["log"][-20:]]}
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        now = None
+    REPORT.update(stamp=stamp, now=now)
+    return now
+
+
+def wall_clock(mono):
+    return time.time() - (time.monotonic() - mono)
+
+
+LEFT_SAYS = {"none": ("Not since the radio was switched on", ""), "user": ("Ended on the radio itself", ""), "closed": ("Closed by the Pi, for a stop or a restart", ""),
+             "gone": ("The USB connection was lost", "warn"), "idle": ("The radio heard nothing from the Pi for a while", "warn")}
+START_SAYS = {"power": ("Switched on", ""), "watchdog": ("Restarted by its watchdog: the firmware had stopped answering", "warn"),
+              "brownout": ("Restarted because its voltage dropped. The battery may be weak", "warn"), "pin": ("Restarted by its reset line", "")}
+WHY_SAYS = {"crash": ("Restarted after a crash", "warn"), "capture_fault": ("Restarted after a fault", "warn"), "settings_reset": ("Restarted after its settings were reset", ""),
+            "cps": ("Restarted by the programming software", ""), "power_key": ("Restarted with its power key", ""), "power_off": ("Switched off and on", ""), "debuglink": ("Restarted over USB", "")}
+CRASH_SAYS = {"1": "A fault", "2": "A stack overflow", "3": "Out of memory", "4": "A failed check", "5": "A hang", "6": "A stall"}
+SOURCE_SAYS = {"official": "official build", "service": "build service", "pr": "test build", "local": "local build", "fork": "build of a fork"}
+BATTERY_SAYS = {"ok": ("Good", "ok"), "low": ("Low", "warn"), "critical": ("Almost empty", "bad")}
+
+
+def _long(ms):
+    minutes = ms // 60000
+    return "%d days" % (minutes // 1440) if minutes >= 2880 else "%d hours" % (minutes // 60) if minutes >= 120 else _count(minutes, "minute", "minutes") if minutes else "less than a minute"
+
+
+def report_rows(report):
+    if report is None:
+        return []
+    words, at = report["words"], wall_clock(report["mono"])
+    if not words:
+        return [["Radio report", "The radio gave none when the hotspot started. An older RadioFoundry may not have it", "off", at]]
+    rows, built = [], _whole(words.get("git_time"))
+    build = [words.get("release"), SOURCE_SAYS.get(words.get("source")), words.get("git", "")[:10],
+             time.strftime("%Y-%m-%d", time.gmtime(built)) if 0 < built < 1e11 else ""]
+    if any(build):
+        rows.append(["Firmware build", ", ".join(part for part in build if part), "", 0])
+    if words.get("battery") in BATTERY_SAYS:
+        text, tone = BATTERY_SAYS[words["battery"]]
+        percent, volts = _whole(words.get("battery_pct")), _whole(words.get("battery_mv")) / 1000
+        rows.append(["Battery", ", ".join([text] + ["%d%%" % percent] * (0 < percent <= 100) + ["%.1f V" % volts] * bool(volts) + ["charging"] * (words.get("charging") == "1")), tone, at])
+    elif _whole(words.get("supply_mv")):
+        rows.append(["Supply", "%.1f V" % (_whole(words["supply_mv"]) / 1000), "", at])
+    if words.get("hostlink.left") in LEFT_SAYS:
+        rows.append(["Hotspot last ended", *LEFT_SAYS[words["hostlink.left"]], 0])
+    up = _whole(words.get("uptime_ms"))
+    if words.get("reset.cause"):
+        rows.append(["Radio last started", *(START_SAYS.get(words["reset.cause"]) or WHY_SAYS.get(words.get("reset.why")) or ("Restarted", "")), at - up / 1000 if up else 0])
+    if words.get("crash.valid") == "1":
+        rows.append(["Last crash", ", ".join([CRASH_SAYS.get(words.get("crash.kind"), "Unknown"), _long(_whole(words.get("crash.uptime_ms"))) + " after a start"] +
+                                             ["build " + words["crash.build"][:10]] * bool(words.get("crash.build"))), "", 0])
+    return rows + [["Radio report", "Read when the hotspot started", "", at]]
+
+
+def report_text(rows):
+    return ["%s: %s%s" % (name, text, ", " + time.strftime("%b %d %H:%M:%S", time.localtime(at)) if at else "") for name, text, _tone, at in rows]
+
+
+def report_log(report):
+    out = []
+    for mono, up, lost, said in report["log"] if report else ():
+        if lost:
+            out.append("(%s lost)" % _count(lost, "older line was", "older lines were"))
+        for line in said.splitlines():
+            line = "".join(ch for ch in line if " " <= ch <= "~")[:300]
+            ms, _, text = line.partition(" ")
+            out.append("%s  %s" % (time.strftime("%H:%M:%S", time.localtime(wall_clock(mono) - (up - _whole(ms)) / 1000)), text) if up and _whole(ms) else line)
+    return out[-200:]
+
+
+def report_told():
+    rows = report_rows(radio_report())
+    if rows and REPORT["told"] != REPORT["stamp"]:
+        REPORT["told"] = REPORT["stamp"]
+        log_event("DM-1701: %s" % ". ".join(report_text(rows)), "warn" if any(tone in ("warn", "bad") for _name, _said, tone, _at in rows) else "info")
 
 
 def our_units(names):
@@ -4046,7 +4296,7 @@ def drop_hotspot_files():
 
 
 def hotspot_files():
-    return [ini_path(name) for name in (HOST_INI, NET_INI, *BRIDGE_INIS)] + [bridge.json for bridge in BRIDGES] + [OWN_ID_PATH, NX_OWN_PATH]
+    return [ini_path(name) for name in (HOST_INI, NET_INI, *BRIDGE_INIS)] + [bridge.json for bridge in BRIDGES] + [OWN_ID_PATH, NX_OWN_PATH, REPORT_PATH]
 
 
 def drop_files(paths):
@@ -5002,6 +5252,7 @@ def step_boot(job):
     for bridge in BRIDGES:
         if bridge_wanted(settings, bridge):
             units.update(bridge_units(bridge))
+    write_reader()
     for name, text in units.items():
         atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
         job.say("Wrote %s" % os.path.join(UNIT_DIR, name))
@@ -5618,7 +5869,7 @@ def status_view():
         "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()), "lists": lists_mark(settings),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
         "next": upnext, "onpath": upnext in (PLUG_SAYS, OFF_SAYS),
-        "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
+        "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "", "report": report_rows(radio_report()),
         "nets": net_states(use, units, seen, bool(old)), "tune": tune, "main": use.main, "open": use.open,
         "lost": lost_call(seen["calls"]) if running else None, "now": seen["now"], "last": seen["last"], "calls": seen["calls"][::-1], "today": seen["today"],
         "power": POWERS[settings["radio"]["power"]],
@@ -6104,6 +6355,23 @@ def keep_net():
     return True
 
 
+def keep_units():
+    if not hotspot_complete() or job_now()["running"]:
+        return False
+    old = {name: text for name, text in hotspot_units().items() if file_old(os.path.join(UNIT_DIR, name), text)}
+    if (not old and os.path.exists(REPORT_TOOL) and not file_old(REPORT_TOOL, RADIO_READER)) or WATCH.refresh(settings_now()["radio"]["limit"])["now"]:
+        return False
+    with HOTSPOT_LOCK:
+        write_reader()
+        for name, text in old.items():
+            atomic_write(os.path.join(UNIT_DIR, name), text, mode=0o644)
+        if old:
+            _systemctl("daemon-reload")
+            _systemctl("try-restart", *old)
+            log_event("The hotspot's services are updated.")
+    return True
+
+
 def keep_rooms():
     settings = settings_now()
     if settings_missing(settings) or job_now()["running"]:
@@ -6131,7 +6399,7 @@ def job_told():
 def keeper_loop():
     beat, said = 0, {}
     while True:
-        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("Rooms", keep_rooms, 5), ("User IDs", ids_keep, 100)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Hotspot programs", job_told, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10), ("Rooms", keep_rooms, 5), ("Hotspot services", keep_units, 5), ("Radio report", report_told, 5), ("User IDs", ids_keep, 100)):
             if beat % every:
                 continue
             try:
@@ -6451,11 +6719,14 @@ def log_all():
             "Handheld: %s" % ("last keyed up on %s at %s%s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"]), ", signal lost after %.1f seconds" % s["lost"]["secs"]
                                                                if s["lost"] and s["lost"]["at"] == tune["keyed"]["at"] else "") if tune["keyed"] else "no key-up heard yet"),
             "Network in use: %s" % ("none, disconnected" if tune["silent"] else s["open"] or "all of them")]
+    rows += report_text(s["report"])
     rows += ["Other services: %s" % ", ".join("%s %s" % (row["name"], row["text"].lower()) for row in others if row["found"]) for others in (others_view(False),) if others]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
     parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), *[(bridge.keys[0], bridge.mode + " log") for bridge in BRIDGES if bridge_wanted(settings_now(), bridge)], ("page", "This page's log"))]
+    if radio_report():
+        parts.insert(-1, ("The DM-1701's own log", report_log(radio_report())))
     return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
 
 
@@ -11044,7 +11315,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div><label for="limit">Longest transmission</label><select id="limit"></select></div></div>
 <div class="acts"><button class="btn green" type="submit" id="rsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="rundo">Undo</button></div>
 </form></section>
-<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button><button class="btn small" type="button" id="dmcopy" title="Copies everything on this card">Copy</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></div></section>
+<section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="dmhead">DM-1701</h2><small id="dmline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="dmbody" aria-controls="dmbody" aria-describedby="dmhead" aria-expanded="false">Show</button><button class="btn small" type="button" id="dmcopy" title="Copies everything on this card">Copy</button></div></div></div><div id="dmbody" style="display:none"><dl id="facts"></dl><p class="hint" id="dmhint" style="padding:12px 16px;border-top:1px solid var(--border)"></p></div></section>
 <div class="col" id="nets"></div>
 <div id="savebar"><p id="enote" role="status"></p><div class="acts"><button class="btn green" type="button" id="esave" style="flex-grow:2">Save</button><button class="btn" type="button" id="ereload">Reload</button></div></div>
 <div class="acts"><button class="btn" type="button" id="nadd" style="flex:0 1 220px">Add a network</button></div>
@@ -11242,6 +11513,7 @@ const pad=(n)=>String(n).padStart(2,"0");
 function span(s){s=Math.max(0,Math.floor(s));const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+" d "+pad(h)+":"+pad(m):h?h+" h "+m+" min":m?m+" min":s+" s";}
 function talk(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+" h "+m+" min":m?m+" min "+s%60+" s":s+" s";}
 function clock24(t){return new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});}
+function stamp(t){return new Date(t*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});}
 function clock(t){return new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
 function facts(node,rows){put(node,rows.map(([k,v,c])=>{const d=el("div");d.append(el("dt","",k),el("dd",c||"",v));return d;}));}
 function fill(sel,rows){put(sel,rows.map(([v,t])=>{const o=el("option","",t);o.value=v;return o;}));}
@@ -11773,6 +12045,8 @@ function drawStatus(s){
   if(s.host.note)rows.push(["Last message",s.host.note,"bad"]);
   rows.push(["Connection",s.radio?"USB serial, "+s.radio.dev:"Not plugged in",s.radio?"":"bad"]);
   rows.push(["Firmware",s.firmware||"Not known yet",s.firmware?"":"off"]);
+  for(const [k,v,c,at] of s.report)rows.push([k,v+(at?", "+stamp(at):""),c]);
+  put($("dmhint"),[s.report.some((r)=>r[0]==="Battery")?"The battery is as it was when the hotspot started. To see it now, look on the radio.":"The hotspot connection doesn't report battery or temperature. Check those on the radio."]);
   const n=nowText(s);rows.push(["Now",n[0],n[1]]);
   if(s.last)rows.push(["Last call",[(s.last.way==="in"?"From ":"Sent ")+(s.last.from||"unknown"),placeText(s.last.place)].filter(Boolean).join(", ")+", "+talk(s.last.secs)+", "+clock(s.last.at)+(s.last.cut?", signal lost":""),s.last.cut?"warn":""]);
   if(s.lost)rows.push(["Signal lost","If the handheld is near the DM-1701, its signal may be too strong: set it to its lowest power, move it farther away, or update RadioFoundry (a fix came on December 26, 2026). If it is far away, its signal may be too weak.","warn"]);
