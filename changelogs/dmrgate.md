@@ -1,6 +1,15 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_32_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_33_0_20261229.py`. Newest entries first.
+
+## 0.33.0 (2026-12-29)
+- **The page stops its own key-up when your handheld keys up.** After you pick a room or press Start, the page
+  sends a disconnect and a short key-up of its own, about three seconds in all. A handheld that keyed up in that time was
+  mixed with it: the room could get broken-up voice, and the log cut the call in pieces and counted losses that
+  were not there. Now the page listens for the handheld, ends its own call at once and hands over. On the test bench, the
+  room hears the handheld within a quarter of a second on YSF, NXDN, P25, D-Star and M17, and nothing is lost.
+- The page says so when it happens, and so does the log on **This page**.
+- The disconnect that goes to the network you leave is still sent whole.
 
 ## 0.32.0 (2026-12-29)
 - **The copied log starts with the sliders.** Copy all shows where the voice
