@@ -1,6 +1,34 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_39_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_41_0_20261230.py`. Newest entries first.
+
+## 0.41.0 (2026-12-30)
+
+**Gateway Mobile has the same tabs as the dashboard: Gateway, System and Edit.** Only the page changed: nothing to press on the Install card, and no new app to
+install.
+
+- **Gateway:** three buttons above one list pick **Favorites**, **Last heard** or **Through this gateway**. Favorites is first. The list has more room: the
+  second "Favorites" title is gone and Power is one line.
+- **System** is new on the phone: Power, the readings, Services, Network and Logs, as on the dashboard. Messages no longer send you to a web browser for it.
+- **The Last Heard tab is gone.**
+- **Updates** is directly above **Library** on the Edit tab, on the dashboard and on the phone.
+- **Text size** on the phone has a slider for each of the three lists and for System.
+
+## 0.40.0 (2026-12-30)
+
+**The lists are on the Gateway tab, and everything you set up is on the Edit tab.** Only the page changed: nothing to press on the Install card.
+
+- **Gateway tab:** the favorites are on the left half and **Last heard** or **Through this gateway** on the right half. Two buttons above the right half
+  pick which of the two shows; Last heard is first. Both halves scroll with the page. In a narrow window the list is below the favorites.
+- **The controls of the favorites stay in place**, from the network menu to Transmit off, over the full width as before. The list buttons stay as well when
+  the window is tall enough. The line about Start is now at the top of the favorites list.
+- **The Last Heard tab is gone.** The last heard list is read while it shows on the Gateway tab.
+- **Edit tab:** **SD card**, **Updates**, **Other services on this Pi**, **Voice test** and **Library** came over from the System tab, with their state in the
+  title bar.
+- **Power** is one line under the tabs on System and Edit, and stays there while the page scrolls. The System tab keeps the readings, Services, Network and Logs.
+- After an update from the Edit tab the page loads itself again, unless something typed there is not saved yet.
+- A control reached with the keyboard is no longer hidden behind the bars at the top and the bottom.
+- **Gateway Mobile** keeps its three tabs. Its Edit tab has the same new cards and the Power line.
 
 ## 0.39.0 (2026-12-30)
 
