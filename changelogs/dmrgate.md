@@ -1,6 +1,17 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_35_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_36_0_20261230.py`. Newest entries first.
+
+## 0.36.0 (2026-12-30)
+**Press Update on the Install card once** (Edit tab). Until then the YSF slider and the M17 change do nothing.
+- **YSF has a "Your voice" slider too,** on the DMR2YSF card of the Edit tab: As it comes, +3, +6 or +9 dB, as NXDN, P25, D-Star and M17 have. At
+  "As it comes" the voice still goes over unchanged. On the test bench +9 dB made a voice that came in at -18 dB arrive in the room at -10 dB. The YSF log tells the
+  level in the room and gives the same hints as the other modes. After the slider is moved, your next call joins the same room again by itself.
+- **Your voice keeps its treble in the M17 rooms.** The M17 voice decoder makes everything below 1000 Hz louder, so your voice sounded dull in the rooms. The gateway now
+  makes that part softer before it sends it, and the rest louder to match. In recorded voices the difference between bass and treble was up to 6 dB
+  and is now 2 dB or less. The voice you hear from other M17 stations stays the same.
+- **The Network card of the System tab shows the digital voice modes** that are switched on: YSF, NXDN, P25, D-Star and M17, each with the room it is in.
+- **The Voice test card has a Copy the results button.** It shows when a test is done, next to **Test the voice**.
 
 ## 0.35.0 (2026-12-30)
 **Press Update on the Install card once** (Edit tab). Until then room changes can still be missed, and the log has no voice line.

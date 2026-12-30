@@ -1633,8 +1633,8 @@ class Units(Base):
             self.assertEqual(m.echo_view()["text"], "The call could not be kept: no")
         self.assertEqual(stat.S_IMODE(os.stat(m.ECHO_PATH).st_mode), 0o600)
         rows = m.log_view("echo").splitlines()
-        self.assertEqual(rows[1], "Echo call, YSF, GB-Echo")
-        data = m.zlib.decompress(m.base64.b64decode("".join(rows[2:])))
+        self.assertEqual(rows[1:3], ["Echo call, YSF, GB-Echo", "YSF sliders: your voice as it comes"])
+        data = m.zlib.decompress(m.base64.b64decode("".join(rows[3:])))
         self.assertEqual([data[0], data[5:9], data[60], data[65:69]], [0, b"DMRD", 2, b"YSFD"])
         self.assertEqual([kind for _text, kind in told], ["info", "info", "info", "err"])
 
@@ -4254,19 +4254,22 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const show = page.locator("#vtcard [data-fold]");
   out.shut = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded")];
   await show.click();
-  out.open = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded"), await rows()];
+  out.open = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded"), await rows(), await page.isVisible("#vtcopy")];
   await page.click("#vtest");
   await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dd")].some((n) => n.textContent === "Testing"));
   out.busy = [await page.isDisabled("#vtest"), await page.textContent("#toast")];
   await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dt")].some((n) => n.textContent === "Tested"));
   out.done = [await page.isDisabled("#vtest"), (await rows()).slice(0, 5)];
   out.bare = await page.isVisible("#logecho");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
+  await page.click("#vtcopy");
+  await page.waitForFunction(() => document.querySelector("#vtcopy").textContent === "Copied!");
+  out.results = await page.evaluate(() => window.copied);
   await page.click("#ekeep");
   await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dt")].some((n) => n.textContent === "Echo call"));
   out.waits = [(await rows()).pop(), await page.textContent("#toast"), await page.isVisible("#logecho")];
   await page.waitForSelector("#logecho:visible");
   out.kept = [(await rows()).pop(), await page.isDisabled("#ekeep")];
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
   await page.click("#logecho");
   await page.waitForFunction(() => document.querySelector("#logecho").textContent === "Copied!");
   out.copied = await page.evaluate(() => window.copied);
@@ -4307,10 +4310,13 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.modes = await copied("#logmodes");
   out.all = await copied("#logall");
   await page.waitForFunction(() => !document.getElementById("logmodes").textContent.includes("Copied"));
+  await page.waitForFunction(() => document.getElementById("netfacts").textContent.includes("M17"));
+  out.net = await page.$$eval("#netfacts dt", (x) => x.map((n) => [n.textContent, n.nextElementSibling.textContent]));
   for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
     await page.setViewportSize({ width, height });
     out.wide.push([width, await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), await page.$$eval("#logcopy, #logmodes, #logall", (x) => x.filter((n) => { const r = n.getBoundingClientRect(); return r.left < 8 || r.right > innerWidth - 8; }).length)]);
     if (input.shots) await page.locator("section:has(> .body > #logtext)").screenshot({ path: input.shots + "/modes" + width + ".png" });
+    if (input.shots) await page.locator("section:has(> #netfacts)").screenshot({ path: input.shots + "/net" + width + ".png" });
   }
   await browser.close();
   console.log(JSON.stringify(out));
@@ -5310,13 +5316,15 @@ class Ysf(Rooms):
         view = self.m.system_view()
         self.assertEqual([row["name"] for row in view["services"]], ["mmdvmhost", "dmrgateway", "dmrgate-ysf", "dmrgate-dmr2ysf", "dmrgate"])
         self.assertEqual([row["name"] for row in view["net"]["reach"]], ["BrandMeister", "TGIF"])
+        self.assertEqual(view["net"]["modes"], [{"name": "DMR2YSF", "mode": "YSF"}])
         self.assertEqual(list(self.m.heard_settings(self.m.settings_now(), True)["networks"]), ["BrandMeister", "TGIF"])
         self.m.journal_rows = lambda units, args: [(units[0], time.time(), "M: 2026-12-28 12:00:00.000 %s, a password is not-needed" % " ".join(units), "")]
         self.assertIn("dmrgate-ysf.service dmrgate-dmr2ysf.service, a password is not-needed", self.m.log_view("ysf"))
         self.assertIn("== YSF log ==", self.m.log_view("all"))
-        head = r"^DMR_1701_Gateway %s, \d{4}-\d\d-\d\d [0-9:]{8}, system up \d+ minutes\n" % re.escape(self.m.VERSION)
+        head = r"^DMR_1701_Gateway %s, \d{4}-\d\d-\d\d [0-9:]{8}, system up \d+ minutes\nYSF sliders: your voice as it comes\n" % re.escape(self.m.VERSION)
         self.assertRegex(self.m.log_view("modes"), head + r"\n== YSF log ==\n[0-9:]{8}  dmrgate-ysf\.service dmrgate-dmr2ysf\.service, a password is not-needed$")
         self.switch(False)
+        self.assertEqual(self.m.system_view()["net"]["modes"], [])
         self.assertNotIn("== YSF log ==", self.m.log_view("all"))
         self.assertEqual(self.m.log_view("modes"), "No mode is on. Switch one on on the Edit tab.")
 
@@ -5598,7 +5606,7 @@ class Nxdn(Rooms):
         self.assertIn("\nNXDN sliders: your voice as it comes\n", self.m.log_view("all"))
         self.m.bridge_level(self.m.NXDN, 9)
         text = self.m.log_view("modes")
-        self.assertRegex(text, r"^DMR_1701_Gateway .* minutes\nNXDN sliders: your voice \+9 dB\n\n== YSF log ==\n.*\n\n== NXDN log ==\n.*$")
+        self.assertRegex(text, r"^DMR_1701_Gateway .* minutes\nYSF sliders: your voice as it comes\nNXDN sliders: your voice \+9 dB\n\n== YSF log ==\n.*\n\n== NXDN log ==\n.*$")
         self.assertNotIn("Radio log", text)
         self.assertIn("dmrgate-nxdn.service dmrgate-dmr2nxdn.service", self.m.log_view("nxdn"))
         self.calls.clear()
@@ -5692,7 +5700,7 @@ class P25(Rooms):
         self.assertEqual([step["key"] for step in self.m.status_view()["install"]["steps"]], ["radio", "tools", "host", "net", "p25", "p25link", "boot"])
         about = self.about("DMR2P25")
         self.assertEqual((about["mode"], about["count"], about["list"], about["own"], about["level"]), ("P25", 2, "p25rooms", None, 0))
-        self.assertEqual([self.about(name)["level"] for name in ("DMR2YSF", "DMR2NXDN")], [None, 0])
+        self.assertEqual([self.about(name)["level"] for name in ("DMR2YSF", "DMR2NXDN")], [0, 0])
 
     def test_picking_a_room_and_the_files(self):
         self.on()
@@ -5737,7 +5745,7 @@ class P25(Rooms):
         level = lambda value, name="DMR2P25": self.m.save_net({"action": "save", "was": name, "net": {"level": value}})
         self.assertEqual(level(6), (200, "Your voice goes to the P25 rooms 6 dB louder. Wait 15 seconds before you talk."))
         self.assertEqual((self.ini("DMR2P25.ini")["DMR Network"]["VoiceLevel"], self.calls), ("6", [("try-restart", "dmrgate-dmr2p25.service")]))
-        self.assertEqual((self.m.load_settings()["levels"], self.about("DMR2P25")["level"]), ({"DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0}, 6))
+        self.assertEqual((self.m.load_settings()["levels"], self.about("DMR2P25")["level"]), ({"DMR2YSF": 0, "DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0}, 6))
         self.assertEqual(level(0), (200, "Your voice goes to the P25 rooms as it comes. Wait 15 seconds before you talk."))
         self.assertNotIn("VoiceLevel", self.ini("DMR2P25.ini")["DMR Network"])
         old = self.m.old_programs
@@ -5747,14 +5755,14 @@ class P25(Rooms):
         for bad in (1, 12, True, "loud", None, -3):
             with self.assertRaises(self.m.SettingsError):
                 level(bad)
-        with self.assertRaisesRegex(self.m.SettingsError, "Turn DMR2YSF on or off"):
-            level(3, "DMR2YSF")
         self.calls.clear()
+        self.assertEqual((level(3, "DMR2YSF"), self.calls), ((200, "Your voice goes to the YSF rooms 3 dB louder."), []))
+        self.assertIn("\nVoiceLevel=3\n", self.m.ini_text("DMR2YSF.ini", self.m.load_settings(), None))
         self.assertEqual((level(9, "DMR2NXDN"), self.calls), ((200, "Your voice goes to the NXDN rooms 9 dB louder."), []))
         raw = json.loads(read(self.m.CONF_PATH))
         raw["levels"] = {"DMR2NXDN": 9, "DMR2P25": 7, "Other": 3}
         write(self.m.CONF_PATH, json.dumps(raw))
-        self.assertEqual(self.m.load_settings()["levels"], {"DMR2NXDN": 9, "DMR2P25": 0, "DMR2DSTAR": 0, "DMR2M17": 0})
+        self.assertEqual(self.m.load_settings()["levels"], {"DMR2YSF": 0, "DMR2NXDN": 9, "DMR2P25": 0, "DMR2DSTAR": 0, "DMR2M17": 0})
         self.assertIn("\nVoiceLevel=9\n", self.m.ini_text("DMR2NXDN.ini", self.m.load_settings(), None))
         self.m._systemctl = lambda *args, timeout=0: done(1, err="no such unit")
         self.assertEqual(level(3)[0], 500)
@@ -6830,7 +6838,8 @@ class Page(Web):
         self.assertEqual(out["on"], "DMR2YSF is on. The room list is on its way.")
         self.assertEqual(out["after"], [["Hide", "Turn off"], True, "5 rooms. Type a name, a number, or a country such as US.", ["BrandMeister", "TGIF", "DMR2YSF"]])
         self.assertIn("On the handheld it is 7000052, and 7000000 leaves the room.", out["hint"])
-        self.assertEqual((out["nx"], out["level"]), ([False, False], []))
+        self.assertEqual(out["nx"], [False, False])
+        self.assertEqual(out["level"], [["As it comes", "+3 dB", "+6 dB", "+9 dB"], "As it comes", "Your voice goes to the YSF rooms 6 dB louder. Wait 15 seconds before you talk.", "+6 dB", "+6 dB"])
         self.assertIn("YSF rooms5", out["rooms"])
         self.assertEqual(out["found"], ["00074ES-PARROT-QB, Parrot", "99999DE-Parrot"])
         self.assertEqual(out["added"], ["ES-PARROT-QB is in the list. Press Save to keep it.", "DMR2YSF", "ES-PARROT-QB", "74", "PARROT"])
@@ -6961,7 +6970,7 @@ class Page(Web):
         self.assertEqual((out["tuned"], out["refused"]), ("Keyed up on Room 22022.", "Room 55 is not in the room list."))
         self.assertEqual((out["logs"], out["steps"][-3:]), (["Radio", "Networks", "P25", "This page"], ["5Build P25Gateway", "6Build DMR2P25", "7Start at boot"]))
         self.assertEqual(out["level"], [["As it comes", "+3 dB", "+6 dB", "+9 dB"], "As it comes", "Your voice goes to the P25 rooms 6 dB louder. Wait 15 seconds before you talk.", "+6 dB", "+6 dB"])
-        self.assertEqual(self.m.load_settings()["levels"], {"DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0})
+        self.assertEqual(self.m.load_settings()["levels"], {"DMR2YSF": 0, "DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0})
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_phone_app(self):
@@ -7020,10 +7029,12 @@ class Page(Web):
         self.m.journal_rows = lambda units, args: [("", 1.0, "said by " + mode.get(units, "a DMR program"), "")]
         out = self.browse(MODES_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual((out["errors"], out["label"]), ([], "Copy all modes"))
+        self.assertEqual([row[0] for row in out["net"]][-5:], ["YSF", "NXDN", "P25", "D-Star", "M17"])
+        self.assertEqual([row[1] for row in out["net"]][-5:], [net["text"] for name in [bridge.name for bridge in self.m.BRIDGES] for net in self.m.status_view()["nets"] if net["name"] == name])
         name = "DMR_1701_Gateway " + self.m.VERSION
         self.assertRegex(out["one"], "^%s, P25 log\nP25 sliders: your voice \\+9 dB\n[0-9:]{8}  said by P25$" % re.escape(name))
-        self.assertRegex(out["plain"], "^%s, YSF log\n[0-9:]{8}  said by YSF$" % re.escape(name))
-        sliders = ("\nNXDN sliders: your voice as it comes\nP25 sliders: your voice +9 dB\nD-Star sliders: your voice as it comes, bass you hear +6 dB, treble you hear 0 dB, bass you send 0 dB, treble you send 0 dB\n"
+        self.assertRegex(out["plain"], "^%s, YSF log\nYSF sliders: your voice as it comes\n[0-9:]{8}  said by YSF$" % re.escape(name))
+        sliders = ("\nYSF sliders: your voice as it comes\nNXDN sliders: your voice as it comes\nP25 sliders: your voice +9 dB\nD-Star sliders: your voice as it comes, bass you hear +6 dB, treble you hear 0 dB, bass you send 0 dB, treble you send 0 dB\n"
                    "M17 sliders: your voice as it comes\n")
         self.assertEqual(re.findall(r"== (.*) log ==\n[0-9:]{8}  said by (.*)", out["modes"]), [(bridge.mode, bridge.mode) for bridge in self.m.BRIDGES])
         self.assertTrue(out["modes"].startswith(name))
@@ -7054,7 +7065,8 @@ class Page(Web):
         out = self.browse(VOICE_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["shut"], [False, "Show", "false"])
-        self.assertEqual(out["open"], [True, "Hide", "true", []])
+        self.assertEqual(out["open"], [True, "Hide", "true", [], False])
+        self.assertRegex(out["results"], "^DMR_1701_Gateway %s, Voice test\n%s\nTested: [^\n]+$" % (re.escape(self.m.VERSION), "\n".join(re.escape("%s: %s" % (name, text)) for name, (_tone, text) in rows.items())))
         self.assertEqual(out["busy"], [True, "Testing the voice of each network. Nothing is sent."])
         self.assertEqual(out["done"], [False, [[name, text, tone] for name, (tone, text) in rows.items()]])
         self.assertEqual(out["wide"], [[width, 0, 0] for width in (320, 390, 768, 1280)])
@@ -8934,7 +8946,7 @@ class RealRooms(Base):
         self.assertGreaterEqual(len(voices[1]), 32)
         self.assertGreater(min(between), 15)
 
-    def louder(self, room, linked, read_voice, num="22022"):
+    def louder(self, room, linked, read_voice, num="22022", again=False):
         self.assertEqual(self.pick(self.b.name, num)[0], 200)
         self.until(lambda: self.row()["text"] == linked)
         time.sleep(1)
@@ -8953,7 +8965,11 @@ class RealRooms(Base):
             sent.append([voice for voice in map(read_voice, room.heard) if voice][1:])
         pitch, gain = [{voice[0] for voice in calls} for calls in sent], [sum(voice[1] for voice in calls) / len(calls) for calls in sent]
         print("Gain steps %.1f and %.1f" % tuple(gain))
-        self.assertEqual((pitch[0], room.gone), (pitch[1], 0))
+        self.assertEqual(pitch[0], pitch[1])
+        if again:
+            self.until(lambda: self.row()["text"] == linked)
+        else:
+            self.assertEqual(room.gone, 0)
         self.assertGreater(gain[1], gain[0])
 
     def keyed_over(self, room, num, linked):
@@ -9040,6 +9056,18 @@ class RealRooms(Base):
 
 @unittest.skipUnless(GATEWAY and BUILT["ysf"] and BUILT["link"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_YSFGATEWAY and ASL_TEST_DMR2YSF to built programs to run")
 class RealYsf(RealRooms):
+    def test_a_louder_voice_keeps_the_room(self):
+        white = bytes.fromhex("93d751219c2f6cd0ef0ff83df1")
+
+        def voice(data):
+            if len(data) != 155 or data[:4] != b"YSFD" or data[34] < 2 or data[34] & 1:
+                return None
+            sent = "".join(format(byte, "08b") for byte in data[35:])[280:384]
+            bits = "".join(str(int(sent[n]) ^ (white[at // 8] >> (7 - at % 8) & 1)) for at, n in enumerate(n for row in range(4) for n in range(row, 104, 4)))
+            first = bits[1:36:3]
+            return first[:4] + bits[91:94], int(first[8:] + bits[90], 2)
+        self.louder(self.rooms[0], "Linked to GB-Echo", voice, "52", True)
+
     def test_a_handheld_that_keys_up_early_gets_the_new_room(self):
         self.keyed_early(("52", "Linked to GB-Echo"), ("74", "Linked to ES-Parrot"))
 

@@ -1,4 +1,4 @@
-# Where DMR_1701_Gateway stands: 0.35.0, 2026-12-30
+# Where DMR_1701_Gateway stands: 0.36.0, 2026-12-30
 
 For the next session or agent. Read `CLAUDE.md` in the top folder first: its rules are binding. Then this text. `HANDOFF.md` next to it
 explains how the gateway works, but it describes 0.25.0; section 2 here lists what it does not know yet. D-Star repeater links have their own
@@ -6,15 +6,15 @@ handoff in `docs/handoff/dstar_repeater/`.
 
 ## 1. State
 
-- 0.35.0 is on `main` (testing channel). Nothing is half done.
+- 0.36.0 is on `main` (testing channel). Nothing is half done.
 - The missed room change of 0.34.0 is fixed (section 3).
-- 0.35.0 passed the gateway's own tests, the 80 tests with the real programs, and the server, security, Install Monitor and CI tests.
-- **Bench only:** 0.33.0 to 0.35.0 have not been reported from a real node yet. The owner has run 0.30.0 to 0.32.0 on a laptop node with
+- 0.36.0 passed the gateway's own tests, the 81 tests with the real programs, and the server, security, Install Monitor and CI tests.
+- **Bench only:** 0.35.0 and 0.36.0 have not been reported from a real node yet. The owner has run 0.30.0 to 0.34.0 on a laptop node with
   a DM-1701 and a DMR handheld.
 - On the air so far: YSF, NXDN, P25 and M17 rooms, their parrots or echo, and a D-Star repeater link. D-Star was called "better, still some robot in
   there" after 0.28.0; 0.30.0 changed the conversion again after that.
 
-## 2. What `HANDOFF.md` does not know (0.26.0 to 0.35.0)
+## 2. What `HANDOFF.md` does not know (0.26.0 to 0.36.0)
 
 `changelogs/dmrgate.md` has the details.
 
@@ -29,6 +29,7 @@ handoff in `docs/handoff/dstar_repeater/`.
 | 0.33.0 | The page's own key-up stops when the handheld keys up (`key_up`, `hand_keyed`) |
 | 0.34.0 | Early key-ups reach the new room; an interrupted disconnect is sent later (`leave_net`, `leave_rest`, `leave_late`, `key_turn`); D-Star is ended after 3 seconds when it does not stop |
 | 0.35.0 | A disconnect never holds the slot (`GATEWAY_EDITS`, `DMRGateway.cpp`; `slot_opens` on the page); the voice line in the log (`details` in `CallReport.h`, `compare` in the converters); Keep my next echo call (`echo_start`, `echo_listen`) |
+| 0.36.0 | `VoiceLevel` for DMR2YSF too (`LEVEL_CODE`, shared with DMR2NXDN); M17 treble (`BELOW_1K`, `ABOVE_1K` in `M17_VOICE`); the modes on the Network card (`modes` in `system_view`) |
 
 - D-Star ports on 127.0.0.1: DMR2DSTAR listens on 62073, DMRGateway's own port is 62074, then 62075 (DMR2DSTAR, mode side) and 62076 (DStarGateway).
   DStarGateway uses 62077 to the internet.
@@ -62,9 +63,8 @@ when it was the disconnect (YSF, NXDN, D-Star). `NEW_CALL` counts a header with 
 - P25, D-Star and M17 cut a call from a room in two at pauses of about half a second or more. D-Star loses the rest after a pause of 2.5 seconds.
 - P25 ends a call early when pieces arrive more than about 80 ms out of order.
 - A D-Star and M17 call in one of the owner's logs came out about 3 dB louder than expected. The bench does not show it. Unexplained.
-- **M17 loses treble.** Codec2's decoder, the same one in every M17 radio, raises everything below 1000 Hz. A DMR voice comes out 5 to 6 dB weaker above 1000 Hz in the
-  room. Measured with real speech in eight languages. Lowering the part below 1000 Hz by about 5 dB in the converter (`Up` in `M17_VOICE`)
-  brought the unevenness over 500 Hz bands from 2.6 to 1.6 dB on a copy. Not built: it changes how M17 sounds, so it needs the owner's go.
+- **M17 treble (fixed on the way out in 0.36.0).** Codec2's decoder, the same one in every M17 radio, raises everything below 1000 Hz. The gateway now sends that part 5 dB softer and
+  puts 4 dB back over the whole voice. That took the unevenness per 500 Hz band from 2.6 to 1.6 dB and cost 1 to 2 dB of loudness. Voices from M17 stations are not changed.
 - M17 also makes nearly all of a voice buzz (about 57% before, 88% after): Codec2 has one voiced/unvoiced choice for the whole 20 ms piece, not one per band.
 - DStarGateway takes over 10 seconds to stop when its sign-in server is silent or refuses. With no server there it stops at once. A server that answers normally
   was not tried, nor was the 3-second limit under a real systemd.
@@ -95,11 +95,10 @@ BIN=/path/to/bin NIGHT_FOCUS=1 NIGHT_SEED=77 NIGHT_MIN=25 LIMIT=2400 docs/handof
 
 Ask the owner before building any of these.
 
-- **M17 treble** (section 4).
 - An echo or parrot test from the page that scores what comes back
 - Finding repeaters through ircDDB; an AMBE stick for D-Star
 - Late entry for YSF calls (section 4)
-- Bringing `HANDOFF.md`, `patches/`, `build.sh` and the manual up to 0.35.0
+- Bringing `HANDOFF.md`, `patches/`, `build.sh` and the manual up to 0.36.0
 - Node Controller: read the link state after a repeater link, a D-Plus row in SysMon, DMR2DSTAR as one more DMR network for DVSwitch (see the D-Star repeater handoff)
 
 **Said no or not now:** an audio link from the DM-1701 to ASL3, an FM link or relay, a second dashboard, a bench kit for the radio.

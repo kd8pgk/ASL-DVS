@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.35.0"
+VERSION = "0.36.0"
 DATE_STR = "2026-12-30"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -112,7 +112,7 @@ STAR_WORDS = SimpleNamespace(
     count=lambda found: STAR_KINDS.index(found.group(1)) * 1000 + int(found.group(2)) if found.group(1) else STAR_OWN + repeater_at(found.group(0)),
     spell=lambda at: "%s%03d" % (STAR_KINDS[at // 1000], at % 1000) if at < STAR_OWN else repeater_call(at - STAR_OWN))
 YSF = SimpleNamespace(
-    name="DMR2YSF", mode="YSF", words=None, what="YSF (Fusion)", prefix=7, last=99999, span=999999, lends=False, level="", digits=5, sample="52", rule="A YSF room has a number of up to 5 digits.",
+    name="DMR2YSF", mode="YSF", words=None, what="YSF (Fusion)", prefix=7, last=99999, span=999999, lends=False, level="VoiceLevel", digits=5, sample="52", rule="A YSF room has a number of up to 5 digits.",
     keys=("ysf", "link"), inis=("YSFGateway.ini", "DMR2YSF.ini"), units=("dmrgate-ysf.service", "dmrgate-dmr2ysf.service"),
     udp=62053, back=62054, link=62055, gate=62056, out=62057,
     lists=("rooms",), url=os.environ.get("DMRGATE_ROOMS_URL", "https://www.pistar.uk/downloads/YSF_Hosts.txt"),
@@ -679,68 +679,7 @@ NEW_CALL = ("\t\t\t\tif((DataType == DT_VOICE_LC_HEADER) && (DataType != m_dmrLa
             "\t\t\t\t\theadTo = tx_dmrdata.getDstId();\n\n")
 
 
-LINK_EDITS = (
-    ("DMR2YSF.cpp", (
-        call_names("DMR2YSF", "m_lookup"),
-        NEW_CALL,
-        ("int main(int argc, char** argv)\n", "#include \"VoiceTest.h\"\n\nint main(int argc, char** argv)\n"),
-        test_switch("voiceTest(&CModeConv::getYSF, &CModeConv::putYSF);"),
-        ("ysfSrc.c_str(), ysfDst.c_str());\n", "ysfSrc.c_str(), ysfDst.c_str());\n\t\t\t\t\t\t\t\tm_dmrNetwork->caller(ysfSrc);\n"),
-        ("\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n", "\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n\t\t\t\t\t\t\tm_dmrNetwork->heard(fn, ft + 1U, 100U);\n"),
-        ("\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG)\n\t\t\t\t\t\tbreak;\n",
-         "\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG) {\n\t\t\t\t\t\tm_dmrLastDT = DataType;\n\t\t\t\t\t\tbreak;\n\t\t\t\t\t}\n"),
-        ("\tif (id == m_lastTG)\n\t\treturn;\n\n\tif (id == m_tgUnlink)\n\t\tsendYSFDisc();\n",
-         "\tif (id == m_tgUnlink) {\n\t\tsendYSFDisc();\n\t\tm_lastTG = 0U;\n\t\treturn;\n\t}\n\n\tif (id == m_lastTG)\n\t\treturn;\n"),
-        ("\tLogMessage(\"DMR TG not found in TGList\");\n", "\tsendYSFConn(id);\n"),
-        ("\t\tid = m_defsrcid;\n", "\t\tid = m_dstid;\n"))),
-    ("MMDVMNetwork.cpp", (
-        ("::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n",
-         "::memcmp(m_buffer, \"RPTPING\", 7U) == 0 && m_configLen == 0U) {\n\t\t\tunsigned char nak[10U];\n\t\t\t::memcpy(nak + 0U, \"MSTNAK\", 6U);\n"
-         "\t\t\t::memcpy(nak + 6U, m_buffer + 7U, 4U);\n\t\t\tm_socket.write(nak, 10U, m_rptAddress, m_rptPort);\n"
-         "\t\t} else if (::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n"),
-        ("\tunsigned char seqNo = m_buffer[4U];\n", "\tm_out.burst(m_buffer, true);\n\n\tunsigned char seqNo = m_buffer[4U];\n"),
-        ("\tbuffer[54U] = data.getRSSI();\n", "\tbuffer[54U] = data.getRSSI();\n\n\tm_in.burst(buffer, false);\n"),
-        ("void CMMDVMNetwork::clock(unsigned int ms)\n{\n", "void CMMDVMNetwork::clock(unsigned int ms)\n{\n\tm_out.clock();\n\tm_in.clock();\n\n"))),
-    ("MMDVMNetwork.h", (
-        ("#include \"DMRData.h\"\n", "#include \"DMRData.h\"\n#include \"CallReport.h\"\n"),
-        ("\tvoid clock(unsigned int ms);\n",
-         "\tvoid clock(unsigned int ms);\n\n\tvoid names(CDMRLookup* lookup) { m_out.names(lookup); m_in.names(lookup); }\n\n"
-         "\tvoid caller(const std::string& name) { m_in.caller(name); }\n\n\tvoid heard(unsigned int number, unsigned int size, unsigned int length) { m_in.heard(number, size, length); }\n"),
-        ("\tunsigned int               m_talkerAliasLen;\n",
-         "\tunsigned int               m_talkerAliasLen;\n\tCCallReport                m_out{\"Call out from\"};\n\tCCallReport                m_in{\"Call in from\"};\n"))),
-    ("ModeConv.cpp", (
-        ("#include \"ModeConv.h\"\n", "#include \"ModeConv.h\"\n#include \"CallReport.h\"\n"),
-        ("\t\t\tvch[i] ^= WHITENING_DATA[i];\n",
-         "\t\t\tvch[i] ^= WHITENING_DATA[i];\n\n\t\tfor (unsigned int i = 0U; i < 81U; i += 3U) {\n"
-         "\t\t\tunsigned int same = (READ_BIT(vch, i) ? 1U : 0U) + (READ_BIT(vch, i + 1U) ? 1U : 0U) + (READ_BIT(vch, i + 2U) ? 1U : 0U);\n"
-         "\t\t\tCCallReport::wrong() += same == 1U || same == 2U ? 1U : 0U;\n\t\t}\n\t\tCCallReport::bits() += 81U;\n"),)),
-)
-NETWORK_EDITS = LINK_EDITS[1:3]
-LEVEL_EDITS = OrderedDict([
-    ("Conf.h", (
-        ("  bool         getDMRDebug() const;\n", "  bool         getDMRDebug() const;\n  unsigned int getVoiceLevel() const;\n"),
-        ("  bool         m_dmrDebug;\n", "  bool         m_dmrDebug;\n  unsigned int m_voiceLevel;\n"))),
-    ("Conf.cpp", (
-        ("m_dmrDebug(false),\n", "m_dmrDebug(false),\nm_voiceLevel(0U),\n"),
-        ("\t\t\tm_dmrDebug = ::atoi(value) == 1;\n",
-         "\t\t\tm_dmrDebug = ::atoi(value) == 1;\n\t\telse if (::strcmp(key, \"VoiceLevel\") == 0)\n\t\t\tm_voiceLevel = (unsigned int)::atoi(value);\n"),
-        ("bool CConf::getDMRDebug() const\n", "unsigned int CConf::getVoiceLevel() const\n{\n\treturn m_voiceLevel;\n}\n\nbool CConf::getDMRDebug() const\n"))),
-])
-NXDN_EDITS = (
-    ("NXDNGateway.cpp", (
-        ("\tCTimer pollTimer(1000U, 5U);\n", "\tCTimer lostTimer(1000U, 60U);\n\n\tCTimer pollTimer(1000U, 5U);\n"),
-        ("\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n",
-         "\t\t\t\tlostTimer.start();\n\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\tLogMessage(\"Linked to reflector %u\", m_currentTG.m_id);\n"
-         "\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n"),
-        ("\t\tpollTimer.clock(ms);\n",
-         "\t\tlostTimer.clock(ms);\n\t\tif (lostTimer.isRunning() && lostTimer.hasExpired()) {\n\t\t\tif (m_currentTG.isUsed())\n"
-         "\t\t\t\tLogWarning(\"No answer from reflector %u\", m_currentTG.m_id);\n\t\t\tm_linkedTo = 0U;\n\t\t\tlostTimer.stop();\n\t\t}\n\n\t\tpollTimer.clock(ms);\n"),
-        ("\tLogInfo(\"NXDNGateway is stopping\");\n",
-         "\tif (m_currentTG.isUsed() && !m_currentIsStatic) {\n\t\tfor (unsigned int n = 0U; n < 3U; n++)\n\t\t\tm_remoteNetwork->writeUnlink(m_currentTG);\n\t}\n\n"
-         "\tLogInfo(\"NXDNGateway is stopping\");\n"))),
-)
-NXLINK_LEVEL = """
-static const float GAINS[32U] = {
+LEVEL_CODE = """static const float GAINS[32U] = {
 GAIN_ROWS };
 static const unsigned int TONE_BITS[7U] = { 0U, 1U, 2U, 3U, 37U, 38U, 39U };
 static const unsigned int GAIN_BITS[5U] = { 8U, 9U, 10U, 11U, 36U };
@@ -779,7 +718,82 @@ void CModeConv::raise(unsigned char* out, unsigned int offset)
 	m_now = GAINS[gain] + 0.5F * m_now;
 }
 
-"""
+""".replace("GAIN_ROWS", GAIN_ROWS)
+LEVEL_EDITS = OrderedDict([
+    ("Conf.h", (
+        ("  bool         getDMRDebug() const;\n", "  bool         getDMRDebug() const;\n  unsigned int getVoiceLevel() const;\n"),
+        ("  bool         m_dmrDebug;\n", "  bool         m_dmrDebug;\n  unsigned int m_voiceLevel;\n"))),
+    ("Conf.cpp", (
+        ("m_dmrDebug(false),\n", "m_dmrDebug(false),\nm_voiceLevel(0U),\n"),
+        ("\t\t\tm_dmrDebug = ::atoi(value) == 1;\n",
+         "\t\t\tm_dmrDebug = ::atoi(value) == 1;\n\t\telse if (::strcmp(key, \"VoiceLevel\") == 0)\n\t\t\tm_voiceLevel = (unsigned int)::atoi(value);\n"),
+        ("bool CConf::getDMRDebug() const\n", "unsigned int CConf::getVoiceLevel() const\n{\n\treturn m_voiceLevel;\n}\n\nbool CConf::getDMRDebug() const\n"))),
+])
+LINK_EDITS = (
+    ("DMR2YSF.cpp", (
+        call_names("DMR2YSF", "m_lookup"),
+        NEW_CALL,
+        ("int main(int argc, char** argv)\n", "#include \"VoiceTest.h\"\n\nint main(int argc, char** argv)\n"),
+        test_switch("voiceTest(&CModeConv::getYSF, &CModeConv::putYSF);"),
+        ("\tm_tgUnlink = m_conf.getDMRNetworkTGUnlink();\n",
+         "\tm_tgUnlink = m_conf.getDMRNetworkTGUnlink();\n\tm_conv.setLevel(m_conf.getVoiceLevel());\n\tCCallReport::lift() = int(m_conf.getVoiceLevel());\n"),
+        ("ysfSrc.c_str(), ysfDst.c_str());\n", "ysfSrc.c_str(), ysfDst.c_str());\n\t\t\t\t\t\t\t\tm_dmrNetwork->caller(ysfSrc);\n"),
+        ("\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n", "\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n\t\t\t\t\t\t\tm_dmrNetwork->heard(fn, ft + 1U, 100U);\n"),
+        ("\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG)\n\t\t\t\t\t\tbreak;\n",
+         "\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG) {\n\t\t\t\t\t\tm_dmrLastDT = DataType;\n\t\t\t\t\t\tbreak;\n\t\t\t\t\t}\n"),
+        ("\tif (id == m_lastTG)\n\t\treturn;\n\n\tif (id == m_tgUnlink)\n\t\tsendYSFDisc();\n",
+         "\tif (id == m_tgUnlink) {\n\t\tsendYSFDisc();\n\t\tm_lastTG = 0U;\n\t\treturn;\n\t}\n\n\tif (id == m_lastTG)\n\t\treturn;\n"),
+        ("\tLogMessage(\"DMR TG not found in TGList\");\n", "\tsendYSFConn(id);\n"),
+        ("\t\tid = m_defsrcid;\n", "\t\tid = m_dstid;\n"))),
+    ("MMDVMNetwork.cpp", (
+        ("::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n",
+         "::memcmp(m_buffer, \"RPTPING\", 7U) == 0 && m_configLen == 0U) {\n\t\t\tunsigned char nak[10U];\n\t\t\t::memcpy(nak + 0U, \"MSTNAK\", 6U);\n"
+         "\t\t\t::memcpy(nak + 6U, m_buffer + 7U, 4U);\n\t\t\tm_socket.write(nak, 10U, m_rptAddress, m_rptPort);\n"
+         "\t\t} else if (::memcmp(m_buffer, \"RPTPING\", 7U) == 0) {\n"),
+        ("\tunsigned char seqNo = m_buffer[4U];\n", "\tm_out.burst(m_buffer, true);\n\n\tunsigned char seqNo = m_buffer[4U];\n"),
+        ("\tbuffer[54U] = data.getRSSI();\n", "\tbuffer[54U] = data.getRSSI();\n\n\tm_in.burst(buffer, false);\n"),
+        ("void CMMDVMNetwork::clock(unsigned int ms)\n{\n", "void CMMDVMNetwork::clock(unsigned int ms)\n{\n\tm_out.clock();\n\tm_in.clock();\n\n"))),
+    ("MMDVMNetwork.h", (
+        ("#include \"DMRData.h\"\n", "#include \"DMRData.h\"\n#include \"CallReport.h\"\n"),
+        ("\tvoid clock(unsigned int ms);\n",
+         "\tvoid clock(unsigned int ms);\n\n\tvoid names(CDMRLookup* lookup) { m_out.names(lookup); m_in.names(lookup); }\n\n"
+         "\tvoid caller(const std::string& name) { m_in.caller(name); }\n\n\tvoid heard(unsigned int number, unsigned int size, unsigned int length) { m_in.heard(number, size, length); }\n"),
+        ("\tunsigned int               m_talkerAliasLen;\n",
+         "\tunsigned int               m_talkerAliasLen;\n\tCCallReport                m_out{\"Call out from\"};\n\tCCallReport                m_in{\"Call in from\"};\n"))),
+    ("ModeConv.cpp", (
+        ("#include \"ModeConv.h\"\n", "#include \"ModeConv.h\"\n#include \"CallReport.h\"\n"),
+        ("\t\t\tvch[i] ^= WHITENING_DATA[i];\n",
+         "\t\t\tvch[i] ^= WHITENING_DATA[i];\n\n\t\tfor (unsigned int i = 0U; i < 81U; i += 3U) {\n"
+         "\t\t\tunsigned int same = (READ_BIT(vch, i) ? 1U : 0U) + (READ_BIT(vch, i + 1U) ? 1U : 0U) + (READ_BIT(vch, i + 2U) ? 1U : 0U);\n"
+         "\t\t\tCCallReport::wrong() += same == 1U || same == 2U ? 1U : 0U;\n\t\t}\n\t\tCCallReport::bits() += 81U;\n"),
+        ("#include <cstdio>\n", "#include <cstdio>\n#include <cmath>\n"),
+        ("m_DMR(5000U, \"YSF2DMR\")\n{", "m_DMR(5000U, \"YSF2DMR\"),\nm_level(0.0F),\nm_was(0.0F),\nm_now(0.0F)\n{"),
+        ("void CModeConv::putDMRHeader()\n{\n", "void CModeConv::putDMRHeader()\n{\n\tm_was = m_now = 0.0F;\n\n"),
+        ("\tunsigned int dat_b = b >> 11;\n",
+         "\tunsigned int dat_b = b >> 11;\n\n\tunsigned char bits[7U];\n\t::memset(bits, 0, 7U);\n"
+         "\tfor (unsigned int i = 0U; i < 49U; i++)\n\t\tWRITE_BIT(bits, i, ((i < 12U ? dat_a >> (11U - i) : i < 24U ? dat_b >> (23U - i) : dat_c >> (48U - i)) & 1U) != 0U);\n"
+         "\traise(bits, 0U);\n\tdat_a = dat_b = dat_c = 0U;\n"
+         "\tfor (unsigned int i = 0U; i < 49U; i++) {\n\t\tunsigned int& to = i < 12U ? dat_a : i < 24U ? dat_b : dat_c;\n\t\tto = (to << 1) | (READ_BIT(bits, i) ? 1U : 0U);\n\t}\n"),
+        ("void CModeConv::putDMR(unsigned char* bytes)\n", LEVEL_CODE + "void CModeConv::putDMR(unsigned char* bytes)\n"))),
+    *LEVEL_EDITS.items(),
+    ("ModeConv.h", (
+        ("\tvoid putDMR(unsigned char* bytes);\n", "\tvoid setLevel(unsigned int level);\n\tvoid putDMR(unsigned char* bytes);\n"),
+        ("\tunsigned int m_ysfN;\n", "\tvoid raise(unsigned char* out, unsigned int offset);\n\tfloat m_level;\n\tfloat m_was;\n\tfloat m_now;\n\tunsigned int m_ysfN;\n"))),
+)
+NETWORK_EDITS = LINK_EDITS[1:3]
+NXDN_EDITS = (
+    ("NXDNGateway.cpp", (
+        ("\tCTimer pollTimer(1000U, 5U);\n", "\tCTimer lostTimer(1000U, 60U);\n\n\tCTimer pollTimer(1000U, 5U);\n"),
+        ("\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n",
+         "\t\t\t\tlostTimer.start();\n\t\t\t\tif (m_linkedTo != m_currentTG.m_id) {\n\t\t\t\t\tLogMessage(\"Linked to reflector %u\", m_currentTG.m_id);\n"
+         "\t\t\t\t\twriteJSONLinking(\"established\", m_currentTG.m_id);\n"),
+        ("\t\tpollTimer.clock(ms);\n",
+         "\t\tlostTimer.clock(ms);\n\t\tif (lostTimer.isRunning() && lostTimer.hasExpired()) {\n\t\t\tif (m_currentTG.isUsed())\n"
+         "\t\t\t\tLogWarning(\"No answer from reflector %u\", m_currentTG.m_id);\n\t\t\tm_linkedTo = 0U;\n\t\t\tlostTimer.stop();\n\t\t}\n\n\t\tpollTimer.clock(ms);\n"),
+        ("\tLogInfo(\"NXDNGateway is stopping\");\n",
+         "\tif (m_currentTG.isUsed() && !m_currentIsStatic) {\n\t\tfor (unsigned int n = 0U; n < 3U; n++)\n\t\t\tm_remoteNetwork->writeUnlink(m_currentTG);\n\t}\n\n"
+         "\tLogInfo(\"NXDNGateway is stopping\");\n"))),
+)
 NXLINK_EDITS = (
     ("DMR2NXDN.cpp", (
         call_names("DMR2NXDN"),
@@ -805,7 +819,7 @@ NXLINK_EDITS = (
         ("\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\treturn tag[0U];\n",
          "\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\tm_was = m_now = 0.0F;\n\t\t\treturn tag[0U];\n"),
         ("void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset) const\n{",
-         NXLINK_LEVEL.lstrip("\n").replace("GAIN_ROWS", GAIN_ROWS) + "void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)\n{"),
+         LEVEL_CODE + "void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)\n{"),
         ("\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n}",
          "\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n\n\traise(out, offset);\n}"))),
 )
@@ -1705,14 +1719,17 @@ M17LINK_EDITS = (
 )
 M17_VOICE = voice_files("7.0F", """#include "codec2/codec2.h"
 #include "codec2/lpc.h"
-""", """struct Up {
+""", """static const float BELOW_1K = 0.79F;
+static const float ABOVE_1K = 2.51F;
+
+struct Up {
 	Up() : codec(true), voiced(0) {}
 
 	void turn(const mbe_parms& from, uint8_t* out)
 	{
 		float power[58], R[LPC_ORD + 1] = { 0.0F }, yes = 0.0F, no = 0.0F;
 		for (int n = 1; n <= from.L; n++) {
-			power[n] = ::powf(from.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) + 1e-9F;
+			power[n] = ::powf(from.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) * (n * from.w0 < TURN / 8.0F ? BELOW_1K : ABOVE_1K) + 1e-9F;
 			if (n * from.w0 < TURN / 8.0F)
 				(from.Vl[n] ? yes : no) += power[n];
 		}
@@ -2502,7 +2519,7 @@ PROGRAMS = OrderedDict([
               "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2YSF",
               "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
               "edits": LINK_EDITS, "files": {**CALL_REPORT, **REPACK_TEST},
-              "fix": "every room is reached by its number, a disconnect always goes through, the first call after a change of room starts as it should, and the log tells how each call went"}),
+              "fix": "every room is reached by its number, a disconnect always goes through, the first call after a change of room starts as it should, your voice can be made louder, and the log tells how each call went"}),
     ("nxdn", {"name": "NXDNGateway", "url": "https://github.com/g4klx/NXDNClients.git",
               "commit": "89230860a19ebe2228179703314af538695f79b1", "folder": "NXDNGateway",
               "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
@@ -2546,7 +2563,7 @@ PROGRAMS = OrderedDict([
                  "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2M17",
                  "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
                  "edits": M17LINK_EDITS, "files": {**CALL_REPORT, **M17_VOICE}, "parts": (OP25,),
-                 "fix": "it works on every kind of Pi, every room is reached by its number, the voice is carried across without turning it into sound, a call always ends as it should, and the log tells how each call went"}),
+                 "fix": "it works on every kind of Pi, every room is reached by its number, the voice is carried across without turning it into sound and without losing its treble, a call always ends as it should, and the log tells how each call went"}),
 ])
 HOTSPOT_KEYS = ("host", "net")
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")
@@ -8675,7 +8692,8 @@ def system_view():
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "others": others_view(units[HOST_UNIT]["active"] in ("active", "activating")), "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
-                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in look(settings).links if not bridge_of(net)]},
+                                      "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in look(settings).links if not bridge_of(net)],
+                                      "modes": [{"name": bridge.name, "mode": bridge.mode} for bridge in log_modes()]},
             "sd": sd_state(), "voice": voice_view(), "echo": echo_view(), "update": update_view()}
 
 
@@ -13336,7 +13354,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="col side">
 <section class="card"><h2>Network</h2><dl id="netfacts"></dl></section>
 <section class="card"><h2>SD card</h2><dl id="sdfacts"></dl><div class="body" style="border-top:1px solid var(--border)"><p class="hint" id="sdnote" role="status" hidden></p><button class="btn blue" type="button" id="sdtest">Test the card</button></div></section>
-<section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><button class="btn blue" type="button" id="vtest">Test the voice</button><p class="hint">Keeps your next call to an echo or parrot room, before and after the conversion, so that it can be played through the converter again. Pick the room, press the button, and say one short sentence. The copied text holds your voice, call sign and ID.</p><div class="row"><button class="btn" type="button" id="ekeep">Keep my next echo call</button><button class="btn" type="button" id="logecho" hidden>Copy the echo call</button></div></div></div></section>
+<section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><div class="row"><button class="btn blue" type="button" id="vtest">Test the voice</button><button class="btn" type="button" id="vtcopy" hidden>Copy the results</button></div><p class="hint">Keeps your next call to an echo or parrot room, before and after the conversion, so that it can be played through the converter again. Pick the room, press the button, and say one short sentence. The copied text holds your voice, call sign and ID.</p><div class="row"><button class="btn" type="button" id="ekeep">Keep my next echo call</button><button class="btn" type="button" id="logecho" hidden>Copy the echo call</button></div></div></div></section>
 <section class="card" id="upcard"><div class="cardhead"><h2>Updates</h2><div class="step-actions"><button class="btn small" type="button" id="upcheck">Check GitHub</button><button class="btn small green" type="button" id="upget">Update</button></div></div><dl id="upfacts"></dl>
 <div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div>
 <div class="cardhead" id="uplibhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
@@ -14249,10 +14267,10 @@ function drawSystem(s){
     meter("SD card",gb(s.disk.used),"of "+gb(s.disk.total)+" used",dp,heat(dp,80,92))]);
   const now=JSON.stringify(s.services.map((x)=>[x.name,x.found,x.active,x.actions,x.text,x.tone]));if(now!==drawn){drawn=now;put($("svcs"),s.services.map(drawService));}
   const more=JSON.stringify(s.others);if(more!==drawnMore){drawnMore=more;$("others").hidden=!s.others.length;const at=$("osvcs").contains(document.activeElement)&&document.activeElement.getAttribute("aria-label");put($("osvcs"),s.others.map(drawOther));if(at&&switchOf(at))switchOf(at).focus();}
-  const n=s.net;facts($("netfacts"),[[n.link.label,n.link.text,n.link.tone],["Address",n.ips.join(", ")||"None",""]].concat(n.reach.map((r)=>{const x=status&&status.nets.find((y)=>y.name===r.name);return[r.name,(x?x.text.replace(/\.$/,"")+". ":"")+r.text,x&&x.state!=="ok"?tone(x):r.tone];})));
+  const n=s.net;facts($("netfacts"),[[n.link.label,n.link.text,n.link.tone],["Address",n.ips.join(", ")||"None",""]].concat(n.reach.map((r)=>{const x=status&&status.nets.find((y)=>y.name===r.name);return[r.name,(x?x.text.replace(/\.$/,"")+". ":"")+r.text,x&&x.state!=="ok"?tone(x):r.tone];}),n.modes.map((r)=>{const x=status&&status.nets.find((y)=>y.name===r.name);return[r.mode,x?x.text:"Checking",x?tone(x):""];})));
   const sd=s.sd;facts($("sdfacts"),[["Health",sd.health.text,sd.health.tone],["Written since the start",sd.written===null?"Not known":sd.written<1e9?Math.round(sd.written/1e6)+" MB":gb(sd.written),""],["Logs kept in memory",sd.logs,""]]);
   $("sdnote").textContent=sd.test.text;$("sdnote").hidden=!sd.test.text;$("sdnote").className="hint "+sd.test.tone;$("sdtest").disabled=sd.test.running||!sd.can_test;
-  const vt=s.voice;facts($("vtfacts"),vt.rows.map((r)=>[r.name,r.text,r.tone]).concat(vt.running?[["Next","Testing",""]]:vt.at?[["Tested",clock(vt.at),""]]:[]).concat(s.echo.text?[["Echo call",s.echo.text,s.echo.tone]]:[]));$("vtest").disabled=vt.running;$("ekeep").disabled=s.echo.running;$("logecho").hidden=!s.echo.kept||s.echo.running;
+  const vt=s.voice;facts($("vtfacts"),vt.rows.map((r)=>[r.name,r.text,r.tone]).concat(vt.running?[["Next","Testing",""]]:vt.at?[["Tested",clock(vt.at),""]]:[]).concat(s.echo.text?[["Echo call",s.echo.text,s.echo.tone]]:[]));$("vtest").disabled=vt.running;$("vtcopy").hidden=vt.running||!vt.at;$("ekeep").disabled=s.echo.running;$("logecho").hidden=!s.echo.kept||s.echo.running;
   drawUpdate(s.update);
 }
 function drawService(x){
@@ -14435,7 +14453,7 @@ $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/ins
   if(await ask("Reset the install?","It removes:\n"+listed(p.remove)+"\n\nIt keeps:\n"+listed(p.keep),"Reset","red"))job($("in-reset"),"reset");});
 const said=()=>"DMR_1701_Gateway __VERSION__, ";
 $("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+logs().find((x)=>x[0]===logWhich)[1]+" log\n"+logSliders+$("logtext").textContent,$("logcopy")));
-$("dmcopy").addEventListener("click",()=>copyTextToClipboard(said()+"DM-1701\n"+[...$("facts").children].map((x)=>[...x.children].map((y)=>y.textContent).join(": ")).join("\n"),$("dmcopy")));
+for(const [id,title,list] of [["dmcopy","DM-1701","facts"],["vtcopy","Voice test","vtfacts"]])$(id).addEventListener("click",()=>copyTextToClipboard(said()+title+"\n"+[...$(list).children].map((x)=>[...x.children].map((y)=>y.textContent).join(": ")).join("\n"),$(id)));
 for(const which of ["modes","all","echo"])$("log"+which).addEventListener("click",async()=>{const b=$("log"+which);b.disabled=true;try{copyTextToClipboard((await api("/api/log?which="+which)).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
 $("hhold").addEventListener("click",()=>holdHeard(!heardHeld));
