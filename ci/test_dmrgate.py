@@ -3966,6 +3966,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.click("#tab-system");
   await page.waitForFunction(() => /Hotspot allowed/.test(document.getElementById("logtext").textContent));
   out.logcopy = [await copied("#logcopy")];
+  out.modes = await page.isVisible("#logmodes");
   await page.click("#logpick button:nth-child(2)");
   await page.waitForFunction(() => document.getElementById("logtext").textContent === "No lines yet.");
   out.empty = await page.$eval("#logtext", (p) => p.classList.contains("placeholder"));
@@ -4207,6 +4208,43 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.setViewportSize({ width, height });
     out.wide.push([width, await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), await page.$$eval("#vtcard, #vtcard dl > div", (x) => x.filter((n) => n.scrollWidth > n.clientWidth + 1).length)]);
     if (input.shots) await page.locator("#vtcard").screenshot({ path: input.shots + "/voice" + width + ".png" });
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e.stack || e); process.exit(1); });
+"""
+
+
+MODES_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], wide: [] };
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: input.shots ? 2 : 1 });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  await page.goto(input.url);
+  await page.waitForSelector("#tab-system");
+  await page.click("#tab-system");
+  const copied = async (id) => { await page.click(id); await page.waitForFunction((i) => document.querySelector(i).textContent === "Copied!", id); return page.evaluate(() => navigator.clipboard.readText()); };
+  const pick = async (name) => { await page.locator("#logpick button", { hasText: new RegExp("^" + name + "$") }).click(); await page.waitForFunction((n) => document.getElementById("logtext").textContent.includes(n), "said by " + name); };
+  await pick("P25");
+  out.one = await copied("#logcopy");
+  await pick("YSF");
+  out.plain = await copied("#logcopy");
+  out.label = await page.textContent("#logmodes");
+  out.modes = await copied("#logmodes");
+  out.all = await copied("#logall");
+  await page.waitForFunction(() => !document.getElementById("logmodes").textContent.includes("Copied"));
+  for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
+    await page.setViewportSize({ width, height });
+    out.wide.push([width, await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), await page.$$eval("#logcopy, #logmodes, #logall", (x) => x.filter((n) => { const r = n.getBoundingClientRect(); return r.left < 8 || r.right > innerWidth - 8; }).length)]);
+    if (input.shots) await page.locator("section:has(> .body > #logtext)").screenshot({ path: input.shots + "/modes" + width + ".png" });
   }
   await browser.close();
   console.log(JSON.stringify(out));
@@ -5210,8 +5248,11 @@ class Ysf(Rooms):
         self.m.journal_rows = lambda units, args: [(units[0], time.time(), "M: 2026-12-28 12:00:00.000 %s, a password is not-needed" % " ".join(units), "")]
         self.assertIn("dmrgate-ysf.service dmrgate-dmr2ysf.service, a password is not-needed", self.m.log_view("ysf"))
         self.assertIn("== YSF log ==", self.m.log_view("all"))
+        head = r"^DMR_1701_Gateway %s, \d{4}-\d\d-\d\d [0-9:]{8}, system up \d+ minutes\n" % re.escape(self.m.VERSION)
+        self.assertRegex(self.m.log_view("modes"), head + r"\n== YSF log ==\n[0-9:]{8}  dmrgate-ysf\.service dmrgate-dmr2ysf\.service, a password is not-needed$")
         self.switch(False)
         self.assertNotIn("== YSF log ==", self.m.log_view("all"))
+        self.assertEqual(self.m.log_view("modes"), "No mode is on. Switch one on on the Edit tab.")
 
     def test_reset_and_removal(self):
         self.ready(("52", "UK echo"))
@@ -5488,6 +5529,11 @@ class Nxdn(Rooms):
         self.m.journal_rows = lambda units, args: [(units[0], time.time(), "M: 2026-12-28 12:00:00.000 %s" % " ".join(units), "")]
         self.assertIn("== YSF log ==", self.m.log_view("all"))
         self.assertIn("== NXDN log ==", self.m.log_view("all"))
+        self.assertIn("\nNXDN sliders: your voice as it comes\n", self.m.log_view("all"))
+        self.m.bridge_level(self.m.NXDN, 9)
+        text = self.m.log_view("modes")
+        self.assertRegex(text, r"^DMR_1701_Gateway .* minutes\nNXDN sliders: your voice \+9 dB\n\n== YSF log ==\n.*\n\n== NXDN log ==\n.*$")
+        self.assertNotIn("Radio log", text)
         self.assertIn("dmrgate-nxdn.service dmrgate-dmr2nxdn.service", self.m.log_view("nxdn"))
         self.calls.clear()
         self.assertEqual(self.switch(False), (200, "DMR2YSF is off."))
@@ -6564,6 +6610,16 @@ class DStar(Rooms):
         self.assertEqual(self.m.save_net({"action": "save", "was": "DMR2DSTAR", "net": {"level": 6}}), (200, "Your voice goes to the D-Star rooms 6 dB louder. Wait 15 seconds before you talk."))
         self.assertEqual((self.ini("DMR2DSTAR.ini")["DMR Network"]["VoiceLevel"], self.calls), ("6", [("try-restart", "dmrgate-dmr2dstar.service")]))
 
+    def test_the_reflector_list_is_left_out_of_the_log(self):
+        said = ["D-Plus: REF%03d\t192.0.2.%d" % (number, number) for number in range(1, 100)] * 3 + ["D-Plus: REF006", "D-Plus link to REF030 C established", "Not linked"]
+        asked = []
+        self.m.journal_rows = lambda units, args: asked.append(args) or [("", time.time(), "I: 2026-12-28 12:00:00.000 " + text, "") for text in said]
+        self.assertEqual([line[10:] for line in self.m.log_view("dstar").splitlines()], said[-2:])
+        self.assertEqual(len(self.m.log_view("m17").splitlines()), 2)
+        said[:] = ["line %d" % number for number in range(600)]
+        self.assertEqual([line[10:] for line in self.m.log_view("dstar").splitlines()], said[-200:])
+        self.assertEqual(asked, [["-n", "600"], ["-n", "200"], ["-n", "600"]])
+
     def test_bass_and_treble(self):
         self.on()
         tone = lambda value, name="DMR2DSTAR": self.m.save_net({"action": "save", "was": name, "net": {"tone": value}})
@@ -6571,6 +6627,8 @@ class DStar(Rooms):
         self.assertEqual((self.about("DMR2DSTAR")["tone"], self.about("DMR2P25")["tone"]), (flat, None))
         self.assertEqual(tone({"hear_bass": 4, "send_treble": -3, "other": 9}), (200, "Bass and treble are saved. Wait 15 seconds before you talk."))
         self.assertEqual((self.about("DMR2DSTAR")["tone"], self.calls), (dict(flat, hear_bass=4, send_treble=-3), [("try-restart", "dmrgate-dmr2dstar.service")]))
+        self.m.journal_rows = lambda units, args: []
+        self.assertIn("minutes\nD-Star sliders: your voice as it comes, bass you hear +4 dB, treble you hear 0 dB, bass you send 0 dB, treble you send -3 dB\n\n== D-Star log ==\n", self.m.log_view("modes"))
         part = self.ini("DMR2DSTAR.ini")["DMR Network"]
         self.assertEqual([part.get(key) for key in self.m.TONES.values()], ["4", None, None, "-3"])
         for name in ("DMR2P25.ini", "DMR2M17.ini"):
@@ -6885,6 +6943,30 @@ class Page(Web):
         self.assertEqual((out["words"][5][1:], len(out["sizes"])), ([""], 8))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_logs_of_all_modes_in_one_copy(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.Watch.read = lambda watch, args: None
+        self.m.change_settings(lambda new: (new["levels"].update(DMR2P25=9), new["tone"].update(hear_bass=6), [net.update(on=True) for net in new["nets"] if self.m.bridge_of(net)]))
+        mode = {bridge.units: bridge.mode for bridge in self.m.BRIDGES}
+        self.m.journal_rows = lambda units, args: [("", 1.0, "said by " + mode.get(units, "a DMR program"), "")]
+        out = self.browse(MODES_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual((out["errors"], out["label"]), ([], "Copy all modes"))
+        name = "DMR_1701_Gateway " + self.m.VERSION
+        self.assertRegex(out["one"], "^%s, P25 log\nP25 sliders: your voice \\+9 dB\n[0-9:]{8}  said by P25$" % re.escape(name))
+        self.assertRegex(out["plain"], "^%s, YSF log\n[0-9:]{8}  said by YSF$" % re.escape(name))
+        sliders = ("\nNXDN sliders: your voice as it comes\nP25 sliders: your voice +9 dB\nD-Star sliders: your voice as it comes, bass you hear +6 dB, treble you hear 0 dB, bass you send 0 dB, treble you send 0 dB\n"
+                   "M17 sliders: your voice as it comes\n")
+        self.assertEqual(re.findall(r"== (.*) log ==\n[0-9:]{8}  said by (.*)", out["modes"]), [(bridge.mode, bridge.mode) for bridge in self.m.BRIDGES])
+        self.assertTrue(out["modes"].startswith(name))
+        self.assertIn(sliders, out["modes"])
+        self.assertNotIn("Radio log", out["modes"])
+        for words in (sliders, "== Radio log ==", *["== %s log ==" % bridge.mode for bridge in self.m.BRIDGES]):
+            self.assertIn(words, out["all"])
+        self.assertEqual(out["wide"], [[width, 0, 0] for width in (320, 390, 768, 1280)])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_voice_test_card(self):
         self.m._check_session = lambda token, touch=True: True
         self.installed()
@@ -7115,7 +7197,7 @@ class Page(Web):
         name = "DMR_1701_Gateway " + self.m.VERSION
         self.assertEqual(out["resetcopy"], name + ", Reset\nRemoved the build folder")
         self.assertRegex(out["logcopy"][0], "^" + re.escape(name) + r", Radio log\n\d\d:\d\d:\d\d  Hotspot allowed$")
-        self.assertEqual((out["empty"], out["terminals"]), (True, [True, True]))
+        self.assertEqual((out["empty"], out["terminals"], out["modes"]), (True, [True, True], False))
         for words in ("== Network states ==\nBrandMeister: Needs its password", "== Radio log ==\n", "Hotspot allowed", "== Networks log ==\nNo lines yet.", "== This page's log ==\n"):
             self.assertIn(words, out["logall"])
 

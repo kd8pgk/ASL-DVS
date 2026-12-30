@@ -1,6 +1,16 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_31_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_32_0_20261229.py`. Newest entries first.
+
+## 0.32.0 (2026-12-29)
+- **The copied log starts with the sliders.** Copy all shows where the voice
+  sliders are: your voice for NXDN, P25, D-Star and M17, and the bass and treble
+  for D-Star. Copy does the same for the mode on the screen. YSF has no slider.
+- **Copy all modes** is a new button on the Logs card of the System tab. It copies
+  the logs of all the modes that are on, one after the other, with their sliders
+  at the top. It is hidden while no mode is on.
+- The D-Star log leaves out the list of REF reflectors, about a hundred lines at
+  each sign-in, so there is more room for the calls.
 
 ## 0.31.0 (2026-12-29)
 

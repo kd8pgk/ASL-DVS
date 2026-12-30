@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.31.0"
+VERSION = "0.32.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -7461,10 +7461,14 @@ def save_settings(body):
     return hotspot_apply(old, whole=True)
 
 
+def level_text(level):
+    return "+%d dB" % level if level else "as it comes"
+
+
 def bridge_level(bridge, level):
     level = _choice(level, LEVELS, "the voice level")
     change_settings(lambda new: new["levels"].update({bridge.name: level}))
-    log_event("%s: voice level %s" % (bridge.name, "+%d dB" % level if level else "as it comes"))
+    log_event("%s: voice level %s" % (bridge.name, level_text(level)))
     return bridge_voice(bridge, "Your voice goes to the %s rooms %s." % (bridge.mode, "%d dB louder" % level if level else "as it comes"))
 
 
@@ -8354,28 +8358,68 @@ def system_view():
 
 
 LOG_VIEWS = {"radio": (HOST_UNIT,), "networks": (NET_UNIT,), **{bridge.keys[0]: bridge.units for bridge in BRIDGES}}
+LOG_ROWS = 200
+STAR_LIST_RE = re.compile(r"D-Plus: REF\d{3}\b")
+
+
+def log_modes():
+    settings = settings_now()
+    return [bridge for bridge in BRIDGES if bridge_wanted(settings, bridge)]
+
+
+def slider_text(bridge):
+    settings = settings_now()
+    rows = ["your voice " + level_text(settings["levels"][bridge.name])] if bridge.level else []
+    if bridge is DSTAR:
+        for key, value in settings["tone"].items():
+            way, part = key.split("_")
+            rows.append("%s you %s %s dB" % (part, way, "%+d" % value if value else "0"))
+    return "%s sliders: %s" % (bridge.mode, ", ".join(rows)) if rows else ""
+
+
+def log_top():
+    return "%s %s, %s, system up %d minutes" % (APP_NAME, VERSION, time.strftime("%Y-%m-%d %H:%M:%S"), _bt_uptime() // 60)
+
+
+def log_join(rows, parts):
+    return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
+
+
+def log_parts(views):
+    return [(name, [log_view(which) or "No lines yet."]) for which, name in views]
+
+
+def log_bridges():
+    modes = log_modes()
+    return [text for text in map(slider_text, modes) if text], [(bridge.keys[0], bridge.mode + " log") for bridge in modes]
+
+
+def log_of_modes():
+    sliders, views = log_bridges()
+    return log_join([log_top(), *sliders], log_parts(views)) if views else "No mode is on. Switch one on on the Edit tab."
 
 
 def log_all():
     s = status_view()
+    sliders, views = log_bridges()
     clock = lambda at: time.strftime("%H:%M:%S", time.localtime(at))
     tune = s["tune"]
-    rows = ["%s %s, %s, system up %d minutes" % (APP_NAME, VERSION, time.strftime("%Y-%m-%d %H:%M:%S"), s["up"] // 60),
+    rows = [log_top(),
             "Hotspot: %s" % ". ".join(text for text in (s["host"]["text"], s["host"].get("note")) if text),
             "Radio: %s" % ("%s, %s" % (s["radio"]["dev"], s["firmware"] or "firmware not known yet") if s["radio"] else "not plugged in"),
             "TG 9 is %s" % ("%s on %s, picked at %s" % (pick_text(tune["tg"], tune["net"]), tune["net"], clock(tune_now(settings_now())["at"])) if tune["tg"] else "not set"),
             "Handheld: %s" % ("last keyed up on %s at %s%s" % (tune["keyed"]["on"], clock(tune["keyed"]["at"]), ", signal lost after %.1f seconds" % s["lost"]["secs"]
                                                                if s["lost"] and s["lost"]["at"] == tune["keyed"]["at"] else "") if tune["keyed"] else "no key-up heard yet"),
-            "Network in use: %s" % ("none, disconnected" if tune["silent"] else s["open"] or "all of them")]
+            "Network in use: %s" % ("none, disconnected" if tune["silent"] else s["open"] or "all of them"), *sliders]
     rows += report_text(s["report"])
     rows += ["Other services: %s" % ", ".join("%s %s" % (row["name"], row["text"].lower()) for row in others if row["found"]) for others in (others_view(False),) if others]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
              ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
-    parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), *[(bridge.keys[0], bridge.mode + " log") for bridge in BRIDGES if bridge_wanted(settings_now(), bridge)], ("page", "This page's log"))]
+    parts += log_parts([("radio", "Radio log"), ("networks", "Networks log"), *views, ("page", "This page's log")])
     if radio_report():
         parts.insert(-1, ("The DM-1701's own log", report_log(radio_report())))
-    return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
+    return log_join(rows, parts)
 
 
 def hide_words(text):
@@ -8387,14 +8431,17 @@ def hide_words(text):
 def log_view(which):
     if which == "all":
         return log_all()
+    if which == "modes":
+        return log_of_modes()
     if which == "page":
         with _log_lock:
-            rows = [(stamp[11:], text) for stamp, _level, text in list(_log)[-200:]]
+            rows = [(stamp[11:], text) for stamp, _level, text in list(_log)[-LOG_ROWS:]]
     elif which in LOG_VIEWS:
-        found = journal_rows(LOG_VIEWS[which], ["-n", "200"])
+        found = journal_rows(LOG_VIEWS[which], ["-n", str(LOG_ROWS * (3 if which == DSTAR.keys[0] else 1))])
         if found is None:
             return "The system log could not be read."
-        rows = [(time.strftime("%H:%M:%S", time.localtime(ts)), STAMP_RE.sub("", said)) for _unit, ts, said, _cursor in found if said]
+        said = [(ts, STAMP_RE.sub("", text)) for _unit, ts, text, _cursor in found if text]
+        rows = [(time.strftime("%H:%M:%S", time.localtime(ts)), text) for ts, text in said if not STAR_LIST_RE.match(text)][-LOG_ROWS:]
     else:
         return None
     return hide_words("\n".join("%s  %s" % row for row in rows))
@@ -12444,11 +12491,12 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, heard_view(self._query("all") == "1"))
 
     def get_log(self):
-        text = log_view(self._query("which"))
+        which = self._query("which")
+        text = log_view(which)
         if text is None:
             self._say(400, "Pick Radio, Networks, %s or This page." % ", ".join(bridge.mode for bridge in BRIDGES))
         else:
-            self._json(200, {"ok": True, "text": text})
+            self._json(200, {"ok": True, "text": text, "sliders": next((slider_text(bridge) for bridge in BRIDGES if bridge.keys[0] == which), "")})
 
     def get_files(self):
         self._json(200, files_view())
@@ -12956,7 +13004,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="col wide">
 <section class="card"><h2>Services</h2><div id="svcs"></div></section>
 <section class="card" id="others" hidden><h2>Other services on this Pi</h2><div id="osvcs"></div><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">A service you turn off here stays off, also after a restart, until you turn it back on. Uninstalling DMR_1701_Gateway turns it back on.</p></section>
-<section class="card"><div class="cardhead"><h2>Logs</h2><div class="pick" id="logpick" role="group" aria-label="Log"></div><div class="step-actions"><button class="btn small" type="button" id="logcopy" title="Copies the log shown here">Copy</button><button class="btn small" type="button" id="logall" title="Copies the three logs and the state of each network">Copy all</button></div></div><div class="body"><pre class="asl3-console" id="logtext" tabindex="0" aria-label="Log lines"></pre></div></section>
+<section class="card"><div class="cardhead"><h2>Logs</h2><div class="pick" id="logpick" role="group" aria-label="Log"></div><div class="step-actions"><button class="btn small" type="button" id="logcopy" title="Copies the log shown here">Copy</button><button class="btn small" type="button" id="logmodes" title="Copies the logs of all the modes and their sliders" hidden>Copy all modes</button><button class="btn small" type="button" id="logall" title="Copies every log and the state of each network">Copy all</button></div></div><div class="body"><pre class="asl3-console" id="logtext" tabindex="0" aria-label="Log lines"></pre></div></section>
 </div>
 <div class="col side">
 <section class="card"><h2>Network</h2><dl id="netfacts"></dl></section>
@@ -13075,7 +13123,7 @@ function say(t){
   t=t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
   return/\bSystem tab\b/.test(t)?t+DESK:t;
 }
-let tab="gateway",drawn="",drawnMore="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
+let tab="gateway",drawn="",drawnMore="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",logSliders="",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
 let toastTimer=0,_copyCmdOnly=false;
@@ -13965,8 +14013,8 @@ async function pickChannel(v){
   upAct($("upcheck"),"channel",{channel:v});
 }
 const logs=()=>[["radio","Radio"],["networks","Networks"],...saved.nets.filter((n)=>n.rooms&&n.on).map((n)=>[n.rooms.mode.toLowerCase().replace("-",""),n.rooms.mode]),["page","This page"]];
-function drawLogPick(){if(!logs().some(([k])=>k===logWhich))logWhich="radio";pickRow($("logpick"),logs(),logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
-async function loadLog(jump){try{const which=logWhich,p=$("logtext"),end=jump||p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/log?which="+which);if(which!==logWhich)return;p.textContent=d.text||"No lines yet.";p.classList.toggle("placeholder",!d.text);if(end)p.scrollTop=p.scrollHeight;}catch(e){}}
+function drawLogPick(){$("logmodes").hidden=!saved.nets.some((n)=>n.rooms&&n.on);if(!logs().some(([k])=>k===logWhich))logWhich="radio";pickRow($("logpick"),logs(),logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
+async function loadLog(jump){try{const which=logWhich,p=$("logtext"),end=jump||p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/log?which="+which);if(which!==logWhich)return;logSliders=d.sliders?d.sliders+"\n":"";p.textContent=d.text||"No lines yet.";p.classList.toggle("placeholder",!d.text);if(end)p.scrollTop=p.scrollHeight;}catch(e){}}
 async function tick(){
   clearTimeout(timer);
   if($("app").hidden)return;
@@ -14058,9 +14106,9 @@ $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/ins
   if(!p.remove.length){toast(p.message);return;}
   if(await ask("Reset the install?","It removes:\n"+listed(p.remove)+"\n\nIt keeps:\n"+listed(p.keep),"Reset","red"))job($("in-reset"),"reset");});
 const said=()=>"DMR_1701_Gateway __VERSION__, ";
-$("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+logs().find((x)=>x[0]===logWhich)[1]+" log\n"+$("logtext").textContent,$("logcopy")));
+$("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+logs().find((x)=>x[0]===logWhich)[1]+" log\n"+logSliders+$("logtext").textContent,$("logcopy")));
 $("dmcopy").addEventListener("click",()=>copyTextToClipboard(said()+"DM-1701\n"+[...$("facts").children].map((x)=>[...x.children].map((y)=>y.textContent).join(": ")).join("\n"),$("dmcopy")));
-$("logall").addEventListener("click",async()=>{const b=$("logall");b.disabled=true;try{copyTextToClipboard((await api("/api/log?which=all")).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
+for(const which of ["modes","all"])$("log"+which).addEventListener("click",async()=>{const b=$("log"+which);b.disabled=true;try{copyTextToClipboard((await api("/api/log?which="+which)).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
 $("hhold").addEventListener("click",()=>holdHeard(!heardHeld));
 $("upcheck").addEventListener("click",()=>upAct($("upcheck"),"check"));
