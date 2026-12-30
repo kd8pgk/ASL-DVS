@@ -1,6 +1,25 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_37_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_38_0_20261230.py`. Newest entries first.
+
+## 0.38.0 (2026-12-30)
+
+**Your voice is brought to an even level and cleaned up on the way out,** on YSF, NXDN, P25, D-Star, M17 and every DMR network. Press **Update** once on the Install card.
+
+Under **Your voice** on each network's card are three new switches. All are on; turn one off if your voice gets worse there.
+
+- **Automatic level** brings your voice to an even loudness, up or down, and goes on learning while you talk. It starts from the choice above (as it comes to
+  +9 dB) and stays between -12 and +15 dB. The noise between words does not count as voice. M17 is kept 2 dB lower, because it distorts first.
+- **Quieter pauses** turns the noise between words down by 10 dB. It opens again at once when you speak.
+- **Loud word control** holds back the loudest words, so they do not distort.
+- **The log** tells what was done: "-34 dB, -23 dB in the room, automatic +11 dB". The advice to raise your mic gain is left out when Automatic level makes up for it.
+- **On the bench** (6 recorded voices in 6 languages, scored for how well speech is understood, 1 is best): loud voices went from 0.79 to 0.93 on P25, from
+  0.86 to 0.93 on D-Star and from 0.63 to 0.82 on M17. With noise behind the voice P25 went from 0.62 to 0.75 and M17 from 0.54 to 0.68. Quiet clean
+  voices stay within 0.01. On a DMR network the score stays the same: the voice gets an even level there and is not converted. YSF and NXDN use the same
+  level control on the same voice coder.
+- **Fixed on NXDN and YSF:** a call right after a disconnect could go to no room at all, because its start was lost behind pieces of the disconnect. Seen on
+  the bench in 2 of about 80 tries on NXDN.
+- After a change of the slider or a switch on a DMR network's card, the keyboard focus stays where it was.
 
 ## 0.37.0 (2026-12-30)
 
