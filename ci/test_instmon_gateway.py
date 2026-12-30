@@ -119,6 +119,31 @@ class GatewayUpdateTests(unittest.TestCase):
         self.assertEqual((result[0], ran), ("skipped", ["--install", "--install"]))
         self.assertEqual(self.files(), before)
 
+    def test_an_update_keeps_the_versions_for_a_roll_back(self):
+        im, gw, folder = self.im, self.gw, self.at("library", "dmrgate")
+        os.makedirs(folder, exist_ok=True)
+        name = lambda number: "dmrgate_v0_%d_0_20261230.py" % number
+        text = lambda number: b'VERSION = "0.%d.0"\n' % number
+        for number in (37, 38, 39):
+            with open(os.path.join(folder, name(number)), "wb") as fh:
+                fh.write(text(number))
+        entry = {"name": name(40), "category": "dmrgate", "glob": im._gh_kind_for_name(name(40))[1], "version": "0.40.0", "blob": "x", "size": len(text(40))}
+        self.patch(im, ROLLBACK_LISTS={"dmrgate": gw.ROLL_PATH}, _gh_fetch_impl=lambda url, limit: text(40), _gh_entry_url=lambda entry: "x",
+                   _gh_verify_content=lambda entry, data: None, _fetched_record=lambda entry: None, _gh_compare=lambda entry: entry, log_event=lambda *args: None)
+        for keep, left in ((b"not json", [40]), (b'{"keep": 5}', [40]), (b"[]", [40])):
+            os.makedirs(gw.ROLL_DIR, exist_ok=True)
+            with open(gw.ROLL_PATH, "wb") as fh:
+                fh.write(keep)
+            self.assertEqual(im._kept_for_rollback("dmrgate"), set())
+        self.assertEqual(im._kept_for_rollback("sysmon"), set())
+        with open(gw.ROLL_PATH, "w", encoding="utf-8") as fh:
+            fh.write('{"keep": ["%s", "%s"]}' % (name(38), name(39)))
+        im._gh_group_update_bg(entry)
+        self.assertEqual(sorted(os.listdir(folder)), [name(38), name(39), name(40)])
+        os.remove(gw.ROLL_PATH)
+        im._gh_group_update_bg(entry)
+        self.assertEqual(os.listdir(folder), [name(40)])
+
     def test_an_uninstall_still_takes_the_hotspot_away(self):
         self.quietly(self.gw.uninstall_service)
         self.assertEqual(self.files(), {"etc/dmrgate.json"})

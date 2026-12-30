@@ -1,6 +1,22 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_36_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_37_0_20261230.py`. Newest entries first.
+
+## 0.37.0 (2026-12-30)
+
+**Roll back to one of the last three versions**, in the library of the Updates card on the System tab.
+
+- **The last three versions you used stay in the library,** next to the one that runs. Update used to delete them. A version that you downloaded but
+  never installed takes no place, and a locked one is always kept and does not count.
+- **Roll back** on such a version puts that version of the page back, with the hotspot programs it had. Nothing is downloaded and nothing is built. The
+  hotspot is off the air for a few seconds. After a roll back the newer version has a **Go forward** button.
+- **You choose the settings:** keep the ones you have now, or go back to the ones from when you last used that version (networks, favorites, sliders).
+  Those copies are readable for root only, because they hold your network passwords.
+- **When the older version does not run,** the one you had comes back by itself, with its programs and settings.
+- **The source code of the kept versions stays on the Pi too.** When a kept program is damaged, it is built again from there, without the internet.
+- It counts from this version on. A version from before 0.37.0 that is still in the library has **Install** as before, and may ask for **Update** on
+  the Install card.
+- Install Monitor 2.134.3 keeps the same versions when you update from there. An older Install Monitor deletes them.
 
 ## 0.36.0 (2026-12-30)
 **Press Update on the Install card once** (Edit tab). Until then the new sliders and the M17 change do nothing.
