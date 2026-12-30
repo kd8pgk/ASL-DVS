@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.30.0"
+VERSION = "0.31.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -284,7 +284,7 @@ public:
 		}
 	}
 
-	void heard(unsigned int number, unsigned int size, unsigned int length)
+	void heard(unsigned int number, unsigned int size, unsigned int length, bool out = false)
 	{
 		if (m_heard.empty())
 			m_heard.push_back(SHeard());
@@ -292,6 +292,7 @@ public:
 		call.wrong += wrong();
 		call.bits += bits();
 		wrong() = bits() = 0U;
+		collect(call.work, out);
 		m_heardAt = now();
 		call.frames++;
 		call.length = length;
@@ -314,6 +315,9 @@ public:
 		if ((type & 0x20U) != 0U)
 			return;
 
+		if (count && m_bursts == 0U)
+			work(true) = SWork();
+		m_count = count;
 		long long at = now();
 		if (m_bursts > 0U && at - m_at > PAUSE) {
 			m_pauses++;
@@ -326,7 +330,7 @@ public:
 		for (unsigned int n = 0U; n < 3U; n++)
 			voice(packet + 20U, n * 72U, count);
 		if (count)
-			heard(type & 0x0FU, 6U, 60U);
+			heard(type & 0x0FU, 6U, 60U, true);
 	}
 
 	void clock()
@@ -338,8 +342,38 @@ public:
 	static unsigned int& wrong() { static unsigned int number = 0U; return number; }
 	static unsigned int& bits() { static unsigned int number = 0U; return number; }
 
+	static void again(bool out) { work(out).again++; }
+
+	static void carried(bool out, float power, float change, bool top)
+	{
+		SWork& now = work(out);
+		bool loud = power > 300.0F;
+		if (loud) {
+			float level = 10.0F * ::log10f(change + 1e-6F);
+			now.pieces++;
+			now.held += top ? 1U : 0U;
+			if (now.loud) {
+				now.jumps++;
+				now.jump += ::fabsf(level - now.last);
+			}
+			now.last = level;
+		}
+		now.loud = loud;
+	}
+
 private:
+	struct SWork {
+		unsigned int pieces = 0U;
+		unsigned int held = 0U;
+		unsigned int again = 0U;
+		unsigned int jumps = 0U;
+		float        jump = 0.0F;
+		float        last = 0.0F;
+		bool         loud = false;
+	};
+
 	struct SHeard {
+		SWork        work;
 		std::string  name;
 		unsigned int frames = 0U;
 		unsigned int length = 0U;
@@ -362,12 +396,27 @@ private:
 	unsigned int       m_bursts = 0U;
 	unsigned int       m_source = 0U;
 	unsigned int       m_voiced = 0U;
+	bool               m_count = false;
 	float              m_gain = 0.0F;
 	double             m_power = 0.0;
 
 	static long long now()
 	{
 		return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+
+	static SWork& work(bool out) { static SWork works[2U]; return works[out ? 1U : 0U]; }
+
+	static void collect(SWork& call, bool out)
+	{
+		SWork& now = work(out);
+		call.pieces += now.pieces;
+		call.held += now.held;
+		call.again += now.again;
+		call.jumps += now.jumps;
+		call.jump += now.jump;
+		now.pieces = now.held = now.again = now.jumps = 0U;
+		now.jump = 0.0F;
 	}
 
 	static unsigned int ones(unsigned int number)
@@ -431,12 +480,14 @@ GAIN_ROWS };
 		}
 		if (call.name.empty() && m_names != NULL)
 			call.name = m_names->findCS(m_source);
+		if (m_count)
+			collect(call.work, true);
 
-		char loss[60U] = "", pauses[60U] = "", errors[40U] = "", loud[40U] = ", only silence";
+		char loss[60U] = "", pauses[60U] = "", errors[40U] = "", loud[40U] = ", only silence", again[30U] = "", jumps[30U] = "", held[30U] = "";
 		float seconds = float(m_bursts) * 0.06F;
 		if (call.frames > 0U) {
 			seconds = float((call.frames + call.lost) * call.length) / 1000.0F;
-			::snprintf(loss, sizeof(loss), ", %u voice frames, %u lost", call.frames, call.lost);
+			::snprintf(loss, sizeof(loss), ", %u voice frames, %u lost", call.frames * call.length / 20U, call.lost * call.length / 20U);
 		}
 		if (m_pauses > 0U)
 			::snprintf(pauses, sizeof(pauses), ", %u pause%s (longest %.2f seconds)", m_pauses, m_pauses == 1U ? "" : "s", float(m_longest) / 1000.0F);
@@ -446,7 +497,13 @@ GAIN_ROWS };
 			double level = 10.0 * ::log10(m_power / m_voiced) - 74.7;
 			::snprintf(loud, sizeof(loud), ", loudness %.0f dB%s", level, level > -13.0 ? " (too loud)" : level < -30.0 ? " (quiet)" : "");
 		}
-		LogMessage("%s %s, %.1f seconds%s%s%s%s%s", m_way, call.name.c_str(), seconds, loss, pauses, errors, loud, ending);
+		if (call.work.again > 0U)
+			::snprintf(again, sizeof(again), ", %u repeated", call.work.again);
+		if (call.work.jumps > 0U)
+			::snprintf(jumps, sizeof(jumps), ", %.1f dB jumps", call.work.jump / float(call.work.jumps));
+		if (call.work.held > 0U)
+			::snprintf(held, sizeof(held), ", %.0f%% at the top", 100.0F * float(call.work.held) / float(call.work.pieces));
+		LogMessage("%s %s, %.1f seconds%s%s%s%s%s%s%s%s", m_way, call.name.c_str(), seconds, loss, again, pauses, errors, loud, jumps, held, ending);
 
 		m_longest = 0;
 		m_pauses = m_bursts = m_voiced = 0U;
@@ -456,14 +513,73 @@ GAIN_ROWS };
 };
 """.replace("GAIN_ROWS", GAIN_ROWS)),
 ])
+REPACK_TEST = {"VoiceTest.h": """#pragma once
+
+#include "ModeConv.h"
+#include "Golay24128.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+static void testBurst(unsigned char* burst)
+{
+	::memset(burst, 0, 33U);
+	for (unsigned int start = 0U; start < 216U; start += 72U) {
+		unsigned int first = ::rand() & 0x0FFFU, second = ::rand() & 0x0FFFU, noise = first << 4, mask = 0U;
+		for (unsigned int n = 0U; n < 23U; n++) {
+			noise = (noise * 173U + 13849U) & 0xFFFFU;
+			mask = (mask << 1) | (noise >> 15);
+		}
+		unsigned int a = CGolay24128::encode24128(first), b = (CGolay24128::encode23127(second) >> 1) ^ mask, c = ::rand() & 0x1FFFFFFU;
+		for (unsigned int n = 0U; n < 72U; n++) {
+			unsigned int at = start + (n < 71U ? n * 4U % 71U : 71U);
+			if (at >= 108U)
+				at += 48U;
+			if ((n < 24U ? a >> (23U - n) : n < 47U ? b >> (46U - n) : c >> (71U - n)) & 1U)
+				burst[at >> 3] |= 0x80U >> (at & 7U);
+		}
+	}
+}
+
+static void voiceTest(unsigned int (CModeConv::*take)(unsigned char*), void (CModeConv::*give)(unsigned char*))
+{
+	unsigned char sent[100U][33U], frame[200U], burst[33U];
+	unsigned int back = 0U, same = 0U;
+	CModeConv conv;
+	::srand(1U);
+	for (unsigned int n = 0U; n < 100U; n++) {
+		testBurst(sent[n]);
+		conv.putDMR(sent[n]);
+		::memset(frame, 0, sizeof(frame));
+		while ((conv.*take)(frame) == TAG_DATA)
+			(conv.*give)(frame);
+		::memset(burst, 0, sizeof(burst));
+		for (; back < 100U && conv.getDMR(burst) == TAG_DATA; back++) {
+			same += ::memcmp(burst, sent[back], sizeof(burst)) == 0 ? 1U : 0U;
+			::memset(burst, 0, sizeof(burst));
+		}
+	}
+	::printf("same: %u of 100\\n", same);
+}
+"""}
+
+
 def call_names(name, lookup="m_dmrlookup"):
     start = "\tLogMessage(\"Starting %s-%%s\", VERSION);\n" % name
     return start, start + "\tm_dmrNetwork->names(%s);\n" % lookup
 
 
+def test_switch(line):
+    other = "\t\t\t} else if (arg.substr(0, 1) == \"-\") {\n"
+    return other, "\t\t\t} else if (arg == \"--test\") {\n\t\t\t\t%s\n\t\t\t\treturn 0;\n" % line + other
+
+
 LINK_EDITS = (
     ("DMR2YSF.cpp", (
         call_names("DMR2YSF", "m_lookup"),
+        ("int main(int argc, char** argv)\n", "#include \"VoiceTest.h\"\n\nint main(int argc, char** argv)\n"),
+        test_switch("voiceTest(&CModeConv::getYSF, &CModeConv::putYSF);"),
         ("ysfSrc.c_str(), ysfDst.c_str());\n", "ysfSrc.c_str(), ysfDst.c_str());\n\t\t\t\t\t\t\t\tm_dmrNetwork->caller(ysfSrc);\n"),
         ("\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n", "\t\t\t\t\t\t\tm_conv.putYSF(buffer + 35U);\n\t\t\t\t\t\t\tm_dmrNetwork->heard(fn, ft + 1U, 100U);\n"),
         ("\t\t\t\t\tm_dmrinfo = false;\n\n\t\t\t\t\tif (m_dstid != m_lastTG)\n\t\t\t\t\t\tbreak;\n",
@@ -562,6 +678,8 @@ void CModeConv::raise(unsigned char* out, unsigned int offset)
 NXLINK_EDITS = (
     ("DMR2NXDN.cpp", (
         call_names("DMR2NXDN"),
+        ("int main(int argc, char** argv)\n", "#include \"VoiceTest.h\"\n\nint main(int argc, char** argv)\n"),
+        test_switch("voiceTest(&CModeConv::getNXDN, &CModeConv::putNXDN);"),
         *((line, line + "\t\t\t\t\t%sm_dmrNetwork->caller(netSrc);\n" % deeper) for line, deeper in (
             ("LogMessage(\"Received NXDN header from %s to %s%s\", netSrc.c_str(), grp ? \"TG \" : \"\", netDst.c_str());\n", ""),
             ("LogMessage(\"Received NXDN late entry from %s to %s%s\", netSrc.c_str(), grp ? \"TG \" : \"\", netDst.c_str());\n", "\t"))),
@@ -607,6 +725,7 @@ OP25_RULES = ("MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h\n\t\t$(CXX) $(CFLAGS) -
 P25LINK_EDITS = (
     ("DMR2P25.cpp", (
         call_names("DMR2P25"),
+        test_switch("MBEVocoder::test();"),
         ("\tbool p25_debug               = m_conf.getP25NetworkDebug();\n",
          "\tbool p25_debug               = m_conf.getP25NetworkDebug();\n\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
         ("\t::fprintf(stderr, \"%s : %s\\n\", p25_dstAddress.c_str(), p25_localAddress.c_str());\n", ""),
@@ -641,15 +760,18 @@ P25LINK_EDITS = (
     ("Conf.h", LEVEL_EDITS["Conf.h"]),
     LINK_CONF,
     ("ModeConv.cpp", (EOT_EDIT,)),
+    (OP25_PATH + "/imbe_vocoder/qnt_sub.cc", (
+        ("\tq_index = shr_r(mult(val, tmp), sub(9, shift));", "\tq_index = shr_r(mult(sub(val, step_size >> 6), tmp), sub(9, shift));"),)),
     ("Makefile", (
         ("LIBS    = -lm -lpthread -limbe_vocoder -lmd380_vocoder\n",
          OP25_LIBS),
         ("DMR2P25:\t$(OBJECTS)\n\t\t$(CXX) $(OBJECTS) $(CFLAGS) $(LIBS) -o DMR2P25  -Xlinker --section-start=.firmware=0x0800C000 -Xlinker  --section-start=.sram=0x20000000\n",
          "DMR2P25:\t$(OBJECTS) $(VOICES)\n\t\t$(CXX) $(OBJECTS) $(VOICES) $(CFLAGS) $(LIBS) -o DMR2P25\n\n" + OP25_RULES))),
 )
-VOICE_H = ("""#if !defined(MBEVOCODER_H)
+VOICE_H = """#if !defined(MBEVOCODER_H)
 #define MBEVOCODER_H
 
+#include <cstring>
 #include <stdint.h>
 
 class MBEVocoder {
@@ -658,36 +780,286 @@ public:
 	~MBEVocoder();
 
 	static void setLevel(unsigned int level);
+	static void setTone(bool sent, int bass, int treble);
+	static void test();
 
-""", """
+	void send(uint8_t* out, const uint8_t* ambe);
+	void hear(uint8_t* ambe, const uint8_t* in, int part = 0);
+MORE
 private:
 	struct Parts;
 	Parts* m_parts;
 };
 
 #endif
-""")
-VOICE_BITS = """static const int BITS[9][9] = {
+"""
+VOICE_SHARED = """#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include <ambe_encoder.cc>
+#include "imbe_vocoder/imbe_vocoder.h"
+#include "ambe3600x2400_const.h"
+#include "p25p2_vf.h"
+MORE#include "MBEVocoder.h"
+#include "CallReport.h"
+
+static const float BASE_LEVEL = LEVEL;
+static const float TURN = 6.2831853F;
+static const float LOW = 500.0F * TURN / 8000.0F, HIGH = 2000.0F * TURN / 8000.0F;
+static const int BITS[9][9] = {
 	{ 0, 1, 2, 3, 37, 38, 39, -1 }, { 4, 5, 6, 7, 35, -1 }, { 8, 9, 10, 11, 36, -1 }, { 12, 13, 14, 15, 16, 17, 18, 19, 40 },
 	{ 20, 21, 22, 23, 41, 42, 43, -1 }, { 24, 25, 26, 27, 44, -1 }, { 28, 29, 30, 45, -1 }, { 31, 32, 33, 46, -1 }, { 34, 47, 48, -1 } };
 static float voiceLevel = BASE_LEVEL;
+static float tones[2][2];
 
-"""
-VOICE_WITHIN = """static int within(int value, int low, int high)
+static int within(int value, int low, int high)
 {
 	return value < low ? low : value > high ? high : value;
 }
 
-"""
-VOICE_STATE = """struct State {
+static float sizeAt(const mbe_parms& from, float w)
+{
+	float where = ::fminf(::fmaxf(w / from.w0, 1.0F), from.L);
+	int low = int(where), high = low < from.L ? low + 1 : low;
+	return ::expf((1.0F - where + low) * ::logf(from.Ml[low] + 0.01F) + (where - low) * ::logf(from.Ml[high] + 0.01F));
+}
+
+struct State {
 	State() { mbe_initMbeParms(&cur, &prev, &enhanced); mbe_initErrParms(&errors); }
 
 	mbe_parms cur, prev, enhanced;
 	mbe_errs errors;
 };
 
+struct Reader : State {
+	const mbe_parms& turn(const int* b, bool star, bool lost)
+	{
+		int bad = star ? mbe_dequantizeAmbe2400Parms(&cur, &prev, &errors, b) : mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b);
+		if (lost || bad >= 2) {
+			CCallReport::again(!star);
+			mbe_useLastMbeParms(&cur, &prev);
+		}
+		mbe_moveMbeParms(&cur, &prev);
+		return cur;
+	}
+};
+
+struct Fit {
+	static const int MOST = 24, WIDTH = 16;
+	struct Path { float cost, x[MOST]; int b[9]; };
+
+	static float entry(bool star, int k, int n, int i)
+	{
+		switch (k) {
+		case 2: return star ? AmbePlusDg[n] : AmbeDg[n];
+		case 3: return star ? AmbePlusPRBA24[n][i] : AmbePRBA24[n][i];
+		case 4: return star ? AmbePlusPRBA58[n][i] : AmbePRBA58[n][i];
+		case 5: return star ? AmbePlusHOCb5[n][i] : AmbeHOCb5[n][i];
+		case 6: return star ? AmbePlusHOCb6[n][i] : AmbeHOCb6[n][i];
+		case 7: return star ? AmbePlusHOCb7[n][i] : AmbeHOCb7[n][i];
+		default: return star ? AmbePlusHOCb8[n][i] : AmbeHOCb8[n][i];
+		}
+	}
+
+	Fit(bool toStar, int harmonics) : star(toStar), count(harmonics), all(0)
+	{
+		const int* sizes = star ? AmbePlusLmprbl[count] : AmbeLmprbl[count];
+		for (int s = 0; s < 7; s++) {
+			int k = ORDER[s];
+			first[k] = all;
+			dims[k] = k == 2 ? 1 : k == 3 ? 3 : k == 4 ? 4 : within(sizes[k - 5] - 2, 0, 4);
+			for (int i = 0; i < dims[k]; i++, all++) {
+				float mean = 0.0F;
+				for (int block = 0, l = 1; block < 4; block++) {
+					float turn = float(M_PI) * (k == 3 ? i + 1 : i + 4) / 8.0F, one = ::cosf(turn * (2 * block + 0.5F)), two = ::cosf(turn * (2 * block + 1.5F));
+					for (int j = 0; j < sizes[block]; j++, l++) {
+						float at = float(M_PI) * (j + 0.5F) / sizes[block];
+						if (k == 2)
+							base[all][l] = 1.0F;
+						else if (k < 5)
+							base[all][l] = one + two + float(M_SQRT2) * (one - two) * ::cosf(at);
+						else
+							base[all][l] = k - 5 == block ? 2.0F * ::cosf(at * (i + 2)) : 0.0F;
+						mean += base[all][l] / count;
+					}
+				}
+				for (int l = 1; l <= count && k != 2; l++)
+					base[all][l] -= mean;
+			}
+		}
+	}
+
+	void find(const float* want, const float* weight, const mbe_parms& prev, int* b) const
+	{
+		float rest[57], mean = 0.0F, total = 0.0F, loud = 0.0F;
+		for (int l = 1; l <= count; l++) {
+			float where = float(prev.L) * l / count;
+			int at = int(where);
+			float low = prev.log2Ml[within(at, 1, prev.L)], high = prev.log2Ml[within(at + 1, 1, prev.L)];
+			rest[l] = (star ? 0.8F : 0.65F) * (low + (where - at) * (high - low));
+			mean += rest[l] / count;
+			total += weight[l];
+			loud += ::exp2f(2.0F * want[l]);
+		}
+		for (int l = 1; l <= count; l++)
+			rest[l] = want[l] - rest[l] + mean + 0.5F * (::log2f(float(count)) - prev.gamma);
+
+		float U[MOST][MOST], y[MOST];
+		for (int i = 0; i < all; i++) {
+			for (int j = i; j <= all; j++) {
+				float sum = i == j ? 1e-6F : 0.0F;
+				for (int l = 1; l <= count; l++)
+					sum += weight[l] * base[i][l] * (j < all ? base[j][l] : rest[l]);
+				for (int k = 0; k < i; k++)
+					sum -= U[k][i] * (j < all ? U[k][j] : y[k]);
+				if (j == i)
+					U[i][i] = ::sqrtf(::fmaxf(sum, 1e-9F));
+				else
+					(j < all ? U[i][j] : y[i]) = sum / U[i][i];
+			}
+		}
+
+		std::vector<Path> now(1), next;
+		::memset(&now[0], 0, sizeof(Path));
+		for (int s = 6; s >= 0; s--) {
+			int k = ORDER[s], from = first[k], d = dims[k];
+			next.clear();
+			for (size_t p = 0; p < now.size(); p++) {
+				float off[4];
+				for (int i = 0; i < d; i++) {
+					off[i] = y[from + i];
+					for (int j = from + d; j < all; j++)
+						off[i] -= U[from + i][j] * now[p].x[j];
+				}
+				for (int n = 0; n < (d > 0 ? SIZES[star][k] : 1); n += star && k == 8 ? 2 : 1) {
+					Path path = now[p];
+					path.b[k] = n;
+					for (int i = d - 1; i >= 0; i--) {
+						path.x[from + i] = entry(star, k, n, i);
+						float miss = off[i];
+						for (int j = i; j < d; j++)
+							miss -= U[from + i][from + j] * path.x[from + j];
+						path.cost += miss * miss;
+					}
+					size_t at = next.size();
+					while (at > 0 && next[at - 1].cost > path.cost)
+						at--;
+					if (at < WIDTH)
+						next.insert(next.begin() + at, path);
+					if (next.size() > WIDTH)
+						next.pop_back();
+				}
+			}
+			now.swap(next);
+		}
+
+		float least = 0.0F;
+		for (size_t p = 0; p < now.size(); p++) {
+			float sum = 0.0F;
+			for (int l = 1; l <= count; l++) {
+				float is = want[l] - rest[l];
+				for (int i = 0; i < all; i++)
+					is += base[i][l] * now[p].x[i];
+				sum += ::exp2f(2.0F * is);
+			}
+			float louder = 0.5F * ::log2f(sum / loud), cost = now[p].cost / total + 0.5F * louder * louder;
+			if (p == 0 || cost < least) {
+				least = cost;
+				::memcpy(b + 2, now[p].b + 2, 7U * sizeof(int));
+			}
+		}
+	}
+
+	static const int ORDER[7], SIZES[2][9];
+	bool star;
+	int count, all, first[9], dims[9];
+	float base[MOST][57];
+};
+
+const int Fit::ORDER[7] = { 8, 7, 6, 5, 2, 4, 3 };
+const int Fit::SIZES[2][9] = { { 0, 0, 32, 512, 128, 32, 16, 16, 8 }, { 0, 0, 64, 512, 128, 16, 16, 16, 16 } };
+
+struct Writer : State {
+	explicit Writer(bool toStar) : star(toStar) { ::memset(b, 0, sizeof(b)); }
+
+	float pitchOf(int num) const { return (star ? make_f0(num) : AmbeW0table[num]) * TURN; }
+
+	void turn(const mbe_parms& from)
+	{
+		float best = 1e9F, least = 0.0F, size[57], want[57], weight[57];
+		for (int n = 0; n < 120; n++) {
+			float away = ::fabsf(::logf(pitchOf(n) / from.w0));
+			if (away < best) {
+				best = away;
+				b[0] = n;
+			}
+		}
+
+		int count = int(star ? AmbePlusLtable[b[0] > 3 ? b[0] - 4 : 0] : AmbeLtable[b[0]]);
+		float w0 = pitchOf(b[0]), hiss = ::log2f(0.2046F / ::sqrtf(w0));
+		for (int l = 1; l <= count; l++) {
+			size[l] = sizeAt(from, l * w0);
+		}
+		for (int n = 0; n < (star ? 16 : 17); n++) {
+			float wrong = 0.0F;
+			for (int l = 1; l <= count; l++) {
+				if (voiced(n, l * w0) != (from.Vl[within(int(l * w0 / from.w0 + 0.5F), 1, from.L)] != 0))
+					wrong += size[l] * size[l];
+			}
+			if (n == 0 || wrong < least) {
+				least = wrong;
+				b[1] = n;
+			}
+		}
+		for (int l = 1; l <= count; l++) {
+			weight[l] = ::powf(size[l], 0.6F);
+			want[l] = ::log2f(size[l] * (star ? voiceLevel / BASE_LEVEL : 1.0F) * toned(l * w0) * ::sqrtf(w0 / from.w0)) - (voiced(b[1], l * w0) ? 0.0F : hiss);
+		}
+		Fit(star, count).find(want, weight, prev, b);
+
+		if (star)
+			mbe_dequantizeAmbe2400Parms(&cur, &prev, &errors, b);
+		else
+			mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b);
+		mbe_moveMbeParms(&cur, &prev);
+
+		float asked = 0.0F, got = 0.0F;
+		for (int l = 1; l <= count; l++) {
+			asked += ::exp2f(2.0F * want[l]);
+			got += ::exp2f(2.0F * cur.log2Ml[l]);
+		}
+		CCallReport::carried(star, asked, got / asked, b[2] == Fit::SIZES[star][2] - 1);
+	}
+
+	float toned(float w) const
+	{
+		float low = ::powf(w / LOW, 4.0F), high = ::powf(w / HIGH, 4.0F);
+		return ::powf(10.0F, (tones[star][0] / (1.0F + low) + tones[star][1] * high / (1.0F + high)) / 20.0F);
+	}
+
+	bool voiced(int n, float w) const
+	{
+		int at = within(int(16.0F * w / TURN), 0, 7);
+		return (star ? AmbePlusVuv[n][at] : AmbeVuv[n][at]) != 0;
+	}
+
+	bool star;
+	int b[9];
+};
+
 """
-VOICE_ENDS = """MBEVocoder::MBEVocoder() :
+VOICE_ENDS = """struct MBEVocoder::Parts {
+	Parts() : toDmr(false) {}
+
+	Reader fromDmr;
+	Up up;
+	Down down;
+	Writer toDmr;
+};
+
+MBEVocoder::MBEVocoder() :
 m_parts(new Parts)
 {
 }
@@ -702,148 +1074,218 @@ void MBEVocoder::setLevel(unsigned int level)
 	voiceLevel = BASE_LEVEL * ::powf(10.0F, float(level) / 20.0F);
 }
 
-"""
-P25_VOICE = OrderedDict([
-    ("MBEVocoder.h", VOICE_H[0] + """	void decode_4400(int16_t* pcm, uint8_t* imbe);
-	void decode_2450(int16_t* pcm, uint8_t* ambe);
-	void encode_4400(int16_t* pcm, uint8_t* imbe);
-	void encode_2450(int16_t* pcm, uint8_t* ambe);
-""" + VOICE_H[1]),
-    ("MBEVocoder.cpp", """#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <ambe_encoder.cc>
-#include "imbe_vocoder/imbe_vocoder.h"
-#include "imbe_vocoder/aux_sub.h"
-#include "imbe_vocoder/ch_decode.h"
-#include "imbe_vocoder/ch_encode.h"
-#include "MBEVocoder.h"
+void MBEVocoder::setTone(bool sent, int bass, int treble)
+{
+	tones[sent][0] = float(bass);
+	tones[sent][1] = float(treble);
+}
 
-static const float BASE_LEVEL = 8.0F;
-static const int PITCH_LAST = 207;
-static const int WORDS[8] = { 12, 12, 12, 12, 11, 11, 11, 7 };
-""" + VOICE_BITS + VOICE_WITHIN + """struct State {
-	State() { mbe_initMbeParms(&cur, &prev, &enhanced); mbe_initErrParms(&errors); }
-
-	imbe_vocoder voice;
-	mbe_parms cur, prev, enhanced;
-	mbe_errs errors;
-};
-
-struct ToDMR : State {
-	ToDMR() { ::memset(b, 0, sizeof(b)); }
-
-	void turn(int16_t frame[8], uint8_t bits[49])
-	{
-		IMBE_PARAM* p = &voice.my_imbe_param;
-		decode_frame_vector(p, frame);
-		v_uv_decode(p);
-		voice.sa_decode(p);
-		p->ref_pitch = Word16(within(p->b_vec[0], 0, PITCH_LAST) * 128 + 5056);
-		encode_ambe(p, b, &cur, &prev, &errors, false, 3.0F);
-		encode_49bit(bits, b);
+void MBEVocoder::send(uint8_t* out, const uint8_t* ambe)
+{
+	int b[9];
+	for (int k = 0; k < 9; k++) {
+		b[k] = 0;
+		for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
+			b[k] = (b[k] << 1) | ((ambe[BITS[k][i] >> 3] >> (7 - (BITS[k][i] & 7))) & 1);
 	}
 
-	int b[9];
+	m_parts->up.turn(m_parts->fromDmr.turn(b, false, false), out);
+}
+
+void MBEVocoder::hear(uint8_t* ambe, const uint8_t* in, int part)
+{
+	m_parts->toDmr.turn(m_parts->down.turn(in, part));
+
+	uint8_t bits[49];
+	encode_49bit(bits, m_parts->toDmr.b);
+	::memset(ambe, 0, 7U);
+	for (int i = 0; i < 49; i++)
+		ambe[i >> 3] |= (bits[i] & 1) << (7 - (i & 7));
+}
+
+struct Change {
+	Change() : loudness(0.0F), pitch(0.0F), tone(0.0F), count(0) {}
+
+	static float loud(const mbe_parms& voice)
+	{
+		float sum = 1e-6F;
+		for (int l = 1; l <= voice.L; l++)
+			sum += voice.Ml[l] * voice.Ml[l];
+		return 10.0F * ::log10f(sum);
+	}
+
+	void add(const mbe_parms& from, const mbe_parms& to)
+	{
+		float away[16], mean = 0.0F, sum = 0.0F;
+		for (int i = 0; i < 16; i++) {
+			float w = (300.0F + 200.0F * i) * TURN / 8000.0F;
+			away[i] = 20.0F * ::log10f(sizeAt(to, w) / sizeAt(from, w));
+			mean += away[i] / 16.0F;
+		}
+		for (int i = 0; i < 16; i++)
+			sum += (away[i] - mean) * (away[i] - mean) / 16.0F;
+		loudness += loud(to) - loud(from);
+		pitch += 100.0F * (to.w0 / from.w0 - 1.0F);
+		tone += ::sqrtf(sum);
+		count++;
+	}
+
+	void show(const char* way, const float* step) const
+	{
+		::printf("%s %.0f Hz, %.0f dB, %.0f: loudness %+.1f, pitch %+.1f, tone %.1f\\n", way, step[0], step[1], step[2], loudness / count, pitch / count, tone / count);
+	}
+
+	float loudness, pitch, tone;
+	int count;
 };
 
-struct ToP25 : State {
-	void turn(const uint8_t bits[49], int16_t frame[8])
-	{
-		int b[9];
-		for (int k = 0; k < 9; k++) {
-			b[k] = 0;
-			for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
-				b[k] = (b[k] << 1) | bits[BITS[k][i]];
+void MBEVocoder::test()
+{
+	static const float STEPS[][3] = {
+		{ 120, -48, 0 }, { 120, -36, 0 }, { 120, -24, 0 }, { 120, -15, 0 }, { 80, -20, 0 }, { 170, -20, 0 }, { 230, -20, 0 }, { 300, -20, 0 }, { 380, -20, 0 },
+		{ 110, -20, 400 }, { 110, -20, 1000 }, { 110, -20, 2000 }, { 110, -20, 3000 } };
+
+	for (const float* step : STEPS) {
+		mbe_parms known;
+		::memset(&known, 0, sizeof(known));
+		known.w0 = step[0] * TURN / 8000.0F;
+		known.L = within(int(3800.0F / step[0]), 9, 56);
+		for (int l = 1; l <= known.L; l++) {
+			float hertz = l * step[0], level = -6.0F * ::log2f(::fmaxf(hertz, 500.0F) / 500.0F);
+			for (int i = 0; i < (step[2] > 0.0F ? 1 : 3); i++) {
+				float away = (hertz - (step[2] > 0.0F ? step[2] : 500.0F + 1000.0F * i)) / 200.0F;
+				level += 15.0F * ::expf(-0.5F * away * away);
+			}
+			known.Ml[l] = ::powf(10.0F, level / 20.0F);
+			known.Vl[l] = hertz < 2500.0F;
 		}
-		if (mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b) >= 2)
-			mbe_useLastMbeParms(&cur, &prev);
+		float more = ::powf(10.0F, (step[1] + 74.7F - Change::loud(known)) / 20.0F);
+		for (int l = 1; l <= known.L; l++)
+			known.Ml[l] *= more;
+
+		MBEVocoder path;
+		Writer voice(false);
+		Reader back;
+		Change sent, heard;
+		for (int n = 0; n < 24; n++) {
+			uint8_t room[16];
+			voice.turn(known);
+			const mbe_parms& from = path.m_parts->fromDmr.turn(voice.b, false, false);
+			path.m_parts->up.turn(from, room);
+			const mbe_parms& there = path.m_parts->down.turn(room, 0);
+			path.m_parts->toDmr.turn(there);
+			const mbe_parms& here = back.turn(path.m_parts->toDmr.b, false, false);
+			if (n >= 8) {
+				sent.add(from, there);
+				heard.add(there, here);
+			}
+		}
+		sent.show("sent", step);
+		heard.show("heard", step);
+	}
+}
+"""
+
+
+def voice_files(level, includes, ways, extra=""):
+    top = VOICE_SHARED.replace("MORE", includes, 1).replace("LEVEL;", level + ";", 1)
+    return OrderedDict([("MBEVocoder.h", VOICE_H.replace("MORE\n", extra + "\n" if extra else "\n", 1)), ("MBEVocoder.cpp", top + ways + VOICE_ENDS)])
+
+
+P25_VOICE = voice_files("8.0F", """#include "imbe_vocoder/aux_sub.h"
+#include "imbe_vocoder/ch_decode.h"
+#include "imbe_vocoder/ch_encode.h"
+""", """static const int PITCH_LAST = 207;
+static const int WORDS[8] = { 12, 12, 12, 12, 11, 11, 11, 7 };
+
+struct Down : State {
+	const mbe_parms& turn(const uint8_t* in, int)
+	{
+		int16_t frame[8];
+		for (int w = 0, at = 0; w < 8; w++) {
+			frame[w] = 0;
+			for (int i = 0; i < WORDS[w]; i++, at++)
+				frame[w] = (frame[w] << 1) | ((in[at >> 3] >> (7 - (at & 7))) & 1);
+		}
 
 		IMBE_PARAM* p = &voice.my_imbe_param;
-		int pitch = within(int(::floorf(4.0F * float(M_PI) / cur.w0 - 39.0F)), 0, PITCH_LAST);
-		float w0 = 4.0F * float(M_PI) / (pitch + 39.5F);
+		decode_frame_vector(p, frame);
+		if (p->b_vec[0] > PITCH_LAST) {
+			CCallReport::again(false);
+			return cur;
+		}
+		v_uv_decode(p);
+		voice.sa_decode(p);
+
+		cur.w0 = 2.0F * TURN / (p->b_vec[0] + 39.5F);
+		cur.L = p->num_harms;
+		for (int l = 1; l <= cur.L; l++) {
+			cur.Ml[l] = ::exp2f(voice.sa_prev1[l] / 4194304.0F) * 4.0F / BASE_LEVEL;
+			cur.Vl[l] = p->v_uv_dsn[l - 1] != 0;
+		}
+		return cur;
+	}
+
+	imbe_vocoder voice;
+};
+
+struct Up {
+	void turn(const mbe_parms& from, uint8_t* out)
+	{
+		IMBE_PARAM* p = &voice.my_imbe_param;
+		int pitch = within(int(::floorf(2.0F * TURN / from.w0 - 39.0F)), 0, PITCH_LAST);
+		float w0 = 2.0F * TURN / (pitch + 39.5F);
 		int count = within(int((60647U * unsigned((2 * pitch + 81) >> 3)) >> 16), 9, 56);
 		p->b_vec[0] = pitch;
 		p->num_harms = count;
 		p->num_bands = count <= 36 ? (count + 2) / 3 : 12;
 
+		float size[57], most = 1.0F, asked = 0.0F, got = 0.0F;
 		for (int n = 1; n <= count; n++) {
-			float at = ::fminf(::fmaxf(n * w0 / cur.w0, 1.0F), float(cur.L));
-			int low = int(at), high = low < cur.L ? low + 1 : low;
-			float part = at - low;
-			float level = ::expf((1.0F - part) * ::logf(cur.Ml[low] + 0.01F) + part * ::logf(cur.Ml[high] + 0.01F)) * voiceLevel;
-			p->sa[n - 1] = Word16(::fminf(::fmaxf(level, 1.0F), 32000.0F));
+			size[n] = sizeAt(from, n * w0) * voiceLevel;
+			most = ::fmaxf(most, size[n]);
+			asked += size[n] * size[n];
 		}
+		int shift = within(int(::floorf(::log2f(32000.0F / most))), -8, 8);
+		for (int n = 1; n <= count; n++)
+			p->sa[n - 1] = Word16(::fminf(::fmaxf(::ldexpf(size[n], shift), 1.0F), 32000.0F));
 
 		int voiced = 0;
 		for (int k = 0; k < p->num_bands; k++) {
 			int first = 3 * k + 1, last = k == p->num_bands - 1 ? count : 3 * k + 3;
 			float yes = 0.0F, no = 0.0F;
 			for (int n = first; n <= last; n++)
-				(cur.Vl[within(int(n * w0 / cur.w0 + 0.5F), 1, cur.L)] ? yes : no) += float(p->sa[n - 1]) * p->sa[n - 1];
+				(from.Vl[within(int(n * w0 / from.w0 + 0.5F), 1, from.L)] ? yes : no) += size[n] * size[n];
 			voiced = (voiced << 1) | (yes > no);
 			for (int n = first; n <= last; n++)
 				p->v_uv_dsn[n - 1] = yes > no;
 		}
 		p->b_vec[1] = voiced;
 
+		voice.set_gain_adjust(float(shift));
 		voice.sa_encode(p);
+		for (int n = 1; n <= count; n++)
+			got += ::exp2f(voice.sa_prev2[n] / 2097152.0F) * 16.0F;
+		CCallReport::carried(true, asked / (BASE_LEVEL * BASE_LEVEL), got / asked, p->b_vec[2] == 63);
+
+		int16_t frame[8];
 		encode_frame_vector(p, frame);
-		mbe_moveMbeParms(&cur, &prev);
+		::memset(out, 0, 11U);
+		for (int w = 0, at = 0; w < 8; w++) {
+			for (int i = WORDS[w] - 1; i >= 0; i--, at++)
+				out[at >> 3] |= ((frame[w] >> i) & 1) << (7 - (at & 7));
+		}
 	}
+
+	imbe_vocoder voice;
 };
 
-struct MBEVocoder::Parts {
-	ToDMR down;
-	ToP25 up;
-};
-
-""" + VOICE_ENDS + """void MBEVocoder::decode_4400(int16_t* pcm, uint8_t* imbe)
-{
-	::memcpy(pcm, imbe, 11U);
-}
-
-void MBEVocoder::decode_2450(int16_t* pcm, uint8_t* ambe)
-{
-	::memcpy(pcm, ambe, 7U);
-}
-
-void MBEVocoder::encode_2450(int16_t* pcm, uint8_t* ambe)
-{
-	const uint8_t* in = (const uint8_t*)pcm;
-	int16_t frame[8];
-	uint8_t bits[49];
-	for (int w = 0, at = 0; w < 8; w++) {
-		frame[w] = 0;
-		for (int i = 0; i < WORDS[w]; i++, at++)
-			frame[w] = (frame[w] << 1) | ((in[at >> 3] >> (7 - (at & 7))) & 1);
-	}
-
-	m_parts->down.turn(frame, bits);
-
-	::memset(ambe, 0, 7U);
-	for (int i = 0; i < 49; i++)
-		ambe[i >> 3] |= (bits[i] & 1) << (7 - (i & 7));
-}
-
-void MBEVocoder::encode_4400(int16_t* pcm, uint8_t* imbe)
-{
-	const uint8_t* in = (const uint8_t*)pcm;
-	int16_t frame[8];
-	uint8_t bits[49];
-	for (int i = 0; i < 49; i++)
-		bits[i] = (in[i >> 3] >> (7 - (i & 7))) & 1;
-
-	m_parts->up.turn(bits, frame);
-
-	::memset(imbe, 0, 11U);
-	for (int w = 0, at = 0; w < 8; w++) {
-		for (int i = WORDS[w] - 1; i >= 0; i--, at++)
-			imbe[at >> 3] |= ((frame[w] >> i) & 1) << (7 - (at & 7));
-	}
-}
-"""),
-])
+""", """
+	void decode_4400(int16_t* pcm, uint8_t* imbe) { ::memcpy(pcm, imbe, 11U); }
+	void decode_2450(int16_t* pcm, uint8_t* ambe) { ::memcpy(pcm, ambe, 7U); }
+	void encode_4400(int16_t* pcm, uint8_t* imbe) { send(imbe, (const uint8_t*)pcm); }
+	void encode_2450(int16_t* pcm, uint8_t* ambe) { hear(ambe, (const uint8_t*)pcm); }
+""")
 M17_EDITS = (
     ("Reflectors.h", (
         ("\tm_name(),\n", "\tm_name(),\n\tm_host(),\n\tm_port(0U),\n"),
@@ -1063,10 +1505,10 @@ M17_ROOM = CALL_ROOM + """					m_m17Ref = room;
 			css = dash != std::string::npos && css.substr(0U, dash) == m_callsign.substr(0U, dash) ? m_callsign.substr(0U, 9U) : css.substr(0U, 7U) + " D";
 			::memcpy(m17_src, css.c_str(), css.size());
 """
-M17_SOUND = """void CModeConv::put(int16_t* audio)
+M17_SOUND = """void CModeConv::put(const uint8_t* voice, int part)
 {
 	uint8_t bits[7U], vch[9U];
-	m_mbe->encode_2450(audio, bits);
+	m_mbe->hear(bits, voice, part);
 	::memset(vch, 0, 9U);
 	encode(bits, vch, 0U);
 	m_DMR.addData(&TAG_DATA, 1U);
@@ -1078,15 +1520,9 @@ void CModeConv::putM17(unsigned char* data)
 {
 	assert(data != NULL);
 
-	int16_t audio[320U];
 	bool full = (data[19U] & 0x06U) == 0x04U;
-	m_c2->codec2_set_mode(full);
-	m_c2->codec2_decode(audio, data + 36U);
-	if (full)
-		m_c2->codec2_decode(audio + 160U, data + 44U);
-
-	put(audio);
-	put(audio + 160U);
+	put(data + 36U, full ? 0 : 1);
+	put(data + (full ? 44U : 36U), full ? 0 : 2);
 }
 
 #if 0
@@ -1100,6 +1536,7 @@ M17_MAKE = (
 M17LINK_EDITS = (
     ("DMR2M17.cpp", (
         call_names("DMR2M17"),
+        test_switch("MBEVocoder::test();"),
         ("int main(int argc, char** argv)\n", M17_NAMES + "int main(int argc, char** argv)\n"),
         ("\tm_m17Ref = m_conf.getM17DstName();\n\tchar module = m_m17Ref.c_str()[m_m17Ref.find(' ')+1];\n", "\t::srand(::time(NULL));\n"),
         ("\tm_conv.setM17GainAdjDb(m_conf.getM17GainAdjDb());\n", "\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
@@ -1121,63 +1558,41 @@ M17LINK_EDITS = (
     ("Conf.h", LEVEL_EDITS["Conf.h"]),
     LINK_CONF,
     ("ModeConv.h", (
-        ("\tvoid putM17(unsigned char* data);\n", "\tvoid putM17(unsigned char* data);\n\tvoid put(int16_t* audio);\n"),)),
+        ("\tvoid putM17(unsigned char* data);\n", "\tvoid putM17(unsigned char* data);\n\tvoid put(const uint8_t* voice, int part);\n"),)),
     ("ModeConv.cpp", (
         ("\tm_M17.addData(&TAG_EOT, 1U);\n",
          "\tif ((m_m17N & 1U) == 0U) {\n\t\tm_M17.addData(&TAG_DATA, 1U);\n\t\tm_M17.addData(quiet, 8U);\n\t\tm_m17N += 1U;\n\t}\n\tm_M17.addData(&TAG_EOT, 1U);\n"),
         ("\t::memset(codec2, 0, sizeof(codec2));\n\t\n\tdecode(data, ambe, 0U);\n\tm_mbe->decode_2450(audio, ambe);\n\tm_c2->codec2_encode(codec2, audio);\n",
-         "\t::memset(codec2, 0, sizeof(codec2));\n\n\tdecode(data, ambe, 0U);\n\tm_mbe->toM17(codec2, ambe);\n"),
-        ("\tdecode(v_ambe, ambe, 0U);\n\tm_mbe->decode_2450(audio, ambe);\n\tm_c2->codec2_encode(codec2, audio);\n", "\tdecode(v_ambe, ambe, 0U);\n\tm_mbe->toM17(codec2, ambe);\n"),
+         "\t::memset(codec2, 0, sizeof(codec2));\n\n\tdecode(data, ambe, 0U);\n\tm_mbe->send(codec2, ambe);\n"),
+        ("\tdecode(v_ambe, ambe, 0U);\n\tm_mbe->decode_2450(audio, ambe);\n\tm_c2->codec2_encode(codec2, audio);\n", "\tdecode(v_ambe, ambe, 0U);\n\tm_mbe->send(codec2, ambe);\n"),
         ("\tdata += 15U;;\n\tdecode(data, ambe, 0U);\n\tm_mbe->decode_2450(audio, ambe);\n\tm_c2->codec2_encode(codec2, audio);\n",
-         "\tdata += 15U;\n\tdecode(data, ambe, 0U);\n\tm_mbe->toM17(codec2, ambe);\n"),
+         "\tdata += 15U;\n\tdecode(data, ambe, 0U);\n\tm_mbe->send(codec2, ambe);\n"),
         EOT_EDIT,
         ("void CModeConv::putM17(unsigned char* data)\n", M17_SOUND + "void CModeConv::putM17(unsigned char* data)\n"),
         ("unsigned int CModeConv::getDMR(unsigned char* data)\n", "#endif\n\nunsigned int CModeConv::getDMR(unsigned char* data)\n"),
         ("\t\tfprintf(stderr, \"getM17() m_m17N:tag1:tag2 == %d:%d:%d\\n\", m_m17N, tag[0U], tag[1U]);\n", ""))),
     ("Makefile", M17_MAKE),
 )
-M17_VOICE = OrderedDict([
-    ("MBEVocoder.h", VOICE_H[0] + """	void toM17(uint8_t* codec2, uint8_t* ambe);
-	void encode_2450(int16_t* pcm, uint8_t* ambe);
-""" + VOICE_H[1]),
-    ("MBEVocoder.cpp", """#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <ambe_encoder.cc>
-#include "imbe_vocoder/imbe_vocoder.h"
-#include "codec2/codec2.h"
+M17_VOICE = voice_files("7.0F", """#include "codec2/codec2.h"
 #include "codec2/lpc.h"
-#include "MBEVocoder.h"
+""", """struct Up {
+	Up() : codec(true), voiced(0) {}
 
-static const float BASE_LEVEL = 7.0F;
-static const float TURN = 6.2831853F;
-""" + VOICE_BITS + VOICE_STATE + """struct ToM17 : State {
-	ToM17() : codec(true), voiced(0) {}
-
-	void turn(const uint8_t bits[49], uint8_t* out)
+	void turn(const mbe_parms& from, uint8_t* out)
 	{
-		int b[9];
-		for (int k = 0; k < 9; k++) {
-			b[k] = 0;
-			for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
-				b[k] = (b[k] << 1) | bits[BITS[k][i]];
-		}
-		if (mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b) >= 2)
-			mbe_useLastMbeParms(&cur, &prev);
-
 		float power[58], R[LPC_ORD + 1] = { 0.0F }, yes = 0.0F, no = 0.0F;
-		for (int n = 1; n <= cur.L; n++) {
-			power[n] = ::powf(cur.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) + 1e-9F;
-			if (n * cur.w0 < TURN / 8.0F)
-				(cur.Vl[n] ? yes : no) += power[n];
+		for (int n = 1; n <= from.L; n++) {
+			power[n] = ::powf(from.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) + 1e-9F;
+			if (n * from.w0 < TURN / 8.0F)
+				(from.Vl[n] ? yes : no) += power[n];
 		}
 		for (int s = 0; s < FFT_ENC / 2; s++) {
-			float angle = (s + 0.5F) * TURN / FFT_ENC, at = angle / cur.w0;
-			if (at < 0.5F || at > cur.L + 0.5F)
+			float angle = (s + 0.5F) * TURN / FFT_ENC, at = angle / from.w0;
+			if (at < 0.5F || at > from.L + 0.5F)
 				continue;
-			at = ::fminf(::fmaxf(at, 1.0F), float(cur.L));
-			int low = int(at), high = low < cur.L ? low + 1 : low;
-			float part = ::powf(power[low], 1.0F - at + low) * ::powf(power[high], at - low) * TURN / FFT_ENC / cur.w0;
+			at = ::fminf(::fmaxf(at, 1.0F), float(from.L));
+			int low = int(at), high = low < from.L ? low + 1 : low;
+			float part = ::powf(power[low], 1.0F - at + low) * ::powf(power[high], at - low) * TURN / FFT_ENC / from.w0;
 			for (int i = 0; i <= LPC_ORD; i++)
 				R[i] += part * ::cosf(i * angle);
 		}
@@ -1193,65 +1608,84 @@ static const float TURN = 6.2831853F;
 			for (int i = 0; i < LPC_ORD; i++)
 				lsp[i] = i * TURN / 2.0F / LPC_ORD;
 		}
+		energy = ::fmaxf(energy, 1e-6F);
 
-		int now = yes > no, index[LPC_ORD];
+		int now = yes > no, loud = codec.qt.encode_energy(energy, E_BITS), index[LPC_ORD];
+		CCallReport::carried(true, (yes + no) * 2.0F * FFT_ENC / (BASE_LEVEL * BASE_LEVEL), codec.qt.decode_energy(loud, E_BITS) / energy, loud == (1 << E_BITS) - 1);
+
 		unsigned int at = 0U;
 		::memset(out, 0, 8U);
 		codec.qt.pack(out, &at, voiced | now, 1);
 		codec.qt.pack(out, &at, now, 1);
-		codec.qt.pack(out, &at, codec.qt.encode_Wo(&codec.c2.c2const, cur.w0, WO_BITS), WO_BITS);
-		codec.qt.pack(out, &at, codec.qt.encode_energy(::fmaxf(energy, 1e-6F), E_BITS), E_BITS);
+		codec.qt.pack(out, &at, codec.qt.encode_Wo(&codec.c2.c2const, from.w0, WO_BITS), WO_BITS);
+		codec.qt.pack(out, &at, loud, E_BITS);
 		codec.qt.encode_lspds_scalar(index, lsp, LPC_ORD);
 		for (int i = 0; i < LPC_ORD; i++)
 			codec.qt.pack(out, &at, index[i], codec.qt.lspd_bits(i));
 		voiced = now;
-		mbe_moveMbeParms(&cur, &prev);
 	}
 
 	CCodec2 codec;
 	int voiced;
 };
 
-struct ToDMR : State {
-	ToDMR() { ::memset(b, 0, sizeof(b)); }
-
-	void turn(int16_t* pcm, uint8_t bits[49])
+struct Down : State {
+	Down() : codec(true)
 	{
-		int16_t frame[8];
-		voice.imbe_encode(frame, pcm);
-		encode_ambe(voice.param(), b, &cur, &prev, &errors, false, 3.0F);
-		encode_49bit(bits, b);
+		for (int i = 0; i < LPC_ORD; i++)
+			last[i] = (i + 1) * TURN / 2.0F / (LPC_ORD + 1);
 	}
 
-	imbe_vocoder voice;
-	int b[9];
+	const mbe_parms& turn(const uint8_t* in, int part)
+	{
+		CQuantize& qt = codec.qt;
+		CODEC2& state = codec.c2;
+		MODEL model;
+		::memset(&model, 0, sizeof(model));
+
+		unsigned int at = part == 2 ? 15U : 1U;
+		model.voiced = qt.unpack(in, &at, 1);
+		model.Wo = qt.decode_Wo(&state.c2const, qt.unpack(in, &at, WO_BITS), WO_BITS);
+		model.L = int(TURN / 2.0F / model.Wo);
+		float energy = qt.decode_energy(qt.unpack(in, &at, E_BITS), E_BITS);
+
+		int index[LPC_ORD];
+		float lsp[LPC_ORD], ak[LPC_ORD + 1], noise;
+		std::complex<float> A[FFT_ENC];
+		at = part == 0 ? 14U : 28U;
+		for (int i = 0; i < LPC_ORD; i++)
+			index[i] = qt.unpack(in, &at, part == 0 ? qt.lspd_bits(i) : qt.lsp_bits(i));
+		if (part == 0) {
+			qt.decode_lspds_scalar(lsp, index, LPC_ORD);
+		} else {
+			qt.decode_lsps_scalar(lsp, index, LPC_ORD);
+			qt.check_lsp_order(lsp, LPC_ORD);
+			qt.bw_expand_lsps(lsp, LPC_ORD, 50.0F, 100.0F);
+		}
+		for (int i = 0; i < LPC_ORD; i++) {
+			if (part == 1)
+				lsp[i] = 0.5F * (lsp[i] + last[i]);
+			else
+				last[i] = lsp[i];
+		}
+		codec.lsp_to_lpc(lsp, ak, LPC_ORD);
+		qt.aks_to_M2(&state.fftr_fwd_cfg, ak, LPC_ORD, &model, energy, &noise, 0, state.lpc_pf, state.bass_boost, state.beta, state.gamma, A);
+		qt.apply_lpc_correction(&model);
+
+		cur.w0 = ::fmaxf(model.Wo, TURN / 2.0F / 56.5F);
+		cur.L = within(int(TURN / 2.0F / cur.w0), 9, 56);
+		for (int l = 1; l <= cur.L; l++) {
+			cur.Ml[l] = model.A[within(int(l * cur.w0 / model.Wo + 0.5F), 1, model.L)] * ::sqrtf(cur.w0 / model.Wo) * 2.0F / BASE_LEVEL;
+			cur.Vl[l] = model.voiced;
+		}
+		return cur;
+	}
+
+	CCodec2 codec;
+	float last[LPC_ORD];
 };
 
-struct MBEVocoder::Parts {
-	ToM17 up;
-	ToDMR down;
-};
-
-""" + VOICE_ENDS + """void MBEVocoder::toM17(uint8_t* codec2, uint8_t* ambe)
-{
-	uint8_t bits[49];
-	for (int i = 0; i < 49; i++)
-		bits[i] = (ambe[i >> 3] >> (7 - (i & 7))) & 1;
-
-	m_parts->up.turn(bits, codec2);
-}
-
-void MBEVocoder::encode_2450(int16_t* pcm, uint8_t* ambe)
-{
-	uint8_t bits[49];
-	m_parts->down.turn(pcm, bits);
-
-	::memset(ambe, 0, 7U);
-	for (int i = 0; i < 49; i++)
-		ambe[i >> 3] |= (bits[i] & 1) << (7 - (i & 7));
-}
-"""),
-])
+""")
 DSTAR_NAMES = """#include <sstream>
 #include <vector>
 
@@ -1436,7 +1870,7 @@ void CModeConv::putDMR(unsigned char* data)
 		unsigned char ambe[9U], star[9U];
 		::memset(ambe, 0, 9U);
 		decode(parts[i], ambe, 0U);
-		m_mbe->toDStar(star, ambe);
+		m_mbe->send(star, ambe);
 		addDStar(TAG_DATA, star);
 	}
 }
@@ -1460,7 +1894,7 @@ void CModeConv::putDStar(unsigned char* data)
 
 	unsigned char ambe[9U], vch[9U];
 	::memset(vch, 0, 9U);
-	m_mbe->toDMR(ambe, data);
+	m_mbe->hear(ambe, data);
 	encode(ambe, vch, 0U);
 	addDMR(TAG_DATA, vch);
 	m_voices++;
@@ -1500,6 +1934,7 @@ STAR_PITCH = ("-4.311767578125 - (2.1336e-2 * ((float)b0+0.5))", "-4.23398 - 2.2
 DSTARLINK_EDITS = (
     ("DMR2M17.cpp", (
         call_names("DMR2DSTAR"),
+        test_switch("MBEVocoder::test();"),
         *CALL_EDITS,
         ("#define DStar_FRAME_PER       35U\n", "#define DStar_FRAME_PER       20U\n"),
         ("int main(int argc, char** argv)\n", DSTAR_NAMES + "int main(int argc, char** argv)\n"),
@@ -1718,289 +2153,47 @@ void CDStarNetwork::close()
 	LogInfo("Closing D-Star network connection");
 }
 """),
-    ("MBEVocoder.h", VOICE_H[0] + """	static void setTone(bool sent, int bass, int treble);
-	void toDStar(uint8_t* out, const uint8_t* ambe);
-	void toDMR(uint8_t* ambe, const uint8_t* in);
-""" + VOICE_H[1]),
-    ("MBEVocoder.cpp", """#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <vector>
-#include <ambe_encoder.cc>
-#include "imbe_vocoder/imbe_vocoder.h"
-#include "ambe3600x2400_const.h"
-#include "p25p2_vf.h"
-#include "MBEVocoder.h"
-#include "CallReport.h"
+    *voice_files("8.0F", "", """struct Up {
+	Up() : voice(true) {}
 
-static const float BASE_LEVEL = 8.0F;
-static const float TURN = 6.2831853F;
-static const float LOW = 500.0F * TURN / 8000.0F, HIGH = 2000.0F * TURN / 8000.0F;
-static float tones[2][2];
-""" + VOICE_BITS + """""" + VOICE_WITHIN + """""" + VOICE_STATE + """struct Reader : State {
-	const mbe_parms& turn(const int* b, bool star, bool lost)
+	void turn(const mbe_parms& from, uint8_t* out)
 	{
-		int bad = star ? mbe_dequantizeAmbe2400Parms(&cur, &prev, &errors, b) : mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b);
-		if (lost || bad >= 2)
-			mbe_useLastMbeParms(&cur, &prev);
-		mbe_moveMbeParms(&cur, &prev);
-		return cur;
-	}
-};
+		voice.turn(from);
 
-struct Fit {
-	static const int MOST = 24, WIDTH = 16;
-	struct Path { float cost, x[MOST]; int b[9]; };
-
-	static float entry(bool star, int k, int n, int i)
-	{
-		switch (k) {
-		case 2: return star ? AmbePlusDg[n] : AmbeDg[n];
-		case 3: return star ? AmbePlusPRBA24[n][i] : AmbePRBA24[n][i];
-		case 4: return star ? AmbePlusPRBA58[n][i] : AmbePRBA58[n][i];
-		case 5: return star ? AmbePlusHOCb5[n][i] : AmbeHOCb5[n][i];
-		case 6: return star ? AmbePlusHOCb6[n][i] : AmbeHOCb6[n][i];
-		case 7: return star ? AmbePlusHOCb7[n][i] : AmbeHOCb7[n][i];
-		default: return star ? AmbePlusHOCb8[n][i] : AmbeHOCb8[n][i];
-		}
+		int b[9];
+		uint8_t bits[72];
+		::memcpy(b, voice.b, sizeof(b));
+		b[8] >>= 1;
+		frame.encode_dstar(bits, b, false);
+		::memset(out, 0, 9U);
+		for (int i = 0; i < 72; i++)
+			out[i >> 3] |= (bits[i] & 1) << (i & 7);
 	}
 
-	Fit(bool toStar, int harmonics) : star(toStar), count(harmonics), all(0)
-	{
-		const int* sizes = star ? AmbePlusLmprbl[count] : AmbeLmprbl[count];
-		for (int s = 0; s < 7; s++) {
-			int k = ORDER[s];
-			first[k] = all;
-			dims[k] = k == 2 ? 1 : k == 3 ? 3 : k == 4 ? 4 : within(sizes[k - 5] - 2, 0, 4);
-			for (int i = 0; i < dims[k]; i++, all++) {
-				float mean = 0.0F;
-				for (int block = 0, l = 1; block < 4; block++) {
-					float turn = float(M_PI) * (k == 3 ? i + 1 : i + 4) / 8.0F, one = ::cosf(turn * (2 * block + 0.5F)), two = ::cosf(turn * (2 * block + 1.5F));
-					for (int j = 0; j < sizes[block]; j++, l++) {
-						float at = float(M_PI) * (j + 0.5F) / sizes[block];
-						if (k == 2)
-							base[all][l] = 1.0F;
-						else if (k < 5)
-							base[all][l] = one + two + float(M_SQRT2) * (one - two) * ::cosf(at);
-						else
-							base[all][l] = k - 5 == block ? 2.0F * ::cosf(at * (i + 2)) : 0.0F;
-						mean += base[all][l] / count;
-					}
-				}
-				for (int l = 1; l <= count && k != 2; l++)
-					base[all][l] -= mean;
-			}
-		}
-	}
-
-	void find(const float* want, const float* weight, const mbe_parms& prev, int* b) const
-	{
-		float rest[57], mean = 0.0F, total = 0.0F, loud = 0.0F;
-		for (int l = 1; l <= count; l++) {
-			float where = float(prev.L) * l / count;
-			int at = int(where);
-			float low = prev.log2Ml[within(at, 1, prev.L)], high = prev.log2Ml[within(at + 1, 1, prev.L)];
-			rest[l] = (star ? 0.8F : 0.65F) * (low + (where - at) * (high - low));
-			mean += rest[l] / count;
-			total += weight[l];
-			loud += ::exp2f(2.0F * want[l]);
-		}
-		for (int l = 1; l <= count; l++)
-			rest[l] = want[l] - rest[l] + mean + 0.5F * (::log2f(float(count)) - prev.gamma);
-
-		float U[MOST][MOST], y[MOST];
-		for (int i = 0; i < all; i++) {
-			for (int j = i; j <= all; j++) {
-				float sum = i == j ? 1e-6F : 0.0F;
-				for (int l = 1; l <= count; l++)
-					sum += weight[l] * base[i][l] * (j < all ? base[j][l] : rest[l]);
-				for (int k = 0; k < i; k++)
-					sum -= U[k][i] * (j < all ? U[k][j] : y[k]);
-				if (j == i)
-					U[i][i] = ::sqrtf(::fmaxf(sum, 1e-9F));
-				else
-					(j < all ? U[i][j] : y[i]) = sum / U[i][i];
-			}
-		}
-
-		std::vector<Path> now(1), next;
-		::memset(&now[0], 0, sizeof(Path));
-		for (int s = 6; s >= 0; s--) {
-			int k = ORDER[s], from = first[k], d = dims[k];
-			next.clear();
-			for (size_t p = 0; p < now.size(); p++) {
-				float off[4];
-				for (int i = 0; i < d; i++) {
-					off[i] = y[from + i];
-					for (int j = from + d; j < all; j++)
-						off[i] -= U[from + i][j] * now[p].x[j];
-				}
-				for (int n = 0; n < (d > 0 ? SIZES[star][k] : 1); n += star && k == 8 ? 2 : 1) {
-					Path path = now[p];
-					path.b[k] = n;
-					for (int i = d - 1; i >= 0; i--) {
-						path.x[from + i] = entry(star, k, n, i);
-						float miss = off[i];
-						for (int j = i; j < d; j++)
-							miss -= U[from + i][from + j] * path.x[from + j];
-						path.cost += miss * miss;
-					}
-					size_t at = next.size();
-					while (at > 0 && next[at - 1].cost > path.cost)
-						at--;
-					if (at < WIDTH)
-						next.insert(next.begin() + at, path);
-					if (next.size() > WIDTH)
-						next.pop_back();
-				}
-			}
-			now.swap(next);
-		}
-
-		float least = 0.0F;
-		for (size_t p = 0; p < now.size(); p++) {
-			float sum = 0.0F;
-			for (int l = 1; l <= count; l++) {
-				float is = want[l] - rest[l];
-				for (int i = 0; i < all; i++)
-					is += base[i][l] * now[p].x[i];
-				sum += ::exp2f(2.0F * is);
-			}
-			float louder = 0.5F * ::log2f(sum / loud), cost = now[p].cost / total + 0.5F * louder * louder;
-			if (p == 0 || cost < least) {
-				least = cost;
-				::memcpy(b + 2, now[p].b + 2, 7U * sizeof(int));
-			}
-		}
-	}
-
-	static const int ORDER[7], SIZES[2][9];
-	bool star;
-	int count, all, first[9], dims[9];
-	float base[MOST][57];
-};
-
-const int Fit::ORDER[7] = { 8, 7, 6, 5, 2, 4, 3 };
-const int Fit::SIZES[2][9] = { { 0, 0, 32, 512, 128, 32, 16, 16, 8 }, { 0, 0, 64, 512, 128, 16, 16, 16, 16 } };
-
-struct Writer : State {
-	explicit Writer(bool toStar) : star(toStar) { ::memset(b, 0, sizeof(b)); }
-
-	float pitchOf(int num) const { return (star ? make_f0(num) : AmbeW0table[num]) * TURN; }
-
-	void turn(const mbe_parms& from)
-	{
-		float best = 1e9F, least = 0.0F, size[57], want[57], weight[57];
-		for (int n = 0; n < 120; n++) {
-			float away = ::fabsf(::logf(pitchOf(n) / from.w0));
-			if (away < best) {
-				best = away;
-				b[0] = n;
-			}
-		}
-
-		int count = int(star ? AmbePlusLtable[b[0] > 3 ? b[0] - 4 : 0] : AmbeLtable[b[0]]);
-		float w0 = pitchOf(b[0]), hiss = ::log2f(0.2046F / ::sqrtf(w0));
-		for (int l = 1; l <= count; l++) {
-			float where = ::fminf(::fmaxf(l * w0 / from.w0, 1.0F), from.L);
-			int low = int(where), high = low < from.L ? low + 1 : low;
-			size[l] = ::expf((1.0F - where + low) * ::logf(from.Ml[low] + 0.01F) + (where - low) * ::logf(from.Ml[high] + 0.01F));
-		}
-		for (int n = 0; n < (star ? 16 : 17); n++) {
-			float wrong = 0.0F;
-			for (int l = 1; l <= count; l++) {
-				if (voiced(n, l * w0) != (from.Vl[within(int(l * w0 / from.w0 + 0.5F), 1, from.L)] != 0))
-					wrong += size[l] * size[l];
-			}
-			if (n == 0 || wrong < least) {
-				least = wrong;
-				b[1] = n;
-			}
-		}
-		for (int l = 1; l <= count; l++) {
-			weight[l] = ::powf(size[l], 0.6F);
-			want[l] = ::log2f(size[l] * (star ? voiceLevel / BASE_LEVEL : 1.0F) * toned(l * w0) * ::sqrtf(w0 / from.w0)) - (voiced(b[1], l * w0) ? 0.0F : hiss);
-		}
-		Fit(star, count).find(want, weight, prev, b);
-
-		if (star)
-			mbe_dequantizeAmbe2400Parms(&cur, &prev, &errors, b);
-		else
-			mbe_dequantizeAmbe2250Parms(&cur, &prev, &errors, b);
-		mbe_moveMbeParms(&cur, &prev);
-	}
-
-	float toned(float w) const
-	{
-		float low = ::powf(w / LOW, 4.0F), high = ::powf(w / HIGH, 4.0F);
-		return ::powf(10.0F, (tones[star][0] / (1.0F + low) + tones[star][1] * high / (1.0F + high)) / 20.0F);
-	}
-
-	bool voiced(int n, float w) const
-	{
-		int at = within(int(16.0F * w / TURN), 0, 7);
-		return (star ? AmbePlusVuv[n][at] : AmbeVuv[n][at]) != 0;
-	}
-
-	bool star;
-	int b[9];
-};
-
-struct MBEVocoder::Parts {
-	Parts() : toStar(true), toDmr(false) {}
-
-	Reader fromDmr, fromStar;
-	Writer toStar, toDmr;
+	Writer voice;
 	p25p2_vf frame;
 };
 
-""" + VOICE_ENDS + """void MBEVocoder::setTone(bool sent, int bass, int treble)
-{
-	tones[sent][0] = float(bass);
-	tones[sent][1] = float(treble);
-}
+struct Down {
+	const mbe_parms& turn(const uint8_t* in, int)
+	{
+		int b[9];
+		uint8_t bits[72];
+		for (int i = 0; i < 72; i++)
+			bits[i] = (in[i >> 3] >> (i & 7)) & 1;
 
-void MBEVocoder::toDStar(uint8_t* out, const uint8_t* ambe)
-{
-	int b[9];
-	for (int k = 0; k < 9; k++) {
-		b[k] = 0;
-		for (int i = 0; i < 9 && BITS[k][i] >= 0; i++)
-			b[k] = (b[k] << 1) | ((ambe[BITS[k][i] >> 3] >> (7 - (BITS[k][i] & 7))) & 1);
+		unsigned int wrong = frame.decode_dstar(bits, b, false);
+		CCallReport::wrong() += wrong;
+		CCallReport::bits() += 48U;
+		b[8] <<= 1;
+		return voice.turn(b, true, wrong > 6U);
 	}
 
-	m_parts->toStar.turn(m_parts->fromDmr.turn(b, false, false));
+	Reader voice;
+	p25p2_vf frame;
+};
 
-	uint8_t bits[72];
-	::memcpy(b, m_parts->toStar.b, sizeof(b));
-	b[8] >>= 1;
-	m_parts->frame.encode_dstar(bits, b, false);
-	::memset(out, 0, 9U);
-	for (int i = 0; i < 72; i++)
-		out[i >> 3] |= (bits[i] & 1) << (i & 7);
-}
-
-void MBEVocoder::toDMR(uint8_t* ambe, const uint8_t* in)
-{
-	uint8_t bits[72];
-	for (int i = 0; i < 72; i++)
-		bits[i] = (in[i >> 3] >> (i & 7)) & 1;
-
-	int b[9];
-	unsigned int wrong = m_parts->frame.decode_dstar(bits, b, false);
-	CCallReport::wrong() += wrong;
-	CCallReport::bits() += 48U;
-	bool lost = wrong > 6U;
-	b[8] <<= 1;
-	m_parts->toDmr.turn(m_parts->fromStar.turn(b, true, lost));
-
-	uint8_t whole[49];
-	encode_49bit(whole, m_parts->toDmr.b);
-	::memset(ambe, 0, 7U);
-	for (int i = 0; i < 49; i++)
-		ambe[i >> 3] |= (whole[i] & 1) << (7 - (i & 7));
-}
-"""),
+""").items(),
 ])
 BOOST_SMALL = """#pragma once
 
@@ -2177,7 +2370,7 @@ PROGRAMS = OrderedDict([
     ("link", {"name": "DMR2YSF", "url": "https://github.com/juribeparada/MMDVM_CM.git",
               "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2YSF",
               "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-              "edits": LINK_EDITS, "files": CALL_REPORT,
+              "edits": LINK_EDITS, "files": {**CALL_REPORT, **REPACK_TEST},
               "fix": "every room is reached by its number, a disconnect always goes through, the first call after a change of room starts as it should, and the log tells how each call went"}),
     ("nxdn", {"name": "NXDNGateway", "url": "https://github.com/g4klx/NXDNClients.git",
               "commit": "89230860a19ebe2228179703314af538695f79b1", "folder": "NXDNGateway",
@@ -2188,7 +2381,7 @@ PROGRAMS = OrderedDict([
     ("nxlink", {"name": "DMR2NXDN", "url": "https://github.com/juribeparada/MMDVM_CM.git",
                 "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2NXDN",
                 "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-                "edits": NXLINK_EDITS, "files": CALL_REPORT,
+                "edits": NXLINK_EDITS, "files": {**CALL_REPORT, **REPACK_TEST},
                 "fix": "a caller without a DMR ID shows the room's number, not your own DMR ID, your voice can be made louder, and the log tells how each call went"}),
     ("p25", {"name": "P25Gateway", "url": "https://github.com/g4klx/P25Clients.git",
              "commit": "0e549af0ff32ce2ca5c3f8ab499e75ee1f853241", "folder": "P25Gateway",
@@ -2200,7 +2393,7 @@ PROGRAMS = OrderedDict([
                  "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2P25",
                  "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
                  "edits": P25LINK_EDITS, "files": {**CALL_REPORT, **P25_VOICE}, "parts": (OP25,),
-                 "fix": "the voice is carried across without turning it into sound, the caller's own DMR ID is shown, a call that breaks off is ended, it no longer keeps a processor busy, and the log tells how each call went"}),
+                 "fix": "the voice is carried across without turning it into sound or losing pieces of it, the caller's own DMR ID is shown, a call that breaks off is ended, it no longer keeps a processor busy, and the log tells how each call went"}),
     ("dstar", {"name": "DStarGateway", "url": "https://github.com/g4klx/DStarGateway.git",
                "commit": DSTAR_COMMIT, "made": "DStarGateway/dstargateway",
                "only": r"^(?:APRS|BaseCommon|Common|DStarBase|DStarGateway|IRCDDB|VersionInfo)/(?:Makefile|[^/]+\.(?:cpp|h))$|^Makefile$",
@@ -2222,7 +2415,7 @@ PROGRAMS = OrderedDict([
                  "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2M17",
                  "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
                  "edits": M17LINK_EDITS, "files": {**CALL_REPORT, **M17_VOICE}, "parts": (OP25,),
-                 "fix": "it works on every kind of Pi, every room is reached by its number, your voice goes out without turning it into sound, a call always ends as it should, and the log tells how each call went"}),
+                 "fix": "it works on every kind of Pi, every room is reached by its number, the voice is carried across without turning it into sound, a call always ends as it should, and the log tells how each call went"}),
 ])
 HOTSPOT_KEYS = ("host", "net")
 PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohmann-json3-dev", "mosquitto")
@@ -8076,6 +8269,70 @@ def sd_test_start():
     return 200, "Reading parts of the whole card. Nothing is written."
 
 
+VOICE_LIMITS = (3.0, 3.0, 4.0)
+VOICE_STEPS = 26
+_VOICE_TEST = {"running": False, "rows": [], "at": 0}
+_voice_lock = threading.Lock()
+
+
+def voice_verdict(text):
+    same = re.search(r"^same: (\d+) of (\d+)$", text, re.M)
+    if same:
+        good = same[1] == same[2] and same[2] != "0"
+        return good, "Every piece came back unchanged" if good else "%s of %s pieces came back unchanged" % same.groups()
+    steps = [(way, hertz, level, [abs(float(v)) for v in away]) for way, hertz, level, *away
+             in re.findall(r"^(sent|heard) (\d+) Hz, (-?\d+) dB, \d+: loudness ([-+.\da-z]+), pitch ([-+.\da-z]+), tone ([-+.\da-z]+)$", text, re.M)]
+    if len(steps) != VOICE_STEPS:
+        return False, "The test stopped at step %d of %d" % (len(steps), VOICE_STEPS)
+    bad = [step for step in steps if not all(v <= limit for v, limit in zip(step[3], VOICE_LIMITS))]
+    if bad:
+        return False, "%d of %d steps are off, the first %s at %s Hz and %s dB: loudness off by %.1f dB, pitch by %.1f %%, tone by %.1f dB" % (len(bad), VOICE_STEPS, *bad[0][:3], *bad[0][3])
+    return True, "Loudness within %.1f dB, pitch within %.1f %%, tone within %.1f dB" % tuple(max(step[3][i] for step in steps) for i in range(3))
+
+
+def voice_row(bridge, job):
+    key = bridge.keys[1]
+    row = {"name": bridge.mode, "tone": ""}
+    if not os.path.isfile(program_path(key)):
+        return dict(row, text="Not installed")
+    if job["commits"].get(key) != PROGRAMS[key]["commit"] + edits_id(PROGRAMS[key]):
+        return dict(row, tone="warn", text="Not tested. Press Update on the Install card first")
+    said = _run([program_path(key), "--test"], 60)
+    if said is None:
+        return dict(row, tone="bad", text="Failed. The program stopped or took too long")
+    good, text = voice_verdict(said)
+    return dict(row, tone="ok" if good else "bad", text="%s. %s" % ("Passed" if good else "Failed", text))
+
+
+def _voice_test_run():
+    rows = []
+    try:
+        for bridge in BRIDGES:
+            rows.append(voice_row(bridge, job_now()))
+            with _voice_lock:
+                _VOICE_TEST["rows"] = list(rows)
+            log_event("Voice test, %s: %s" % (rows[-1]["name"], rows[-1]["text"]), "err" if rows[-1]["tone"] == "bad" else "ok")
+    finally:
+        with _voice_lock:
+            _VOICE_TEST.update(running=False, at=time.time())
+
+
+def voice_test_start():
+    if job_now()["running"]:
+        return 409, "Wait until the install is done."
+    with _voice_lock:
+        if _VOICE_TEST["running"]:
+            return 409, "The test is running."
+        _VOICE_TEST.update(running=True, rows=[])
+    threading.Thread(target=_voice_test_run, daemon=True, name="voicetest").start()
+    return 200, "Testing the voice of each network. Nothing is sent."
+
+
+def voice_view():
+    with _voice_lock:
+        return dict(_VOICE_TEST, rows=list(_VOICE_TEST["rows"]))
+
+
 def system_view():
     settings = settings_now()
     mem = _hc_meminfo()
@@ -8093,7 +8350,7 @@ def system_view():
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "others": others_view(units[HOST_UNIT]["active"] in ("active", "activating")), "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
                                       "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in look(settings).links if not bridge_of(net)]},
-            "sd": sd_state(), "update": update_view()}
+            "sd": sd_state(), "voice": voice_view(), "update": update_view()}
 
 
 LOG_VIEWS = {"radio": (HOST_UNIT,), "networks": (NET_UNIT,), **{bridge.keys[0]: bridge.units for bridge in BRIDGES}}
@@ -11539,7 +11796,7 @@ POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "po
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
                "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/start": ("auth", "post_start"), "/api/install": ("auth", "post_install"),
                "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"), "/api/others": ("auth", "post_others"),
-               "/api/sdtest": ("auth", "post_sdtest"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update"),
+               "/api/sdtest": ("auth", "post_sdtest"), "/api/voicetest": ("auth", "post_voicetest"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update"),
                "/api/ids": ("auth", "post_ids")}
 UPLOAD_PATH = "/api/library/upload"
 
@@ -12341,6 +12598,9 @@ class Handler(BaseHTTPRequestHandler):
     def post_sdtest(self, body):
         self._say(*sd_test_start())
 
+    def post_voicetest(self, body):
+        self._say(*voice_test_start())
+
 
 _FONTS = r"""@font-face{font-family:"Readex Pro";font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}
 @font-face{font-family:"Readex Pro";font-style:normal;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}"""
@@ -12701,6 +12961,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="col side">
 <section class="card"><h2>Network</h2><dl id="netfacts"></dl></section>
 <section class="card"><h2>SD card</h2><dl id="sdfacts"></dl><div class="body" style="border-top:1px solid var(--border)"><p class="hint" id="sdnote" role="status" hidden></p><button class="btn blue" type="button" id="sdtest">Test the card</button></div></section>
+<section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><button class="btn blue" type="button" id="vtest">Test the voice</button></div></div></section>
 <section class="card" id="upcard"><div class="cardhead"><h2>Updates</h2><div class="step-actions"><button class="btn small" type="button" id="upcheck">Check GitHub</button><button class="btn small green" type="button" id="upget">Update</button></div></div><dl id="upfacts"></dl>
 <div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div>
 <div class="cardhead" id="uplibhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
@@ -13615,6 +13876,7 @@ function drawSystem(s){
   const n=s.net;facts($("netfacts"),[[n.link.label,n.link.text,n.link.tone],["Address",n.ips.join(", ")||"None",""]].concat(n.reach.map((r)=>{const x=status&&status.nets.find((y)=>y.name===r.name);return[r.name,(x?x.text.replace(/\.$/,"")+". ":"")+r.text,x&&x.state!=="ok"?tone(x):r.tone];})));
   const sd=s.sd;facts($("sdfacts"),[["Health",sd.health.text,sd.health.tone],["Written since the start",sd.written===null?"Not known":sd.written<1e9?Math.round(sd.written/1e6)+" MB":gb(sd.written),""],["Logs kept in memory",sd.logs,""]]);
   $("sdnote").textContent=sd.test.text;$("sdnote").hidden=!sd.test.text;$("sdnote").className="hint "+sd.test.tone;$("sdtest").disabled=sd.test.running||!sd.can_test;
+  const vt=s.voice;facts($("vtfacts"),vt.rows.map((r)=>[r.name,r.text,r.tone]).concat(vt.running?[["Next","Testing",""]]:vt.at?[["Tested",clock(vt.at),""]]:[]));$("vtest").disabled=vt.running;
   drawUpdate(s.update);
 }
 function drawService(x){
@@ -13739,7 +14001,7 @@ $("tnum").addEventListener("input",()=>{$("tnum").value=typedNum($("tnum").value
 tmodLook=modules($("tnum"),$("tmod"),()=>{},()=>modeOf($("tnet").value));
 const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
-for(const id of ["dmbody","cpbody","idbody","fbody","tsbody","uplib","crbody"])fold(id,true);
+for(const id of ["dmbody","cpbody","idbody","fbody","tsbody","uplib","vtbody","crbody"])fold(id,true);
 $("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
 $("uf-find-inp").addEventListener("input",()=>findStart("uf"));$("uf-find-inp").addEventListener("keydown",(e)=>findKey(e,"uf"));
 const ufStep=(way)=>{findStep("uf",way);if(matchMedia("(hover:hover)").matches)$("uf-textarea").focus({preventScroll:true});};
@@ -13807,6 +14069,7 @@ $("upcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Install out
 $("upfile").addEventListener("click",()=>$("upfin").click());
 $("upfin").addEventListener("change",()=>{const f=$("upfin").files[0];if(!f)return;act($("upfile"),async()=>{try{if(f.size>5242880)throw new Error("That file is larger than 5 MB, so it is not a version of this page.");return await api(libUrl("upload",f.name),f);}finally{$("upfin").value="";}});});
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
+$("vtest").addEventListener("click",()=>act($("vtest"),()=>api("/api/voicetest",{})));
 function powerCard(card){
   const body=el("div","body"),acts=el("div","acts");
   for(const [name,cls,what,title,text,yes] of [["Restart Pi","amber","reboot","Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"],["Shut down","red","shutdown","Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down"]]){
