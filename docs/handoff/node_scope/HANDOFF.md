@@ -265,6 +265,35 @@ filter, so only the listed ports reach Python. It needs root, as the other tools
 
 Without a page open, Node Scope does no live metering. The call reports go on and can be switched off.
 
+### 5.1 Radio to node: the test routes
+
+The sound also passes two radios that are not on the same link: the node's own radio, and the owner's handy talkie. Both are examined the same way. The voice is too variable to judge a radio, so the tests use known tones.
+
+**DTMF tones** (697, 770, 852, 941 Hz low; 1209, 1336, 1477, 1633 Hz high; one low and one high per digit) are the reference. What each one tells us:
+
+| Measured on a known tone | What it says | Path |
+|---|---|---|
+| Level, against what was sent | The audio gain of the radio, before voice is judged | Both radios |
+| Twist: high group minus low group | The shape of the radio's audio. A few dB is normal; more or less is a tilt in the response | Both radios |
+| Frequency error | A clock or the radio is off. A steady error is the equipment, not the audio | Both radios |
+| Length and gaps | Whether short tones survive | Both radios |
+| Digits decoded or missed | A pass or fail with a known answer. The node's own DTMF decoder can give the count | Both radios |
+| Time from keying to the first tone | Key-up delay, which the voice test cannot measure cleanly | Both radios |
+
+DTMF cannot judge voice quality, codec faults or the voice cleaning. It covers eight frequencies only, so a sweep or voice test is still needed across the voice band. It cannot show deviation without a test set.
+
+**Routes, from the safest to the least:**
+1. **Wired, the node's radio alone:** the handy talkie's audio out to the node radio's audio in, through an attenuator, with no air between. This checks the node's radio and its audio chain.
+2. **Over the air:** the handy talkie keys the node's radio with the same tones. This adds the air path and the node's squelch and filter. Compare with route 1: a difference is the air.
+3. **The node's transmit, looped back:** the node's transmit fed to its own receive through an attenuator. This checks the node's transmit chain with no air. It needs no second radio.
+4. **The node's transmit over the air to the handy talkie:** only when the owner says so. A tone sent into the air is heard by anyone on that frequency.
+
+**Be careful:** over the air, DTMF on an AllStar node can run commands. Route 1 is safe to run first. Over the air starts with the node's command decoding off, or with a code that does nothing. The owner gives the go for each over-the-air test.
+
+**Unknown until measured:** the handy talkie's own DTMF level. It is measured, not assumed.
+
+**Tried here:** `bench/dtmf.py` makes DTMF tones, decodes them with the Goertzel method (one filter per tone, which is what a small decoder uses), and measures level, twist, frequency error, length and digits. It passes 8 of 8 on made-up tones: a clean set with +3 dB twist, a frequency 12 Hz high, a high group 8 dB low, noise 25 dB down, a level 6 dB down, a 20 ms tone that must not count, a 40 ms tone that must, and a voice-like mix that must give no digit. The limits for each measure are still to be set on real equipment (S, starting values). Nothing has been measured on a radio.
+
 ## 6. The level of digital voice, without decoding: tried, works
 
 DMR, YSF and NXDN voice carries a loudness value in each 20 ms piece. `bench/dmr_level.py` reads it in Python, with the numbers the gateway uses (`CVoiceLevel` in `VoiceLevel.h`).
@@ -492,7 +521,7 @@ Start from `lastheard_v*.py`, the closest tool in form.
 - **From `CLAUDE.md`:** no comments in scripts, a changelog, the README list, login focus, **Reset** on the install card, popups that stay on screen, Readex Pro and the shared look.
 - **Tests worth having:** known frames in and known numbers out (as `bench/selftest.py`), a broken path in and the right words out (as `bench/reading.py`), a log that is cut in the middle of a line, the whole page with a fake node, Apply and Undo on copies of the preset files, the voice service killed in the middle of a call, and no page open means no live metering.
 
-**In `bench/`:** `sudo python3 selftest.py` checks the meters (needs `g++`). `sudo python3 capture.py 20` prints what passes on a node for 20 seconds; it only listens and saves nothing.
+**In `bench/`:** `python3 dtmf.py` checks the DTMF measures on made-up tones (no root, no hardware). `sudo python3 selftest.py` checks the meters (needs `g++`). `sudo python3 capture.py 20` prints what passes on a node for 20 seconds; it only listens and saves nothing.
 `python3 reading.py` tries the reasoning of section 3.4 and needs nothing. `insert.py` runs only in a closed-off network: `sudo unshare -n sh -c 'ip link set lo up; python3 insert.py'`.
 
 ## 15. Needed from the owner's machines
