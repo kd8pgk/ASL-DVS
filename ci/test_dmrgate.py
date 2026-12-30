@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 
@@ -124,6 +125,10 @@ class Base(unittest.TestCase):
             write(self.m.program_path(key), "x", 0o755)
         for name, text in self.m.hotspot_units().items():
             write(self.path("units", name), text)
+
+    def current(self, key="net"):
+        prog = self.m.PROGRAMS[key]
+        self.m.job_save(dict(self.m._job_blank(), commits={key: prog["commit"] + self.m.edits_id(prog)}))
 
     def bridges(self, ysf=False):
         return [self.m.bridge_net(self.m.YSF, ysf), self.m.bridge_net(self.m.NXDN, False), self.m.bridge_net(self.m.P25, False), self.m.bridge_net(self.m.DSTAR, False), self.m.bridge_net(self.m.M17, False)]
@@ -1593,6 +1598,56 @@ class Units(Base):
                 self.assertFalse(fine)
                 self.assertTrue(text.startswith("1 of 26 steps are off, the first heard at 380 Hz and -20 dB: loudness off by "), text)
 
+    def test_an_echo_call_is_kept(self):
+        m, told = self.m, []
+        m.log_event = lambda text, kind="": told.append((text, kind))
+        self.assertEqual(m.echo_view(), {"running": False, "text": "", "tone": "", "kept": False})
+        self.assertEqual(m.log_view("echo"), "No echo call is kept.")
+        self.assertEqual(m.echo_start()[0], 409)
+        room = [(m.YSF, "GB-Echo")]
+        packets = [(m.YSF.back, m.YSF.udp, b"DMRD" + bytes(51)), (m.YSF.link, m.YSF.gate, b"YSFD"), (1, 2, b"else"), (m.YSF.gate, m.YSF.link, b"YSFD2"), (m.YSF.udp, m.YSF.back, b"DMRD" + bytes(50))]
+
+        class Ear:
+            def __init__(self, rows):
+                self.rows = [bytes([0x45]) + bytes(19) + b"".join(port.to_bytes(2, "big") for port in row[:2]) + bytes(4) + row[2] for row in rows]
+            __enter__ = lambda ear: ear
+            __exit__ = settimeout = lambda *_: None
+
+            def recv(self, _size):
+                if not self.rows:
+                    raise socket.timeout
+                return self.rows.pop(0)
+        with unittest.mock.patch.object(m, "echo_room", lambda _settings: room[0]), unittest.mock.patch.object(m.threading, "Thread") as later:
+            self.assertEqual(m.echo_start()[0], 200)
+            self.assertEqual(m.echo_start(), (409, "It is waiting for your call."))
+            self.assertEqual(m.echo_view()["text"], "Waiting for your call to GB-Echo")
+            run = lambda: later.call_args.kwargs["target"](*later.call_args.kwargs["args"])
+            for rows, tone, says in (([packets[1]], "warn", "No call was heard in 2 minutes"), (packets[:2], "warn", "Your call was kept, but no echo came back"), (packets, "ok", "Kept at ")):
+                m.hand_ear = lambda rows=rows: Ear(rows)
+                run()
+                self.assertEqual((m.echo_view()["tone"], m.echo_view()["running"]), (tone, False), m.echo_view())
+                self.assertTrue(m.echo_view()["text"].startswith(says), m.echo_view())
+                self.assertEqual(m.echo_start()[0], 200)
+            m.hand_ear = unittest.mock.Mock(side_effect=OSError("no"))
+            run()
+            self.assertEqual(m.echo_view()["text"], "The call could not be kept: no")
+        self.assertEqual(stat.S_IMODE(os.stat(m.ECHO_PATH).st_mode), 0o600)
+        rows = m.log_view("echo").splitlines()
+        self.assertEqual(rows[1], "Echo call, YSF, GB-Echo")
+        data = m.zlib.decompress(m.base64.b64decode("".join(rows[2:])))
+        self.assertEqual([data[0], data[5:9], data[60], data[65:69]], [0, b"DMRD", 2, b"YSFD"])
+        self.assertEqual([kind for _text, kind in told], ["info", "info", "info", "err"])
+
+    def test_which_rooms_answer_with_an_echo(self):
+        m = self.m
+        for bridge, num, label, echo in ((m.YSF, "52", "GB-Echo", True), (m.P25, "22022", "US-PA Parrot", True), (m.P25, "9050", "Echolands", True), (m.P25, "9050", "W2ECR", False), (m.DSTAR, "ECHO", "", True), (m.M17, "1", "", True)):
+            tune = {"net": bridge.name, "tg": num, "at": 0}
+            use = types.SimpleNamespace(open=bridge.name, tune=tune)
+            with unittest.mock.patch.multiple(m, look=lambda _s, use=use: use, spot=lambda *_, label=label: {"name": label}):
+                self.assertEqual((m.echo_room({})[0], bool(m.echo_room({})[1])), (bridge, echo), (num, label))
+                tune["net"] = "TGIF"
+                self.assertEqual(m.echo_room({}), (None, ""))
+
     def test_the_voice_test_tells_each_network(self):
         m, says = self.m, {"link": "same: 100 of 100\n", "p25link": "same: 98 of 100\n", "m17link": None}
         for key in ("link", "nxlink", "p25link", "m17link"):
@@ -2178,7 +2233,7 @@ if [ -e "$DG_TMP/wait-$name" ]; then sleep 2.5; fi
 if [ -e "$DG_TMP/fail-$name" ]; then echo "error: no"; exit 2; fi
 if [ -e "$DG_TMP/oom-$name" ]; then echo "c++: fatal error: Killed signal terminated program cc1plus"; exit 2; fi
 if [ -e "$DG_TMP/slow-$name" ]; then sleep 60; fi
-[ -e DMRNetwork.cpp ] && cat DMRNetwork.h DMRNetwork.cpp >> "$DG_TMP/made"
+[ -e DMRNetwork.cpp ] && cat DMRNetwork.h DMRNetwork.cpp DMRGateway.cpp >> "$DG_TMP/made" 2> /dev/null
 printf '#!/bin/sh\\necho "%s version 1"\\n' "$name" > "$made"
 chmod +x "$made"
 echo "$name $all" >> "$DG_TMP/made"
@@ -2446,7 +2501,7 @@ class Install(Base):
                 self.assertIn(new, made)
                 if old not in new:
                     self.assertNotIn(old, made)
-        self.assertIn("Changed DMRNetwork.h and DMRNetwork.cpp", self.out("net"))
+        self.assertIn("Changed DMRNetwork.h, DMRNetwork.cpp and DMRGateway.cpp: ", self.out("net"))
 
     def test_other_source_is_built_as_it_is(self):
         self.m.PROGRAMS["net"]["edits"] = (("DMRNetwork.h", (("// one", "// two"),)), ("DMRNetwork.cpp", (("// one", "// two"), ("not there", "x"))))
@@ -4205,6 +4260,16 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.busy = [await page.isDisabled("#vtest"), await page.textContent("#toast")];
   await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dt")].some((n) => n.textContent === "Tested"));
   out.done = [await page.isDisabled("#vtest"), (await rows()).slice(0, 5)];
+  out.bare = await page.isVisible("#logecho");
+  await page.click("#ekeep");
+  await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dt")].some((n) => n.textContent === "Echo call"));
+  out.waits = [(await rows()).pop(), await page.textContent("#toast"), await page.isVisible("#logecho")];
+  await page.waitForSelector("#logecho:visible");
+  out.kept = [(await rows()).pop(), await page.isDisabled("#ekeep")];
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
+  await page.click("#logecho");
+  await page.waitForFunction(() => document.querySelector("#logecho").textContent === "Copied!");
+  out.copied = await page.evaluate(() => window.copied);
   for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
     await page.setViewportSize({ width, height });
     out.wide.push([width, await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), await page.$$eval("#vtcard, #vtcard dl > div", (x) => x.filter((n) => n.scrollWidth > n.clientWidth + 1).length)]);
@@ -6983,6 +7048,8 @@ class Page(Web):
                 wait.wait(5)
             return dict(zip(("tone", "text"), rows[bridge.mode]), name=bridge.mode)
         self.m.voice_row = row
+        self.m.echo_room = lambda _settings: (self.m.YSF, "GB-Echo")
+        self.m.echo_listen = lambda _bridge: time.sleep(4) or (b"voice", True)
         threading.Timer(6, wait.set).start()
         out = self.browse(VOICE_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual(out["errors"], [])
@@ -6991,6 +7058,11 @@ class Page(Web):
         self.assertEqual(out["busy"], [True, "Testing the voice of each network. Nothing is sent."])
         self.assertEqual(out["done"], [False, [[name, text, tone] for name, (tone, text) in rows.items()]])
         self.assertEqual(out["wide"], [[width, 0, 0] for width in (320, 390, 768, 1280)])
+        self.assertFalse(out["bare"])
+        self.assertEqual(out["waits"], [["Echo call", "Waiting for your call to GB-Echo", ""], "Key up on TG 9 within 2 minutes and say one short sentence. It is kept until the echo has ended.", False])
+        self.assertRegex(out["kept"][0][1], r"^Kept at \d\d:\d\d:\d\d, GB-Echo\. Press Copy the echo call$")
+        self.assertEqual((out["kept"][0][2], out["kept"][1]), ("ok", False))
+        self.assertIn("\nEcho call, YSF, GB-Echo\n", out["copied"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_updates_card(self):
@@ -7782,6 +7854,7 @@ class Start(Base):
             self.sent.append(number)
             return True
         self.m.key_up = key_up
+        self.current()
         self.quiet[:] = [False, False]
         self.assertEqual(self.m.tune_cycle({"net": "BrandMeister", "tg": "91", "key": True})[0], 200)
         self.assertIn("Your handheld keyed up. The disconnect to TGIF waits until it stops.", self.m.log_view("page"))
@@ -7808,6 +7881,44 @@ class Start(Base):
         self.m.leave_late([dict(nets["TGIF"], name="Gone"), nets["TGIF"]])
         self.assertEqual(self.sent, [5004000])
 
+    def test_an_old_gateway_program_gets_no_late_disconnect(self):
+        self.pick()
+        self.signed_in()
+        self.m.start({})
+        self.sent.clear()
+        self.assertFalse(self.m.slot_opens())
+        self.m.key_up = lambda _settings, number=9, cut=False: self.sent.append(number) or number != 5004000
+        self.m.hand_keyed = lambda *_: b"DMRD"
+        with unittest.mock.patch.object(self.m, "leave_late") as late:
+            self.assertEqual(self.m.tune_cycle({"net": "BrandMeister", "tg": "91", "key": True})[0], 200)
+            self.assertEqual(self.sent.count(5004000), 1)
+            net = self.m.find_net(self.m.settings_now()["nets"], "TGIF")
+            with unittest.mock.patch.object(self.m, "leave_net", lambda *_: ([net], [])):
+                self.assertEqual(self.m.tune_cycle({"net": "BrandMeister", "tg": "91", "key": True})[0], 200)
+            late.assert_not_called()
+        self.assertIn("Your handheld keyed up, so the disconnect to TGIF was not sent. Press Update on the Install card", self.m.log_view("page"))
+
+    def test_a_current_gateway_program_needs_no_long_wait_after_a_disconnect(self):
+        now, naps = time.time(), []
+        seen = {"now": None, "net_since": now - 100, "calls": [{"way": "in", "to": "TG 5004000", "at": now - 2, "secs": 1}]}
+        use = self.m.look(self.m.settings_now())
+        for current, waits in ((False, self.m.RF_HOLD - 1), (True, 0)):
+            if current:
+                self.current()
+            self.assertIs(self.m.slot_opens(), current)
+            self.assertAlmostEqual(self.m.slot_held(use, "BrandMeister", seen), waits, delta=0.5)
+            self.assertAlmostEqual(self.m.slot_held(use, "BrandMeister", seen, False), self.m.RF_HOLD - 1, delta=0.5)
+            nap = types.SimpleNamespace(time=time.time, sleep=naps.append)
+            with unittest.mock.patch.multiple(self.m, time=nap, signed_in=lambda *_: True, send_off=lambda *_: True):
+                self.assertEqual(self.m.leave_rest([{"name": "TGIF"}]), [])
+        self.assertEqual(naps, [self.m.RF_HOLD, 0.4])
+        self.sent.clear()
+        nets = {net["name"]: net for net in self.m.settings_now()["nets"]}
+        asked = []
+        self.m.hand_quiet = lambda secs: asked.append(secs) or self.m.OFFS.update(TGIF=time.time() + 1) or True
+        self.m.leave_late([nets["TGIF"]])
+        self.assertEqual((asked, self.sent), ([2], []))
+
     def test_a_handheld_between_the_disconnect_and_the_switch(self):
         ears = []
 
@@ -7816,6 +7927,7 @@ class Start(Base):
             ears[-1].__bool__.return_value = True
             return ears[-1]
         self.m.hand_ear = ear
+        self.current()
         for quiet, heard, offs in (([False], b"", 2), ([], b"DMRD", 2), ([], b"", 1)):
             self.m.hand_keyed = lambda sock, ours, wait, heard=heard: heard
             self.m.OFFS.clear()
@@ -8006,6 +8118,7 @@ class RealGateway(Base):
 
     def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin="", typed=None, more=()):
         self.two()
+        self.current()
         self.master, self.second = self.server(word), self.server("key-of-tgif")
         host = None
         if not host_port:
@@ -8634,6 +8747,7 @@ class RealRooms(Base):
         write(self.path("mosquitto.conf"), "listener %d 127.0.0.1\nallow_anonymous true\n" % broker)
         self.program("broker", shutil.which("mosquitto") or "/usr/sbin/mosquitto", "-c", self.path("mosquitto.conf"))
         self.installed()
+        self.current()
         for bridge in self.on:
             for key in bridge.keys:
                 write(m.program_path(key), "x", 0o755)
@@ -8710,8 +8824,9 @@ class RealRooms(Base):
         gate = ("127.0.0.1", self.m.GATE_UDP)
         for n in range(3):
             self.host.sendto(dmrd(1234567, dial, count=n, voice=RF_HEAD), gate)
+        voices = voice if isinstance(voice, tuple) else (voice,)
         for n in range(count):
-            self.host.sendto(dmrd(1234567, dial, kind=0x10 if n % 6 == 0 else n % 6, count=n + 3, voice=voice), gate)
+            self.host.sendto(dmrd(1234567, dial, kind=0x10 if n % 6 == 0 else n % 6, count=n + 3, voice=voices[n % len(voices)]), gate)
             time.sleep(0.06)
         self.host.sendto(dmrd(1234567, dial, kind=0x22, count=count + 3, voice=RF_TAIL), gate)
 
@@ -8771,10 +8886,53 @@ class RealRooms(Base):
         time.sleep(1)
         halted = told("Call in from", halting)
         print("\n".join((clean, broken, back, halted)))
-        self.assertRegex(clean, r"^N0CALL, 1\.4 seconds, 72 voice frames, 0 lost, 0\.0%% wrong bits, loudness -48 dB \(quiet\)%s$" % jumps)
-        self.assertRegex(broken, r"^N0CALL, 1\.4 seconds, 69 voice frames, 3 lost, 1 pause \(longest 0\.\d\d seconds\), 1\.4%% wrong bits, loudness -48 dB \(quiet\)%s, broke off$" % jumps)
-        self.assertRegex(back, r"^%s, 1\.[4-6] seconds, \d+ voice frames, 0 lost(?:, \d pauses? \(longest 0\.\d\d seconds\))?%s, loudness -[34]\d dB \(quiet\)%s$" % (me, bits and ", 0\\.0% wrong bits", jumps))
+        self.assertRegex(clean, r"^N0CALL, 1\.4 seconds, 72 voice frames, 0 lost, 0\.0%% wrong bits, loudness -4\d dB \(quiet\)%s$" % jumps)
+        self.assertRegex(broken, r"^N0CALL, 1\.4 seconds, 69 voice frames, 3 lost, 1 pause \(longest 0\.\d\d seconds\), 1\.4%% wrong bits, loudness -4\d dB \(quiet\)%s, broke off$" % jumps)
+        self.assertRegex(back, r"^%s, 1\.[4-6] seconds, \d+ voice frames, 0 lost(?:, \d pauses? \(longest 0\.\d\d seconds\))?%s, loudness -[345]\d dB \(quiet\)%s$" % (me, bits and ", 0\\.0% wrong bits", jumps))
         self.assertRegex(halted, r"^%s, %s seconds, \d+ voice frames, %d lost(?:, \d+ repeated)?, 1 pause \(longest 0\.\d\d seconds\)%s, (?:only silence|loudness .*)$" % (who, seconds, pieces, bits))
+
+    def echo_kept(self, num, shown, room=None, wait=0.02, worked=True):
+        self.assertEqual(self.pick(self.b.name, num)[0], 200)
+        self.until(lambda: self.row()["text"] == shown)
+        time.sleep(4)
+        start = len(self.lines)
+        told = lambda way: next((line.split("Voice %s the room, " % way)[1] for line in self.lines[start:] if "Voice %s the room, " % way in line), "")
+        self.assertEqual(self.m.echo_start()[0], 200)
+        self.assertEqual(self.m.echo_start(), (409, "It is waiting for your call."))
+        if room:
+            room.heard.clear()
+        self.talk(9, 36, VOICE)
+        if room:
+            time.sleep(1)
+            room.say(list(room.heard), wait)
+        self.until(lambda: told("from") and not self.m.echo_view()["running"], 30)
+        lines = told("to"), told("from")
+        print("\n".join((*lines, str(self.m.echo_view()))))
+        shape = r", (-\d+) dB in the room, bass ([+-]\d+) dB \(([+-]\d+) before\), treble ([+-]\d+) dB \(([+-]\d+) before\), buzz (\d+)% \((\d+)% before\)" if worked else ""
+        levels = []
+        for line in lines:
+            got = re.match(r"\S+: (-\d+) dB%s, (?:no noise between words|noise -[45]\d dB)\.(?: Lower the mic gain or speak from further away\.)?$" % shape, line)
+            self.assertTrue(got, line)
+            levels += map(int, got.groups()[:2 if worked else 1])
+        self.assertTrue(all(-28 <= level <= -11 for level in levels), lines)
+        self.assertLessEqual(max(levels) - min(levels), 8, lines)
+        self.assertRegex(self.m.echo_view()["text"], r"^Kept at \d\d:\d\d:\d\d, .+\. Press Copy the echo call$")
+        text = self.m.log_view("echo")
+        head = [line for line in text.splitlines() if " " in line]
+        self.assertTrue(head[1].startswith("Echo call, %s, " % self.b.mode), head)
+        code = "".join(text.splitlines()[len(head):])
+        data, rows = self.m.zlib.decompress(self.m.base64.b64decode(code)), []
+        while data:
+            way, gap, size = data[0], int.from_bytes(data[1:3], "big"), int.from_bytes(data[3:5], "big")
+            rows.append((way, gap, data[5:5 + size]))
+            data = data[5 + size:]
+        only = lambda burst: (burst[:13], burst[13] & 0xF0, burst[19] & 0x0F, burst[20:])
+        voices = [[only(row[20:53]) for at, _gap, row in rows if at == way and row[:4] == b"DMRD" and not row[15] & 0x20] for way in (0, 1)]
+        between = [sum(at == way for at, _gap, _row in rows) for way in (2, 3)]
+        print("Kept %d packets, %d and %d voice bursts, %s between the programs, %d letters" % (len(rows), *map(len, voices), between, len(code)))
+        self.assertEqual(voices[0], [only(VOICE[n % 6]) for n in range(36)])
+        self.assertGreaterEqual(len(voices[1]), 32)
+        self.assertGreater(min(between), 15)
 
     def louder(self, room, linked, read_voice, num="22022"):
         self.assertEqual(self.pick(self.b.name, num)[0], 200)
@@ -8856,6 +9014,8 @@ class RealRooms(Base):
     def leave_and_come_back(self, room, num, linked):
         dial, off = int("%d%06d" % (self.b.prefix, num)), self.b.prefix * 1000000
         self.until(lambda: self.row()["text"] == linked)
+        self.host.sendto(dmrd(1234567, dial, voice=RF_HEAD), ("127.0.0.1", self.m.GATE_UDP))
+        time.sleep(0.5)
         self.talk(off, 6)
         self.until(lambda: self.row()["text"] == "Ready, no room linked" and room.gone)
         self.talk(dial, 6)
@@ -8885,6 +9045,9 @@ class RealYsf(RealRooms):
 
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[0], "52", "Linked to GB-Echo")
+
+    def test_an_echo_call_is_kept_and_its_voice_told(self):
+        self.echo_kept("52", "Linked to GB-Echo", self.rooms[0], 0.1, False)
 
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2YSF", "52")[0], 200)
@@ -8952,6 +9115,9 @@ class RealNxdn(RealRooms):
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[2], "22022", "Linked to PA Parrot")
 
+    def test_an_echo_call_is_kept_and_its_voice_told(self):
+        self.echo_kept("22022", "Linked to PA Parrot", self.rooms[2], 0.08, False)
+
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
@@ -8977,26 +9143,22 @@ class RealNxdn(RealRooms):
         self.louder(self.rooms[2], "Linked to PA Parrot", voice)
 
     def test_a_pick_right_after_a_call_to_another_network(self):
-        def call():
+        def call(number):
             time.sleep(self.m.RF_HOLD)
             got = len(self.masters[0].seen)
-            for words in ("voice header from 1234567 to TG 4000", "end of voice transmission from 1234567 to TG 4000, 1.1 seconds, BER: 0.0%"):
-                self.m.WATCH.feed("mmdvmhost.service", time.time(), "M: 2026-12-28 12:00:00.000 DMR Slot 2, received RF " + words)
+            for words in ("voice header from 1234567 to TG %d", "end of voice transmission from 1234567 to TG %d, 1.1 seconds, BER: 0.0%%"):
+                self.m.WATCH.feed("mmdvmhost.service", time.time(), "M: 2026-12-28 12:00:00.000 DMR Slot 2, received RF " + words % number)
                 if words.startswith("voice"):
-                    self.talk(4000)
+                    self.talk(number)
             self.assertGreater(len(self.masters[0].seen), got)
             one.gone = 0
         one = self.rooms[2]
         self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
-        call()
-        with unittest.mock.patch.object(self.m, "slot_held", lambda *_: 0):
+        for number in (4000, 3100):
+            call(number)
             self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
-        time.sleep(1)
-        self.assertEqual(one.gone, 0)
-        call()
-        self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
-        self.until(lambda: one.gone and self.row()["text"] == "Linked to PA Parrot")
+            self.until(lambda: one.gone and self.row()["text"] == "Linked to PA Parrot")
 
     def test_the_tune_cycle_through_two_rooms_and_tgif(self):
         one, two = self.rooms[2:4]
@@ -9059,6 +9221,14 @@ P25_CALL = [bytes.fromhex(row) for row in """
 73000002636dda0edb60f7f15ee37c00""".split()]
 WORKED = r"(?:, [\d.]+ dB jumps)?(?:, \d+% at the top)?"
 SPEECH = bytes.fromhex("ac5cc10273b059ce6393dc4fdd60000000000007eebe681ac59a74b44b66e636e8")
+VOICE = tuple(map(bytes.fromhex, (
+    "92a00905c899f27716b3a32b0480000000000009dfd34511e2086911ff5dc75d8b",
+    "e61d6e35aed3d70573d3284b54b00000000000091fc34d9cc43f6c76efd7c70637",
+    "f72e4e059ed1c70001f61f4e43a0000000000009f5c42637d70e4c40bcf3c71111",
+    "c40f6e44ccd5f50111a0106c73f000000000000a87c8efe380204e15ebe5fdcff2",
+    "3388e233fdaffd4bc562d88731b000000000000bf55a0a6f40fba7139bd4696e6b",
+    "75cb823716f175e63353cee7355000000000000995a167e351cec5157bb0e122e7",
+)))
 
 
 def p25_frames(src, room, rounds=3):
@@ -9075,6 +9245,9 @@ class RealP25(RealRooms):
 
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[4], "22022", "Linked to US-PA Parrot")
+
+    def test_an_echo_call_is_kept_and_its_voice_told(self):
+        self.echo_kept("22022", "Linked to US-PA Parrot", self.rooms[4])
 
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2P25", "22022")[0], 200)
@@ -9143,6 +9316,9 @@ class RealDStar(RealRooms):
 
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[8], "10312", "Linked to XRF012 A")
+
+    def test_an_echo_call_is_kept_and_its_voice_told(self):
+        self.echo_kept("ECHO", "Ready, no room linked")
 
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2DSTAR", "XRF012 A")[0], 200)
@@ -9315,6 +9491,9 @@ class RealM17(RealRooms):
 
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[6], "440484", "Linked to M17-M17 C")
+
+    def test_an_echo_call_is_kept_and_its_voice_told(self):
+        self.echo_kept("ECHO", "Linked to ECHO")
 
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2M17", "440484")[0], 200)

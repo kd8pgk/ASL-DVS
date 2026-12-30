@@ -1,6 +1,36 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_34_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_35_0_20261230.py`. Newest entries first.
+
+## 0.35.0 (2026-12-30)
+**Press Update on the Install card once** (Edit tab). Until then room changes can still be missed, and the log has no voice line.
+- **Transmit and receive no longer go dead after a room change.** This was a fault of 0.34.0. When your handheld keyed up while the page was changing the room,
+  the page sent the disconnect to the network you left later, about 11 seconds after you stopped talking. That disconnect reserved the time slot for the old network, and for
+  10 seconds nothing you said reached the room and nothing from the room reached you. The page no longer sends that disconnect while the old gateway program is
+  installed. After **Update** it is sent, and it no longer blocks anything. Checked both ways on the test bench.
+- **A disconnect is no longer ignored.** When a room change cut your call off right after its first piece, YSF, NXDN and D-Star took the next disconnect for a
+  repeat of that call, and the room stayed linked.
+- **The missed room change is fixed.** When you went from a DMR network to one room and seconds later to another, and keyed up
+  early both times, the gateway could stay on the old room. A disconnect that your handheld cut short had reserved the time slot for
+  the network you had just left, for 10 seconds, and your call to the new room was thrown away. A disconnect now always
+  gets through and never holds the slot. The case that failed before now works on YSF, NXDN, P25, D-Star and M17.
+- **Changing networks is quicker** after a disconnect that was held back: it goes out about 2 seconds after you stop talking, not 10.
+- **A second line for each call tells how the voice was.** It is in the log of each mode, below the line with the length and the losses, for every
+  call with at least half a second of voice:
+  - **the level** of the voice, and for P25, D-Star, M17 and a raised NXDN voice also the level **in the room**, so you can see how much the
+    conversion changed it;
+  - **bass and treble** in the room or at your radio, and before the conversion. 0 dB is an average voice, measured from the announcements in eight languages
+    that come with DMRGateway. They help to set the D-Star sliders;
+  - **buzz**, the part of the voice made of tones, after and before the conversion. The rest is hiss. The bigger the difference, the more robotic it sounds;
+  - **noise** between words, or "no noise between words";
+  - **a hint** at the end when something can be done about it, such as "Set your voice to +6 dB." or "Raise the mic gain or speak closer."
+
+  YSF and NXDN carry the voice over unchanged, so their line has the level, the noise and the hint only.
+- **Keep my next echo call** is a new button on the Voice test card of the System tab. Pick an echo or parrot room, press it, key up within 2 minutes and
+  say one short sentence. The gateway keeps the voice data of that one call, before and after the conversion, so the same call can be played through the
+  converter again on a test bench. It is kept only when you press the button, stays on this Pi, and the next one replaces it. **Copy the echo call**
+  copies it as text. It holds your voice, call sign and ID, so give it only to someone you trust.
+- The loudness in the call line of P25, D-Star and M17 is now measured from the voice itself. It used to make calls from M17 look up to 7 dB quieter than they were.
 
 ## 0.34.0 (2026-12-30)
 - **Keying up right after you pick a room now lands on that room.** If the handheld keyed up in the first second or so after a
