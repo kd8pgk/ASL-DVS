@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.34.0"
+VERSION = "0.35.0"
 DATE_STR = "2026-12-30"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -239,6 +239,15 @@ GATEWAY_EDITS = (
         ("\t\tLogError(\"%s, Could not lookup the address of the master\", m_name.c_str());\n\t\twriteJSONLinkFailed(m_name, \"lookup\");\n\t\treturn false;\n",
          "\t\tm_retryTimer.start();\n\t\treturn true;\n"),
         ("void CDMRNetwork::clock(unsigned int ms)\n{", "void CDMRNetwork::clock(unsigned int ms)\n{" + GATEWAY_LOOKUP))),
+    ("DMRGateway.cpp", (
+        ("\t\t\tFLCO flco = data.getFLCO();\n\n\t\t\tif ((flco == FLCO::GROUP) && (slotNo == m_xlxSlot) && (dstId == m_xlxTG)) {\n",
+         "\t\t\tFLCO flco = data.getFLCO();\n\t\t\tbool leaving = flco == FLCO::GROUP && dstId % 1000000U == 4000U;\n\n"
+         "\t\t\tif (leaving && m_extStatus[slotNo].m_status == DMRGW_STATUS::DMRNETWORK)\n\t\t\t\tm_extStatus[slotNo].m_status = DMRGW_STATUS::NONE;\n\n"
+         "\t\t\tif ((flco == FLCO::GROUP) && (slotNo == m_xlxSlot) && (dstId == m_xlxTG)) {\n"),
+        ("\t\t\t\tif (result == PROCESS_RESULT::UNMATCHED && trace)\n\t\t\t\t\tLogDebug(\"Rule Trace,\\tnot matched so rejected\");\n\t\t\t}\n\t\t}\n",
+         "\t\t\t\tif (result == PROCESS_RESULT::UNMATCHED && trace)\n\t\t\t\t\tLogDebug(\"Rule Trace,\\tnot matched so rejected\");\n\t\t\t}\n\n"
+         "\t\t\tif (leaving && data.getDataType() == DT_TERMINATOR_WITH_LC && m_extStatus[slotNo].m_status == DMRGW_STATUS::DMRNETWORK) {\n"
+         "\t\t\t\tm_extStatus[slotNo].m_status = DMRGW_STATUS::NONE;\n\t\t\t\ttimer[slotNo]->stop();\n\t\t\t}\n\t\t}\n"))),
 )
 YSF_EDITS = (
     ("YSFGateway.cpp", (
@@ -260,6 +269,7 @@ CALL_REPORT = OrderedDict([
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <string>
 
@@ -343,6 +353,25 @@ public:
 	static unsigned int& bits() { static unsigned int number = 0U; return number; }
 
 	static void again(bool out) { work(out).again++; }
+	static int& lift() { static int number = -1; return number; }
+
+	static void aside(bool on)
+	{
+		static unsigned int kept[4U];
+		unsigned int* now[4U] = { &wrong(), &bits(), &work(false).again, &work(true).again };
+		for (unsigned int n = 0U; n < 4U; n++)
+			(on ? kept[n] : *now[n]) = on ? *now[n] : kept[n];
+	}
+
+	static void shape(bool out, const float* before, const float* after)
+	{
+		SWork& now = work(out);
+		for (unsigned int n = 0U; n < 4U && now.loud; n++) {
+			now.before[n] += before[n];
+			now.after[n] += after[n];
+		}
+		now.shapes += now.loud ? 1U : 0U;
+	}
 
 	static void carried(bool out, float power, float change, bool top)
 	{
@@ -370,6 +399,9 @@ private:
 		float        jump = 0.0F;
 		float        last = 0.0F;
 		bool         loud = false;
+		unsigned int shapes = 0U;
+		double       before[4U] = {};
+		double       after[4U] = {};
 	};
 
 	struct SHeard {
@@ -397,6 +429,8 @@ private:
 	unsigned int       m_source = 0U;
 	unsigned int       m_voiced = 0U;
 	bool               m_count = false;
+	unsigned int       m_pieces = 0U;
+	unsigned int       m_levels[50U] = {};
 	float              m_gain = 0.0F;
 	double             m_power = 0.0;
 
@@ -415,8 +449,14 @@ private:
 		call.again += now.again;
 		call.jumps += now.jumps;
 		call.jump += now.jump;
-		now.pieces = now.held = now.again = now.jumps = 0U;
+		call.shapes += now.shapes;
+		now.pieces = now.held = now.again = now.jumps = now.shapes = 0U;
 		now.jump = 0.0F;
+		for (unsigned int n = 0U; n < 4U; n++) {
+			call.before[n] += now.before[n];
+			call.after[n] += now.after[n];
+			now.before[n] = now.after[n] = 0.0;
+		}
 	}
 
 	static unsigned int ones(unsigned int number)
@@ -462,10 +502,65 @@ GAIN_ROWS };
 			return;
 		m_gain = GAINS[((first & 0x0FU) << 1) | (bit[59U] ? 1U : 0U)] + 0.5F * m_gain;
 		double power = ::pow(2.0, 2.0 * m_gain);
+		int step = int((10.0 * ::log10(power) + 25.3) / 2.0);
+		m_levels[tone >= 120U || step < 0 ? 0 : step > 49 ? 49 : step]++;
+		m_pieces++;
 		if (tone < 120U && power > 300.0) {
 			m_power += power;
 			m_voiced++;
 		}
+	}
+
+	static int whole(double number) { return int(::lround(number)); }
+
+	static double power(const SWork& work, bool before)
+	{
+		const double* sums = before ? work.before : work.after;
+		return 10.0 * ::log10((sums[0U] + sums[1U] + sums[2U]) / work.shapes + 1e-6) - 89.3;
+	}
+
+	static void shift(char* out, const char* name, const double* before, const double* after, unsigned int part, double usual)
+	{
+		int was = whole(10.0 * ::log10((before[part] + 1.0) / (before[1U] + 1.0)) - usual), now = whole(10.0 * ::log10((after[part] + 1.0) / (after[1U] + 1.0)) - usual);
+		::snprintf(out, 50U, ", %s %+d dB (%+d before)", name, now, was);
+	}
+
+	double loudness(const SWork& work) const
+	{
+		return work.shapes > 0U ? power(work, m_count) : 10.0 * ::log10(m_power / m_voiced) - 74.7;
+	}
+
+	void details(const SWork& work, const std::string& name) const
+	{
+		double level = loudness(work), room = work.shapes > 0U ? power(work, !m_count) : level + (m_count && lift() > 0 ? lift() : 0);
+
+		char there[40U] = "", bass[50U] = "", treble[50U] = "", buzz[50U] = "", noise[40U] = ", no noise between words", tip[60U] = "";
+		if (work.shapes > 0U || lift() > 0)
+			::snprintf(there, sizeof(there), ", %d dB in the room", whole(room));
+		if (work.shapes > 0U) {
+			shift(bass, "bass", work.before, work.after, 0U, REF_BASS);
+			shift(treble, "treble", work.before, work.after, 2U, REF_TREBLE);
+			::snprintf(buzz, sizeof(buzz), ", buzz %d%% (%d%% before)", whole(100.0 * work.after[3U] / work.shapes), whole(100.0 * work.before[3U] / work.shapes));
+		}
+
+		unsigned int step = 0U;
+		for (unsigned int seen = m_levels[0U]; step < 49U && seen * 10U < m_pieces;)
+			seen += m_levels[++step];
+		if (step >= 27U)
+			::snprintf(noise, sizeof(noise), ", noise %d dB", int(step) * 2 - 114);
+
+		int more = lift() < 0 ? 0 : lift() + 3 * whole((-22.0 - room) / 3.0);
+		more = more < 0 ? 0 : more > 9 ? 9 : more;
+		int less = more < lift() ? more : lift() - 3;
+		if (m_count && room < -27.0 && more > lift() && lift() >= 0 && level >= -32.0)
+			::snprintf(tip, sizeof(tip), " Set your voice to +%d dB.", more);
+		else if (m_count && room < -27.0)
+			::snprintf(tip, sizeof(tip), " Raise the mic gain or speak closer.");
+		else if (m_count && lift() > 0 && (room > -13.0 || work.held * 5U > work.pieces))
+			::snprintf(tip, sizeof(tip), less > 0 ? " Set your voice to +%d dB." : " Set your voice to \\"As it comes\\".", less);
+		else if (m_count && room > -13.0)
+			::snprintf(tip, sizeof(tip), " Lower the mic gain or speak from further away.");
+		LogMessage("Voice %s the room, %s: %d dB%s%s%s%s%s.%s", m_count ? "to" : "from", name.c_str(), whole(level), there, bass, treble, buzz, noise, tip);
 	}
 
 	void finish(const char* ending)
@@ -494,7 +589,7 @@ GAIN_ROWS };
 		if (call.bits > 0U)
 			::snprintf(errors, sizeof(errors), ", %.1f%% wrong bits", 100.0F * float(call.wrong) / float(call.bits));
 		if (m_voiced > 0U) {
-			double level = 10.0 * ::log10(m_power / m_voiced) - 74.7;
+			double level = loudness(call.work);
 			::snprintf(loud, sizeof(loud), ", loudness %.0f dB%s", level, level > -13.0 ? " (too loud)" : level < -30.0 ? " (quiet)" : "");
 		}
 		if (call.work.again > 0U)
@@ -504,14 +599,17 @@ GAIN_ROWS };
 		if (call.work.held > 0U)
 			::snprintf(held, sizeof(held), ", %.0f%% at the top", 100.0F * float(call.work.held) / float(call.work.pieces));
 		LogMessage("%s %s, %.1f seconds%s%s%s%s%s%s%s%s", m_way, call.name.c_str(), seconds, loss, again, pauses, errors, loud, jumps, held, ending);
+		if (m_voiced >= 25U)
+			details(call.work, call.name);
 
 		m_longest = 0;
-		m_pauses = m_bursts = m_voiced = 0U;
+		m_pauses = m_bursts = m_voiced = m_pieces = 0U;
+		::memset(m_levels, 0, sizeof(m_levels));
 		m_gain = 0.0F;
 		m_power = 0.0;
 	}
 };
-""".replace("GAIN_ROWS", GAIN_ROWS)),
+""".replace("GAIN_ROWS", GAIN_ROWS).replace("REF_BASS", "6.0").replace("REF_TREBLE", "-13.0")),
 ])
 REPACK_TEST = {"VoiceTest.h": """#pragma once
 
@@ -575,9 +673,16 @@ def test_switch(line):
     return other, "\t\t\t} else if (arg == \"--test\") {\n\t\t\t\t%s\n\t\t\t\treturn 0;\n" % line + other
 
 
+NEW_CALL = ("\t\t\t\tif((DataType == DT_VOICE_LC_HEADER) && (DataType != m_dmrLastDT)) {\n",
+            "\t\t\t\tstatic unsigned int headTo = 0U;\n"
+            "\t\t\t\tif((DataType == DT_VOICE_LC_HEADER) && (DataType != m_dmrLastDT || tx_dmrdata.getDstId() != headTo)) {\n"
+            "\t\t\t\t\theadTo = tx_dmrdata.getDstId();\n\n")
+
+
 LINK_EDITS = (
     ("DMR2YSF.cpp", (
         call_names("DMR2YSF", "m_lookup"),
+        NEW_CALL,
         ("int main(int argc, char** argv)\n", "#include \"VoiceTest.h\"\n\nint main(int argc, char** argv)\n"),
         test_switch("voiceTest(&CModeConv::getYSF, &CModeConv::putYSF);"),
         ("ysfSrc.c_str(), ysfDst.c_str());\n", "ysfSrc.c_str(), ysfDst.c_str());\n\t\t\t\t\t\t\t\tm_dmrNetwork->caller(ysfSrc);\n"),
@@ -678,6 +783,7 @@ void CModeConv::raise(unsigned char* out, unsigned int offset)
 NXLINK_EDITS = (
     ("DMR2NXDN.cpp", (
         call_names("DMR2NXDN"),
+        NEW_CALL,
         ("int main(int argc, char** argv)\n", "#include \"VoiceTest.h\"\n\nint main(int argc, char** argv)\n"),
         test_switch("voiceTest(&CModeConv::getNXDN, &CModeConv::putNXDN);"),
         *((line, line + "\t\t\t\t\t%sm_dmrNetwork->caller(netSrc);\n" % deeper) for line, deeper in (
@@ -685,7 +791,7 @@ NXLINK_EDITS = (
             ("LogMessage(\"Received NXDN late entry from %s to %s%s\", netSrc.c_str(), grp ? \"TG \" : \"\", netDst.c_str());\n", "\t"))),
         ("\t\t\t\t\tm_conv.putNXDN(buffer);\n", "\t\t\t\t\tm_conv.putNXDN(buffer);\n\t\t\t\t\tm_dmrNetwork->heard(3U - (buffer[1U] >> 6), 4U, 80U);\n"),
         ("\t\tdmrID = m_defsrcid;\n", "\t\tdmrID = m_nxdnDst;\n"),
-        ("\tm_defaultID = m_conf.getDefaultID();\n", "\tm_defaultID = m_conf.getDefaultID();\n\tm_conv.setLevel(m_conf.getVoiceLevel());\n"))),
+        ("\tm_defaultID = m_conf.getDefaultID();\n", "\tm_defaultID = m_conf.getDefaultID();\n\tm_conv.setLevel(m_conf.getVoiceLevel());\n\tCCallReport::lift() = int(m_conf.getVoiceLevel());\n"))),
     *NETWORK_EDITS,
     *LEVEL_EDITS.items(),
     ("ModeConv.h", (
@@ -725,6 +831,7 @@ OP25_RULES = ("MBEVocoder.o: MBEVocoder.cpp MBEVocoder.h\n\t\t$(CXX) $(CFLAGS) -
 P25LINK_EDITS = (
     ("DMR2P25.cpp", (
         call_names("DMR2P25"),
+        NEW_CALL,
         test_switch("MBEVocoder::test();"),
         ("\tbool p25_debug               = m_conf.getP25NetworkDebug();\n",
          "\tbool p25_debug               = m_conf.getP25NetworkDebug();\n\tMBEVocoder::setLevel(m_conf.getVoiceLevel());\n"),
@@ -1055,7 +1162,7 @@ VOICE_ENDS = """struct MBEVocoder::Parts {
 
 	Reader fromDmr;
 	Up up;
-	Down down;
+	Down down, there;
 	Writer toDmr;
 };
 
@@ -1072,12 +1179,27 @@ MBEVocoder::~MBEVocoder()
 void MBEVocoder::setLevel(unsigned int level)
 {
 	voiceLevel = BASE_LEVEL * ::powf(10.0F, float(level) / 20.0F);
+	CCallReport::lift() = int(level);
 }
 
 void MBEVocoder::setTone(bool sent, int bass, int treble)
 {
 	tones[sent][0] = float(bass);
 	tones[sent][1] = float(treble);
+}
+
+static void compare(bool out, const mbe_parms& from, const mbe_parms& to)
+{
+	float sums[2][4] = {};
+	for (int n = 0; n < 2; n++) {
+		const mbe_parms& voice = n ? to : from;
+		for (int l = 1; l <= voice.L; l++) {
+			float power = voice.Ml[l] * voice.Ml[l];
+			sums[n][l * voice.w0 < LOW ? 0 : l * voice.w0 < HIGH ? 1 : 2] += power;
+			sums[n][3] += voice.Vl[l] ? 1.0F / voice.L : 0.0F;
+		}
+	}
+	CCallReport::shape(out, sums[0], sums[1]);
 }
 
 void MBEVocoder::send(uint8_t* out, const uint8_t* ambe)
@@ -1089,12 +1211,19 @@ void MBEVocoder::send(uint8_t* out, const uint8_t* ambe)
 			b[k] = (b[k] << 1) | ((ambe[BITS[k][i] >> 3] >> (7 - (BITS[k][i] & 7))) & 1);
 	}
 
-	m_parts->up.turn(m_parts->fromDmr.turn(b, false, false), out);
+	const mbe_parms& from = m_parts->fromDmr.turn(b, false, false);
+	m_parts->up.turn(from, out);
+	CCallReport::aside(true);
+	const mbe_parms& to = m_parts->there.turn(out, 0);
+	CCallReport::aside(false);
+	compare(true, from, to);
 }
 
 void MBEVocoder::hear(uint8_t* ambe, const uint8_t* in, int part)
 {
-	m_parts->toDmr.turn(m_parts->down.turn(in, part));
+	const mbe_parms& from = m_parts->down.turn(in, part);
+	m_parts->toDmr.turn(from);
+	compare(false, from, m_parts->toDmr.cur);
 
 	uint8_t bits[49];
 	encode_49bit(bits, m_parts->toDmr.b);
@@ -1536,6 +1665,7 @@ M17_MAKE = (
 M17LINK_EDITS = (
     ("DMR2M17.cpp", (
         call_names("DMR2M17"),
+        NEW_CALL,
         test_switch("MBEVocoder::test();"),
         ("int main(int argc, char** argv)\n", M17_NAMES + "int main(int argc, char** argv)\n"),
         ("\tm_m17Ref = m_conf.getM17DstName();\n\tchar module = m_m17Ref.c_str()[m_m17Ref.find(' ')+1];\n", "\t::srand(::time(NULL));\n"),
@@ -1934,6 +2064,7 @@ STAR_PITCH = ("-4.311767578125 - (2.1336e-2 * ((float)b0+0.5))", "-4.23398 - 2.2
 DSTARLINK_EDITS = (
     ("DMR2M17.cpp", (
         call_names("DMR2DSTAR"),
+        NEW_CALL,
         test_switch("MBEVocoder::test();"),
         *CALL_EDITS,
         ("#define DStar_FRAME_PER       35U\n", "#define DStar_FRAME_PER       20U\n"),
@@ -2359,8 +2490,8 @@ PROGRAMS = OrderedDict([
              "commit": "45135141068e2f3581806c5c1600237841daa93e",
              "make": ("CFLAGS=-O2 -Wall -std=c++0x -MMD -MD -pthread", "LDFLAGS="),
              "edits": GATEWAY_EDITS,
-             "fix": "it signs in at once after a talkgroup change, and a server name that is not found no longer stops the other networks",
-             "lack": "Changing the talkgroup takes 10 seconds longer, and a server name that is not found stops all the networks."}),
+             "fix": "it signs in at once after a talkgroup change, a disconnect gets through at any time, and a server name that is not found no longer stops the other networks",
+             "lack": "Changing the talkgroup takes 10 seconds longer, a room can be missed when you key up early, and a server name that is not found stops all the networks."}),
     ("ysf", {"name": "YSFGateway", "url": "https://github.com/g4klx/YSFClients.git",
              "commit": "2aaaa24188781aa687d10332ba63bcdd918c06e2", "folder": "YSFGateway",
              "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
@@ -4614,9 +4745,13 @@ def signed_in(settings, name):
     return next((row["state"] for row in net_states(look(settings), units_state(), seen) if row["name"] == name), "") in SIGNED_IN
 
 
-def slot_held(use, net, seen):
+def slot_opens():
+    return job_load()["commits"].get("net") == PROGRAMS["net"]["commit"] + edits_id(PROGRAMS["net"])
+
+
+def slot_held(use, net, seen, off=True):
     calls = [call for call in seen["calls"] if call["to"]]
-    if seen["now"] or not calls:
+    if seen["now"] or not calls or (off and slot_opens()):
         return 0
     last = calls[-1]
     end = last["at"] + last["secs"]
@@ -4632,7 +4767,7 @@ def leave_net(settings, target):
     for net in now:
         if signed_in(settings, net["name"]):
             time.sleep(slot_held(use, net["name"], WATCH.refresh(settings["radio"]["limit"])))
-            if not send_off(settings, net) or not hand_quiet(0.4):
+            if (not send_off(settings, net) or not hand_quiet(0.4)) and slot_opens():
                 continue
         gone.append(net)
     return [net for net, _names in held if net not in gone], gone
@@ -4647,7 +4782,7 @@ def leave_rest(nets):
             time.sleep(1)
         if signed_in(settings_now(), net["name"]):
             if send_off(settings_now(), net):
-                time.sleep(RF_HOLD)
+                time.sleep(0.4 if slot_opens() else RF_HOLD)
             else:
                 late.append(net)
     return late
@@ -4658,23 +4793,24 @@ def key_turn():
 
 
 def leave_late(nets):
-    end = time.time() + LATE_WAIT
+    began = time.time()
+    end = began + LATE_WAIT
     while nets and time.time() < end:
         time.sleep(1)
         try:
-            if not hand_quiet(max(RF_HOLD, NET_HOLD) + 0.5):
+            if not hand_quiet(2):
                 continue
             WATCH.hurry()
             settings, net = settings_now(), nets[0]
             use, seen = look(settings), WATCH.refresh(settings["radio"]["limit"])
-            if any(use.open in names and net["name"] in names for _net, names in use.links) or net["name"] not in [row["name"] for row in use.nets]:
+            if OFFS.get(net["name"], 0) > began or any(use.open in names and net["name"] in names for _net, names in use.links) or net["name"] not in [row["name"] for row in use.nets]:
                 nets = nets[1:]
-            elif not seen["now"] and not slot_held(use, net["name"], seen) and signed_in(settings, net["name"]) and KEY_LOCK.acquire(blocking=False):
+            elif not seen["now"] and signed_in(settings, net["name"]) and KEY_LOCK.acquire(blocking=False):
                 LATE.set()
                 try:
                     if send_off(settings, net):
                         nets = nets[1:]
-                        time.sleep(RF_HOLD)
+                        time.sleep(0.4)
                 finally:
                     LATE.clear()
                     KEY_LOCK.release()
@@ -4699,12 +4835,13 @@ def key_pick(pick):
             return code, said
         time.sleep(1)
     end = time.time() + KEY_WAIT
+    first = pick["tg"] != OFF_TG and not pick["tg"].endswith("#")
     while True:
         use, seen = look(settings_now()), WATCH.refresh(limit)
         if (use.tune["net"], use.tune["tg"]) != (net, pick["tg"]):
             return 409, "The pick changed, so nothing was sent. Press Start again."
         state = next(row for row in net_states(use, units_state(), seen) if row["name"] == net)
-        held = slot_held(use, net, seen)
+        held = slot_held(use, net, seen, first)
         if state["state"] in SIGNED_IN and not held:
             break
         if time.time() > end:
@@ -4714,7 +4851,6 @@ def key_pick(pick):
     if held_off(use, pick, seen["now"]):
         return 409, "Someone is talking. Press Start again when they stop."
     try:
-        first = pick["tg"] != OFF_TG and not pick["tg"].endswith("#")
         done = not first or send_off(use.settings, find_net(use.settings["nets"], net))
         if done:
             time.sleep(0.4 if first else 0)
@@ -4775,13 +4911,15 @@ def tune_cycle(body):
                 log_event("The disconnect could not be sent: %s" % exc, "err")
         with ear or contextlib.nullcontext():
             code, said = tune(body)
-            if ear and hand_keyed(ear, b"", 0.1):
+            if ear and slot_opens() and hand_keyed(ear, b"", 0.1):
                 rest = [*gone, *rest]
         pick = tune_now(settings_now())
         if code != 200 or no_key(pick):
             return code, said
         late = leave_rest(rest)
-        if late:
+        if late and not slot_opens():
+            log_event("Your handheld keyed up, so the disconnect to %s was not sent. Press Update on the Install card, on the Edit tab, to have it sent later." % _spell([net["name"] for net in late]), "warn")
+        elif late:
             log_event("Your handheld keyed up. The disconnect to %s waits until it stops." % _spell([net["name"] for net in late]))
             threading.Thread(target=leave_late, args=(late,), daemon=True).start()
         settings, now = settings_now(), WATCH.refresh(settings["radio"]["limit"])["now"]
@@ -8439,6 +8577,88 @@ def voice_view():
         return dict(_VOICE_TEST, rows=list(_VOICE_TEST["rows"]))
 
 
+ECHO_PATH = os.path.join(STATE_DIR, "echo_call.txt")
+ECHO_RE = re.compile(r"\b(?:echo|parrot)", re.I)
+ECHO_WAIT, ECHO_LATE, ECHO_END, ECHO_MOST = 120, 15, 2, 150000
+_ECHO = {"running": False, "text": "", "tone": ""}
+
+
+def echo_room(settings):
+    use = look(settings)
+    bridge, tg = bridge_named(use.open), use.tune["tg"]
+    if not bridge or use.tune["net"] != use.open:
+        return None, ""
+    name = spot(use, bridge.name, tg)["name"] or room_text(bridge, tg)
+    return bridge, name if ECHO_RE.search(name) else ""
+
+
+def echo_listen(bridge):
+    ways = {(bridge.back, bridge.udp): 0, (bridge.udp, bridge.back): 1, (bridge.link, bridge.gate): 2, (bridge.gate, bridge.link): 3}
+    rows, size, last, back, end = [], 0, 0.0, False, time.monotonic() + ECHO_WAIT
+    with hand_ear() as sock:
+        while size < ECHO_MOST and (left := end - time.monotonic()) > 0:
+            sock.settimeout(left)
+            try:
+                packet = sock.recv(2048)
+            except socket.timeout:
+                break
+            at = (packet[0] & 15) * 4
+            way, data, now = ways.get(struct.unpack("!2H", packet[at:at + 4])), packet[at + 8:], time.monotonic()
+            voice = data[:4] == b"DMRD"
+            if way is None or not (rows or (way == 0 and voice)):
+                continue
+            rows.append(struct.pack("!BHH", way, min(65535, int((now - last) * 1000)) if rows else 0, len(data)) + data)
+            size, last = size + len(data), now
+            if voice:
+                back = back or way == 1
+                end = now + (ECHO_END if back else ECHO_LATE)
+    return b"".join(rows), back
+
+
+def _echo_run(bridge, name):
+    text, tone = "", "bad"
+    try:
+        kept, back = echo_listen(bridge)
+        if kept:
+            code = base64.encodebytes(zlib.compress(kept, 9)).decode()
+            os.makedirs(STATE_DIR, mode=0o711, exist_ok=True)
+            atomic_write(ECHO_PATH, "\n".join(row for row in (log_top(), "Echo call, %s, %s" % (bridge.mode, name), slider_text(bridge), code) if row))
+            text, tone = ("Kept at %s, %s. Press Copy the echo call" % (time.strftime("%H:%M:%S"), name), "ok") if back else ("Your call was kept, but no echo came back", "warn")
+        else:
+            text, tone = "No call was heard in 2 minutes", "warn"
+    except OSError as exc:
+        text = "The call could not be kept: %s" % exc
+    finally:
+        with _voice_lock:
+            _ECHO.update(running=False, text=text or "It stopped", tone=tone)
+        log_event("Echo call: %s" % (text or "it stopped"), "err" if tone == "bad" else "info")
+
+
+def echo_start():
+    bridge, name = echo_room(settings_now())
+    if not bridge or not name:
+        return 409, "Pick an echo or parrot room of YSF, NXDN, P25, D-Star or M17 first."
+    with _voice_lock:
+        if _ECHO["running"]:
+            return 409, "It is waiting for your call."
+        _ECHO.update(running=True, text="Waiting for your call to %s" % name, tone="")
+    threading.Thread(target=_echo_run, args=(bridge, name), daemon=True, name="echocall").start()
+    return 200, "Key up on TG 9 within 2 minutes and say one short sentence. It is kept until the echo has ended."
+
+
+def echo_view():
+    with _voice_lock:
+        return dict(_ECHO, kept=os.path.isfile(ECHO_PATH))
+
+
+def echo_text():
+    try:
+        with open(ECHO_PATH, encoding="ascii", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return "No echo call is kept."
+
+
 def system_view():
     settings = settings_now()
     mem = _hc_meminfo()
@@ -8456,7 +8676,7 @@ def system_view():
             "disk": {"total": disk.total, "used": disk.used},
             "services": rows, "others": others_view(units[HOST_UNIT]["active"] in ("active", "activating")), "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
                                       "reach": [dict(reach_state(net["address"].rpartition(":")[0]), name=net["name"]) for net, _names in look(settings).links if not bridge_of(net)]},
-            "sd": sd_state(), "voice": voice_view(), "update": update_view()}
+            "sd": sd_state(), "voice": voice_view(), "echo": echo_view(), "update": update_view()}
 
 
 LOG_VIEWS = {"radio": (HOST_UNIT,), "networks": (NET_UNIT,), **{bridge.keys[0]: bridge.units for bridge in BRIDGES}}
@@ -8535,6 +8755,8 @@ def log_view(which):
         return log_all()
     if which == "modes":
         return log_of_modes()
+    if which == "echo":
+        return echo_text()
     if which == "page":
         with _log_lock:
             rows = [(stamp[11:], text) for stamp, _level, text in list(_log)[-LOG_ROWS:]]
@@ -11945,7 +12167,7 @@ POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "po
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
                "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/start": ("auth", "post_start"), "/api/install": ("auth", "post_install"),
                "/api/service": ("auth", "post_service"), "/api/power": ("auth", "post_power"), "/api/others": ("auth", "post_others"),
-               "/api/sdtest": ("auth", "post_sdtest"), "/api/voicetest": ("auth", "post_voicetest"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update"),
+               "/api/sdtest": ("auth", "post_sdtest"), "/api/voicetest": ("auth", "post_voicetest"), "/api/echocall": ("auth", "post_echocall"), "/api/file": ("auth", "post_file"), "/api/update": ("auth", "post_update"),
                "/api/ids": ("auth", "post_ids")}
 UPLOAD_PATH = "/api/library/upload"
 
@@ -12751,6 +12973,9 @@ class Handler(BaseHTTPRequestHandler):
     def post_voicetest(self, body):
         self._say(*voice_test_start())
 
+    def post_echocall(self, body):
+        self._say(*echo_start())
+
 
 _FONTS = r"""@font-face{font-family:"Readex Pro";font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}
 @font-face{font-family:"Readex Pro";font-style:normal;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}"""
@@ -13111,7 +13336,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="col side">
 <section class="card"><h2>Network</h2><dl id="netfacts"></dl></section>
 <section class="card"><h2>SD card</h2><dl id="sdfacts"></dl><div class="body" style="border-top:1px solid var(--border)"><p class="hint" id="sdnote" role="status" hidden></p><button class="btn blue" type="button" id="sdtest">Test the card</button></div></section>
-<section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><button class="btn blue" type="button" id="vtest">Test the voice</button></div></div></section>
+<section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><button class="btn blue" type="button" id="vtest">Test the voice</button><p class="hint">Keeps your next call to an echo or parrot room, before and after the conversion, so that it can be played through the converter again. Pick the room, press the button, and say one short sentence. The copied text holds your voice, call sign and ID.</p><div class="row"><button class="btn" type="button" id="ekeep">Keep my next echo call</button><button class="btn" type="button" id="logecho" hidden>Copy the echo call</button></div></div></div></section>
 <section class="card" id="upcard"><div class="cardhead"><h2>Updates</h2><div class="step-actions"><button class="btn small" type="button" id="upcheck">Check GitHub</button><button class="btn small green" type="button" id="upget">Update</button></div></div><dl id="upfacts"></dl>
 <div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div>
 <div class="cardhead" id="uplibhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
@@ -14027,7 +14252,7 @@ function drawSystem(s){
   const n=s.net;facts($("netfacts"),[[n.link.label,n.link.text,n.link.tone],["Address",n.ips.join(", ")||"None",""]].concat(n.reach.map((r)=>{const x=status&&status.nets.find((y)=>y.name===r.name);return[r.name,(x?x.text.replace(/\.$/,"")+". ":"")+r.text,x&&x.state!=="ok"?tone(x):r.tone];})));
   const sd=s.sd;facts($("sdfacts"),[["Health",sd.health.text,sd.health.tone],["Written since the start",sd.written===null?"Not known":sd.written<1e9?Math.round(sd.written/1e6)+" MB":gb(sd.written),""],["Logs kept in memory",sd.logs,""]]);
   $("sdnote").textContent=sd.test.text;$("sdnote").hidden=!sd.test.text;$("sdnote").className="hint "+sd.test.tone;$("sdtest").disabled=sd.test.running||!sd.can_test;
-  const vt=s.voice;facts($("vtfacts"),vt.rows.map((r)=>[r.name,r.text,r.tone]).concat(vt.running?[["Next","Testing",""]]:vt.at?[["Tested",clock(vt.at),""]]:[]));$("vtest").disabled=vt.running;
+  const vt=s.voice;facts($("vtfacts"),vt.rows.map((r)=>[r.name,r.text,r.tone]).concat(vt.running?[["Next","Testing",""]]:vt.at?[["Tested",clock(vt.at),""]]:[]).concat(s.echo.text?[["Echo call",s.echo.text,s.echo.tone]]:[]));$("vtest").disabled=vt.running;$("ekeep").disabled=s.echo.running;$("logecho").hidden=!s.echo.kept||s.echo.running;
   drawUpdate(s.update);
 }
 function drawService(x){
@@ -14211,7 +14436,7 @@ $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/ins
 const said=()=>"DMR_1701_Gateway __VERSION__, ";
 $("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+logs().find((x)=>x[0]===logWhich)[1]+" log\n"+logSliders+$("logtext").textContent,$("logcopy")));
 $("dmcopy").addEventListener("click",()=>copyTextToClipboard(said()+"DM-1701\n"+[...$("facts").children].map((x)=>[...x.children].map((y)=>y.textContent).join(": ")).join("\n"),$("dmcopy")));
-for(const which of ["modes","all"])$("log"+which).addEventListener("click",async()=>{const b=$("log"+which);b.disabled=true;try{copyTextToClipboard((await api("/api/log?which="+which)).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
+for(const which of ["modes","all","echo"])$("log"+which).addEventListener("click",async()=>{const b=$("log"+which);b.disabled=true;try{copyTextToClipboard((await api("/api/log?which="+which)).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
 $("hhold").addEventListener("click",()=>holdHeard(!heardHeld));
 $("upcheck").addEventListener("click",()=>upAct($("upcheck"),"check"));
@@ -14221,6 +14446,7 @@ $("upfile").addEventListener("click",()=>$("upfin").click());
 $("upfin").addEventListener("change",()=>{const f=$("upfin").files[0];if(!f)return;act($("upfile"),async()=>{try{if(f.size>5242880)throw new Error("That file is larger than 5 MB, so it is not a version of this page.");return await api(libUrl("upload",f.name),f);}finally{$("upfin").value="";}});});
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
 $("vtest").addEventListener("click",()=>act($("vtest"),()=>api("/api/voicetest",{})));
+$("ekeep").addEventListener("click",()=>act($("ekeep"),()=>api("/api/echocall",{})));
 function powerCard(card){
   const body=el("div","body"),acts=el("div","acts");
   for(const [name,cls,what,title,text,yes] of [["Restart Pi","amber","reboot","Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"],["Shut down","red","shutdown","Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down"]]){
