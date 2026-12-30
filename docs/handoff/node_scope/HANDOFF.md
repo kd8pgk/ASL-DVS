@@ -24,6 +24,8 @@ rules are binding. **This is a plan. No part of it has a go, and nothing in it h
 | Keep the last 200 call reports? | **Yes.** Numbers only, no sound |
 | Does the log survive a restart? | **Yes** (2026-12-30; this replaces "cleared at a reboot"). Section 10 |
 | A go for phase 1? | **No, still planning** (2026-12-30) |
+| The look | **The Node Controller style** (2026-12-30) |
+| The visual scopes | **A Scope tab of their own** (2026-12-30). Which pictures go on it: asked, see section 3.6 |
 | What it is for | "We want a live scope as well as robust logging. But it's the interpretation of the data. What each meter means." (sections 3 and 10) |
 | An Apply button for a suggested setting? | **Yes,** with a backup and Undo (section 7) |
 | The gateway in the desktop app? | **Yes** (section 12) |
@@ -38,7 +40,8 @@ Proposed, not confirmed: port **8994** (free; 8988 to 8995 are otherwise taken),
 
 | Tab | What is on it |
 |---|---|
-| **Live** (home) | On top one sentence: what is happening now and whether it is good. Under it the boxes in a line with a meter on each wire, and under that the live scope of the wire you tap |
+| **Live** (home) | On top one sentence: what is happening now and whether it is good. Under it the boxes in a line with a meter on each wire. Tap a wire to open it on **Scope** |
+| **Scope** | The visual scopes (sections 3.5 and 3.6) |
 | **Calls** | The last 200 calls. Each one starts with its verdict in words; tap it for the meters, wire by wire |
 | **Log** | What happened and when, in words, with the numbers behind it (section 10) |
 | **Codecs** | One row per digital mode: which codec, which program codes it, the voice before and after, the voice cleaning switches (section 9) |
@@ -120,7 +123,7 @@ cause and the right box each time, or says that there is too little to judge. Th
 ### 3.5 The live scope
 
 - **All wires at once, on one time line.** The same word can be followed from box to box, so a delay, a hole or a flat top shows where it begins.
-- **For the wire you tap:** the waveform, the spectrum and the waterfall (time to the right, low sounds at the bottom, bright is loud). Two wires can lie on top of each other, lined up by the delay between them.
+- **For the wire you tap** (on Live or on the time line): the waveform, the spectrum and the waterfall (time to the right, low sounds at the bottom, bright is loud). Two wires can lie on top of each other, lined up by the delay between them.
 - **Marks with words on the picture:** key-up, end, cut off, a hole, a lost piece. Tap a mark for what it means.
 - **Freeze** and go back 60 seconds. Start at key-up. **Save the picture**, with the words and the numbers on it.
 - **Listen** on the wires with clear sound (section 8).
@@ -140,6 +143,36 @@ cause and the right box each time, or says that there is too little to judge. Th
 | Short black columns | Lost pieces |
 | Nothing above about 3400 Hz | Normal: all these links stop there |
 | Blocks that hold still for a moment, then jump | A codec that repeats a piece because one was damaged |
+
+### 3.6 The pictures to choose from
+
+`visuals.html` in this folder draws all of them in the Node Controller style, with made-up sound. Open it in a browser; it moves, and **Freeze** stops it. It is a
+picture to plan with, not the tool.
+
+| No. | Picture | Works on | Answers | Proposed place | Phase |
+|---|---|---|---|---|---|
+| 1 | Level meters | Every wire | Which box makes it too loud or too quiet | Live | 1 |
+| 2 | All wires on one time line | Every wire | Where a hole, a delay or a cut-off begins | Scope, always on top | 1 |
+| 3 | Close-up of the wave | Clear sound | Is the top cut off | Scope | 1 |
+| 4 | Spectrum | Clear sound | Too much bass or too little treble, against an average voice | Scope | 1 |
+| 5 | Waterfall | Clear sound | Voice, hiss, hum, a tone, a hole | Scope | 1 |
+| 6 | Voice and background | Every wire | How clean the voice is | Scope | 1 |
+| 7 | Pieces | Every wire | How many were lost or late, and whether in one go | Scope | 1 |
+| 8 | Arrival | Every wire | Is it the internet line | Scope | 1 |
+| 9 | Who is keyed, and when | Every wire | Why the first words are missing | Calls, inside a call | 2 |
+| 10 | Gain curve | Two wires | Does a box only turn it up, cut it off or even it out | Advice | 3 |
+| 11 | Tone change | Two wires, clear sound | What a box does to bass and treble | Codecs | 4 |
+| 12 | Inside the codec | Digital wires | Is the digital voice as loud as it can go, is it damaged | Codecs | 2 |
+| 13 | Stations side by side | Every wire | Is it this station or a setting | Calls | 2 |
+| 14 | The day | Every wire | When did it go wrong | Log | 3 |
+
+- **Proposed, not confirmed:** the Scope tab has picture 2 on top for all wires, and under it one large picture of the tapped wire, picked with buttons (**Waterfall**,
+  Spectrum, Wave, Background, Pieces, Arrival). On a computer two can stand side by side. Waterfall is the first one shown.
+- Pieces and Arrival are the first ones shown on a digital wire, because it has no waveform, spectrum or waterfall.
+- The voice-or-hiss row of picture 12 needs more of the codec's bits than the loudness that was tried in section 6. It has not been tried yet.
+- **Not possible here:** the radio signal itself (eye pattern, deviation, signal strength). The hotspot hands over only the finished bits.
+- **Colors:** blue `#1c9fd0` for sound and pink `#e0609a` for a second wire on the same picture (checked for color blindness). Green, amber and red only for good, watch
+  and bad, always with a word. The waterfall is one blue from dark to light.
 
 ## 4. Where the sound passes
 
@@ -404,7 +437,7 @@ Also try its saving and loading of files inside the app. The AppImage and the Wi
 | Phase | What | Changes sound? |
 |---|---|---|
 | **A** | The gateway in the desktop app | No |
-| **1** | The listener and the private nodes: the **Live** tab with the scope, every meter with its meaning, the reading of section 3.4, Listen, and the **log** (calls and events) | No |
+| **1** | The listener and the private nodes: the **Live** and **Scope** tabs, every meter with its meaning, the reading of section 3.4, Listen, and the **log** (calls and events) | No |
 | **2** | The digital side: DVSwitch and gateway packets with their meters, Codecs tab as a display | No |
 | **3** | The settings next to the meters, Advice, Apply with Undo, minutes and trends | Only by Apply |
 | **4** | Voice cleaning on the node, the codec bench, Compare | Yes, when turned on |
