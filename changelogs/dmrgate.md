@@ -2,6 +2,9 @@
 
 Current file: `dmrgate_v0_33_0_20261229.py`. Newest entries first.
 
+## 0.33.0.1 (2026-12-29)
+- The Credits card names DM32-nxdn-p25, the firmware for the DM-32 handheld by lyra XE1POC (donttellmeimcute).
+
 ## 0.33.0 (2026-12-29)
 - **The page stops its own key-up when your handheld keys up.** After you pick a room or press Start, the page
   sends a disconnect and a short key-up of its own, about three seconds in all. A handheld that keyed up in that time was
