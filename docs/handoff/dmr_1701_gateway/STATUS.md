@@ -29,7 +29,7 @@ handoff in `docs/handoff/dstar_repeater/`.
 | 0.33.0 | The page's own key-up stops when the handheld keys up (`key_up`, `hand_keyed`) |
 | 0.34.0 | Early key-ups reach the new room; an interrupted disconnect is sent later (`leave_net`, `leave_rest`, `leave_late`, `key_turn`); D-Star is ended after 3 seconds when it does not stop |
 | 0.35.0 | A disconnect never holds the slot (`GATEWAY_EDITS`, `DMRGateway.cpp`; `slot_opens` on the page); the voice line in the log (`details` in `CallReport.h`, `compare` in the converters); Keep my next echo call (`echo_start`, `echo_listen`) |
-| 0.36.0 | `VoiceLevel` for DMR2YSF too (`LEVEL_CODE`, shared with DMR2NXDN); M17 treble (`BELOW_1K`, `ABOVE_1K` in `M17_VOICE`); the modes on the Network card (`modes` in `system_view`) |
+| 0.36.0 | `VoiceLevel` for DMR2YSF and for each DMR network of DMRGateway (`VoiceLevel.h` from `VOICE_LEVEL`, shared with DMR2NXDN); M17 treble (`BELOW_1K`, `LIFTS` in `M17_VOICE`); the modes on the Network card (`modes` in `system_view`) |
 
 - D-Star ports on 127.0.0.1: DMR2DSTAR listens on 62073, DMRGateway's own port is 62074, then 62075 (DMR2DSTAR, mode side) and 62076 (DStarGateway).
   DStarGateway uses 62077 to the internet.
@@ -63,8 +63,8 @@ when it was the disconnect (YSF, NXDN, D-Star). `NEW_CALL` counts a header with 
 - P25, D-Star and M17 cut a call from a room in two at pauses of about half a second or more. D-Star loses the rest after a pause of 2.5 seconds.
 - P25 ends a call early when pieces arrive more than about 80 ms out of order.
 - A D-Star and M17 call in one of the owner's logs came out about 3 dB louder than expected. The bench does not show it. Unexplained.
-- **M17 treble (fixed on the way out in 0.36.0).** Codec2's decoder, the same one in every M17 radio, raises everything below 1000 Hz. The gateway now sends that part 5 dB softer and
-  puts 4 dB back over the whole voice. That took the unevenness per 500 Hz band from 2.6 to 1.6 dB and cost 1 to 2 dB of loudness. Voices from M17 stations are not changed.
+- **M17 treble (fixed on the way out in 0.36.0).** Codec2's decoder, the same one in every M17 radio, raises everything below 1000 Hz. The gateway now sends that part 1.4 dB softer and
+  the rest 5 dB louder, or 2.3 dB, or as it is, whichever still fits under the highest loudness that Codec2 can send. Loudness stays within half a dB of 0.35.0. Voices from M17 stations are not changed.
 - M17 also makes nearly all of a voice buzz (about 57% before, 88% after): Codec2 has one voiced/unvoiced choice for the whole 20 ms piece, not one per band.
 - DStarGateway takes over 10 seconds to stop when its sign-in server is silent or refuses. With no server there it stops at once. A server that answers normally
   was not tried, nor was the 3-second limit under a real systemd.

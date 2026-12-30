@@ -241,7 +241,7 @@ reflector). Do not send test traffic to rooms that people use.
 | Nothing is heard after a pick | Nothing keyed up on TG 9 yet, or it keyed inside the 10 s (section 7). |
 | The hotspot does not start next to an AllStar node | DVSwitch services hold ports and the DMR ID. The gateway stops them (`DVS_UNITS`). |
 | A handheld next to the radio is not decoded | Too strong a signal. Lowest power, more distance, or a RadioFoundry from December 26, 2026 or later. |
-| Parrot says that your voice is low | `VoiceLevel` 3, 6 or 9 in the `[DMR Network]` part of the YSF (since 0.36.0), NXDN, P25 or M17 link. |
+| Parrot says that your voice is low | `VoiceLevel` 3, 6 or 9 in the `[DMR Network]` part of the YSF (since 0.36.0), NXDN, P25 or M17 link, or in the `[DMR Network N]` part of DMRGateway (since 0.36.0). |
 | An M17 reflector turns you away | It may not have that module. There is no "all modules" for a hotspot. |
 
 Logs: `journalctl -u dmrgateway -u mmdvmhost -u dmrgate-ysf -u dmrgate-dmr2ysf` and the same names with `nxdn`, `p25` and `m17`. **Copy all** on the

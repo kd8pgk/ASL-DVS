@@ -223,11 +223,132 @@ GATEWAY_LOOKUP = """
 		return;
 	}
 """
+GAIN_ROWS = """	-2.0F, -0.67F, 0.297941F, 0.663728F, 1.036829F, 1.438136F, 1.890077F, 2.227970F, 2.478289F, 2.667544F, 2.793619F,
+	2.893261F, 3.020630F, 3.138586F, 3.237579F, 3.322570F, 3.432367F, 3.571863F, 3.696650F, 3.814917F, 3.920932F, 4.022503F,
+	4.123569F, 4.228291F, 4.370569F, 4.543700F, 4.707695F, 4.848879F, 5.056757F, 5.326468F, 5.777581F, 6.874496F"""
+VOICE_LEVEL = OrderedDict([("VoiceLevel.h", """#pragma once
+
+#include <cmath>
+#include <cstring>
+
+class CVoiceLevel {
+public:
+	void set(unsigned int level) { m_level = float(level) / 6.0206F; }
+	void start() { m_was = m_now = 0.0F; }
+
+	void raise(unsigned char* out, unsigned int offset)
+	{
+		static const float GAINS[32U] = {
+GAIN_ROWS };
+		static const unsigned int TONE_BITS[7U] = { 0U, 1U, 2U, 3U, 37U, 38U, 39U };
+		static const unsigned int GAIN_BITS[5U] = { 8U, 9U, 10U, 11U, 36U };
+
+		if (m_level == 0.0F)
+			return;
+
+		unsigned int tone = 0U, gain = 0U;
+		for (unsigned int i = 0U; i < 7U; i++)
+			tone = (tone << 1) | get(out, offset + TONE_BITS[i]);
+		for (unsigned int i = 0U; i < 5U; i++)
+			gain = (gain << 1) | get(out, offset + GAIN_BITS[i]);
+		if (tone >= 120U && tone != 124U && tone != 125U)
+			return;
+
+		m_was = GAINS[gain] + 0.5F * m_was;
+		if (tone < 120U) {
+			float aim = m_was + m_level - 0.5F * m_now;
+			for (unsigned int i = 0U; i < 32U; i++) {
+				if (::fabsf(GAINS[i] - aim) < ::fabsf(GAINS[gain] - aim))
+					gain = i;
+			}
+			for (unsigned int i = 0U; i < 5U; i++)
+				put(out, offset + GAIN_BITS[i], (gain >> (4U - i)) & 1U);
+		}
+		m_now = GAINS[gain] + 0.5F * m_now;
+	}
+
+	void burst(unsigned char* packet)
+	{
+		if ((packet[15U] & 0x20U) != 0U)
+			start();
+		else if (m_level != 0.0F) {
+			for (unsigned int n = 0U; n < 3U; n++)
+				piece(packet + 20U, n * 72U);
+		}
+	}
+
+private:
+	static unsigned int get(const unsigned char* data, unsigned int at) { return (data[at >> 3] >> (7U - (at & 7U))) & 1U; }
+
+	static void put(unsigned char* data, unsigned int at, unsigned int bit)
+	{
+		unsigned char mask = 0x80U >> (at & 7U);
+		data[at >> 3] = bit != 0U ? data[at >> 3] | mask : data[at >> 3] & ~mask;
+	}
+
+	static unsigned int place(unsigned int start, unsigned int n)
+	{
+		unsigned int at = start + (n < 71U ? n * 4U % 71U : 71U);
+		return at < 108U ? at : at + 48U;
+	}
+
+	static unsigned int golay(unsigned int word)
+	{
+		unsigned int code = word << 11, odd = 0U;
+		for (unsigned int n = 23U; n-- > 11U;) {
+			if ((code >> n) & 1U)
+				code ^= 0xC75U << (n - 11U);
+		}
+		code |= word << 11;
+		for (unsigned int bits = code; bits != 0U; bits >>= 1)
+			odd ^= bits & 1U;
+		return (code << 1) | odd;
+	}
+
+	void piece(unsigned char* data, unsigned int from)
+	{
+		unsigned int a = 0U;
+		for (unsigned int n = 0U; n < 24U; n++)
+			a = (a << 1) | get(data, place(from, n));
+		if (golay(a >> 12) != a)
+			return;
+
+		unsigned char bits[7U];
+		::memset(bits, 0, 7U);
+		for (unsigned int n = 0U; n < 12U; n++)
+			put(bits, n, get(data, place(from, n)));
+		for (unsigned int n = 47U; n < 72U; n++)
+			put(bits, n - 23U, get(data, place(from, n)));
+		raise(bits, 0U);
+
+		unsigned int now = 0U;
+		for (unsigned int n = 0U; n < 12U; n++)
+			now = (now << 1) | get(bits, n);
+		unsigned int code = golay(now), old = (a >> 12) << 4, noise = now << 4;
+		for (unsigned int n = 0U; n < 24U; n++)
+			put(data, place(from, n), (code >> (23U - n)) & 1U);
+		for (unsigned int n = 24U; n < 47U; n++) {
+			old = (old * 173U + 13849U) & 0xFFFFU;
+			noise = (noise * 173U + 13849U) & 0xFFFFU;
+			put(data, place(from, n), get(data, place(from, n)) ^ (old >> 15) ^ (noise >> 15));
+		}
+		put(data, place(from, 59U), get(bits, 36U));
+	}
+
+	float m_level = 0.0F;
+	float m_was = 0.0F;
+	float m_now = 0.0F;
+};
+""".replace("GAIN_ROWS", GAIN_ROWS))])
+LEVEL_HOLDER = "\tvoid setLevel(unsigned int level) { m_level.set(level); }\n"
+LEVEL_INCLUDE = ("#include \"RingBuffer.h\"\n", "#include \"RingBuffer.h\"\n#include \"VoiceLevel.h\"\n")
 GATEWAY_EDITS = (
     ("DMRNetwork.h", (
         ("#include <string>\n", "#include <string>\n#include <future>\n#include <utility>\n"),
+        ("#include \"RingBuffer.h\"\n", "#include \"RingBuffer.h\"\n#include \"VoiceLevel.h\"\n"),
+        ("\tvoid setOptions(const std::string& options);\n", LEVEL_HOLDER + "\n\tvoid setOptions(const std::string& options);\n"),
         ("\tunsigned int     m_addrLen;\n",
-         "\tunsigned int     m_addrLen;\n\tstd::string      m_host;\n\tunsigned short   m_port;\n"
+         "\tCVoiceLevel      m_level;\n\tunsigned int     m_addrLen;\n\tstd::string      m_host;\n\tunsigned short   m_port;\n"
          "\tstd::future<std::pair<sockaddr_storage, unsigned int>> m_found;\n"))),
     ("DMRNetwork.cpp", (
         ("#include <cstdio>\n", "#include <chrono>\n#include <cstdio>\n#include <cstring>\n#include <thread>\n"),
@@ -238,8 +359,20 @@ GATEWAY_EDITS = (
         ("\tif (CUDPSocket::lookup(address, port, m_addr, m_addrLen) != 0)\n\t\tm_addrLen = 0U;\n\n", ""),
         ("\t\tLogError(\"%s, Could not lookup the address of the master\", m_name.c_str());\n\t\twriteJSONLinkFailed(m_name, \"lookup\");\n\t\treturn false;\n",
          "\t\tm_retryTimer.start();\n\t\treturn true;\n"),
+        ("\tdata.getData(buffer + 20U);\n", "\tdata.getData(buffer + 20U);\n\tm_level.burst(buffer);\n"),
         ("void CDMRNetwork::clock(unsigned int ms)\n{", "void CDMRNetwork::clock(unsigned int ms)\n{" + GATEWAY_LOOKUP))),
+    ("Conf.h", (
+        ("\tstd::string    m_options;\n", "\tstd::string    m_options;\n\tunsigned int   m_voiceLevel;\n"),
+        ("\tbool         getDMRNetworkDebug(unsigned int index) const;\n", "\tbool         getDMRNetworkDebug(unsigned int index) const;\n\tunsigned int getDMRNetworkVoiceLevel(unsigned int index) const;\n"))),
+    ("Conf.cpp", (
+        ("\t\t\t\tlastDmrNet->m_debug = ::atoi(value) == 1;\n",
+         "\t\t\t\tlastDmrNet->m_debug = ::atoi(value) == 1;\n\t\t\telse if (::strcmp(key, \"VoiceLevel\") == 0)\n\t\t\t\tlastDmrNet->m_voiceLevel = (unsigned int)::atoi(value);\n"),
+        ("\tdmrNetwork.m_debug = false;\n", "\tdmrNetwork.m_debug = false;\n\tdmrNetwork.m_voiceLevel = 0U;\n"),
+        ("bool CConf::getDMRNetworkDebug(unsigned int index) const\n",
+         "unsigned int CConf::getDMRNetworkVoiceLevel(unsigned int index) const\n{\n\treturn m_dmrNetworks[index].m_voiceLevel;\n}\n\nbool CConf::getDMRNetworkDebug(unsigned int index) const\n"))),
     ("DMRGateway.cpp", (
+        ("\tstd::string options = m_conf.getDMRNetworkOptions(index);\n",
+         "\tm_dmrNetworks[index]->setLevel(m_conf.getDMRNetworkVoiceLevel(index));\n\n\tstd::string options = m_conf.getDMRNetworkOptions(index);\n"),
         ("\t\t\tFLCO flco = data.getFLCO();\n\n\t\t\tif ((flco == FLCO::GROUP) && (slotNo == m_xlxSlot) && (dstId == m_xlxTG)) {\n",
          "\t\t\tFLCO flco = data.getFLCO();\n\t\t\tbool leaving = flco == FLCO::GROUP && dstId % 1000000U == 4000U;\n\n"
          "\t\t\tif (leaving && m_extStatus[slotNo].m_status == DMRGW_STATUS::DMRNETWORK)\n\t\t\t\tm_extStatus[slotNo].m_status = DMRGW_STATUS::NONE;\n\n"
@@ -256,9 +389,6 @@ YSF_EDITS = (
         ("\tif (m_ysfNetwork != nullptr) {\n\t\tm_ysfNetwork->clearDestination();\n\t\tdelete m_ysfNetwork;",
          "\tif (m_ysfNetwork != nullptr) {\n\t\tm_ysfNetwork->writeUnlink(3U);\n\t\tm_ysfNetwork->clearDestination();\n\t\tdelete m_ysfNetwork;"))),
 )
-GAIN_ROWS = """	-2.0F, -0.67F, 0.297941F, 0.663728F, 1.036829F, 1.438136F, 1.890077F, 2.227970F, 2.478289F, 2.667544F, 2.793619F,
-	2.893261F, 3.020630F, 3.138586F, 3.237579F, 3.322570F, 3.432367F, 3.571863F, 3.696650F, 3.814917F, 3.920932F, 4.022503F,
-	4.123569F, 4.228291F, 4.370569F, 4.543700F, 4.707695F, 4.848879F, 5.056757F, 5.326468F, 5.777581F, 6.874496F"""
 CALL_REPORT = OrderedDict([
     ("CallReport.h", """#pragma once
 
@@ -679,46 +809,6 @@ NEW_CALL = ("\t\t\t\tif((DataType == DT_VOICE_LC_HEADER) && (DataType != m_dmrLa
             "\t\t\t\t\theadTo = tx_dmrdata.getDstId();\n\n")
 
 
-LEVEL_CODE = """static const float GAINS[32U] = {
-GAIN_ROWS };
-static const unsigned int TONE_BITS[7U] = { 0U, 1U, 2U, 3U, 37U, 38U, 39U };
-static const unsigned int GAIN_BITS[5U] = { 8U, 9U, 10U, 11U, 36U };
-
-void CModeConv::setLevel(unsigned int level)
-{
-	m_level = float(level) / 6.0206F;
-}
-
-void CModeConv::raise(unsigned char* out, unsigned int offset)
-{
-	if (m_level == 0.0F)
-		return;
-
-	unsigned int tone = 0U;
-	for (unsigned int i = 0U; i < 7U; i++)
-		tone = (tone << 1) | (READ_BIT(out, offset + TONE_BITS[i]) ? 1U : 0U);
-
-	unsigned int gain = 0U;
-	for (unsigned int i = 0U; i < 5U; i++)
-		gain = (gain << 1) | (READ_BIT(out, offset + GAIN_BITS[i]) ? 1U : 0U);
-
-	if (tone >= 120U && tone != 124U && tone != 125U)
-		return;
-
-	m_was = GAINS[gain] + 0.5F * m_was;
-	if (tone < 120U) {
-		float aim = m_was + m_level - 0.5F * m_now;
-		for (unsigned int i = 0U; i < 32U; i++) {
-			if (::fabsf(GAINS[i] - aim) < ::fabsf(GAINS[gain] - aim))
-				gain = i;
-		}
-		for (unsigned int i = 0U; i < 5U; i++)
-			WRITE_BIT(out, offset + GAIN_BITS[i], (gain >> (4U - i)) & 1U);
-	}
-	m_now = GAINS[gain] + 0.5F * m_now;
-}
-
-""".replace("GAIN_ROWS", GAIN_ROWS)
 LEVEL_EDITS = OrderedDict([
     ("Conf.h", (
         ("  bool         getDMRDebug() const;\n", "  bool         getDMRDebug() const;\n  unsigned int getVoiceLevel() const;\n"),
@@ -766,19 +856,17 @@ LINK_EDITS = (
          "\t\t\tvch[i] ^= WHITENING_DATA[i];\n\n\t\tfor (unsigned int i = 0U; i < 81U; i += 3U) {\n"
          "\t\t\tunsigned int same = (READ_BIT(vch, i) ? 1U : 0U) + (READ_BIT(vch, i + 1U) ? 1U : 0U) + (READ_BIT(vch, i + 2U) ? 1U : 0U);\n"
          "\t\t\tCCallReport::wrong() += same == 1U || same == 2U ? 1U : 0U;\n\t\t}\n\t\tCCallReport::bits() += 81U;\n"),
-        ("#include <cstdio>\n", "#include <cstdio>\n#include <cmath>\n"),
-        ("m_DMR(5000U, \"YSF2DMR\")\n{", "m_DMR(5000U, \"YSF2DMR\"),\nm_level(0.0F),\nm_was(0.0F),\nm_now(0.0F)\n{"),
-        ("void CModeConv::putDMRHeader()\n{\n", "void CModeConv::putDMRHeader()\n{\n\tm_was = m_now = 0.0F;\n\n"),
+        ("void CModeConv::putDMRHeader()\n{\n", "void CModeConv::putDMRHeader()\n{\n\tm_level.start();\n\n"),
         ("\tunsigned int dat_b = b >> 11;\n",
          "\tunsigned int dat_b = b >> 11;\n\n\tunsigned char bits[7U];\n\t::memset(bits, 0, 7U);\n"
          "\tfor (unsigned int i = 0U; i < 49U; i++)\n\t\tWRITE_BIT(bits, i, ((i < 12U ? dat_a >> (11U - i) : i < 24U ? dat_b >> (23U - i) : dat_c >> (48U - i)) & 1U) != 0U);\n"
-         "\traise(bits, 0U);\n\tdat_a = dat_b = dat_c = 0U;\n"
-         "\tfor (unsigned int i = 0U; i < 49U; i++) {\n\t\tunsigned int& to = i < 12U ? dat_a : i < 24U ? dat_b : dat_c;\n\t\tto = (to << 1) | (READ_BIT(bits, i) ? 1U : 0U);\n\t}\n"),
-        ("void CModeConv::putDMR(unsigned char* bytes)\n", LEVEL_CODE + "void CModeConv::putDMR(unsigned char* bytes)\n"))),
+         "\tm_level.raise(bits, 0U);\n\tdat_a = dat_b = dat_c = 0U;\n"
+         "\tfor (unsigned int i = 0U; i < 49U; i++) {\n\t\tunsigned int& to = i < 12U ? dat_a : i < 24U ? dat_b : dat_c;\n\t\tto = (to << 1) | (READ_BIT(bits, i) ? 1U : 0U);\n\t}\n"))),
     *LEVEL_EDITS.items(),
     ("ModeConv.h", (
-        ("\tvoid putDMR(unsigned char* bytes);\n", "\tvoid setLevel(unsigned int level);\n\tvoid putDMR(unsigned char* bytes);\n"),
-        ("\tunsigned int m_ysfN;\n", "\tvoid raise(unsigned char* out, unsigned int offset);\n\tfloat m_level;\n\tfloat m_was;\n\tfloat m_now;\n\tunsigned int m_ysfN;\n"))),
+        LEVEL_INCLUDE,
+        ("\tvoid putDMR(unsigned char* bytes);\n", LEVEL_HOLDER + "\tvoid putDMR(unsigned char* bytes);\n"),
+        ("\tunsigned int m_ysfN;\n", "\tCVoiceLevel m_level;\n\tunsigned int m_ysfN;\n"))),
 )
 NETWORK_EDITS = LINK_EDITS[1:3]
 NXDN_EDITS = (
@@ -809,19 +897,17 @@ NXLINK_EDITS = (
     *NETWORK_EDITS,
     *LEVEL_EDITS.items(),
     ("ModeConv.h", (
-        ("\tvoid putDMR(unsigned char* data);\n", "\tvoid setLevel(unsigned int level);\n\tvoid putDMR(unsigned char* data);\n"),
+        LEVEL_INCLUDE,
+        ("\tvoid putDMR(unsigned char* data);\n", LEVEL_HOLDER + "\tvoid putDMR(unsigned char* data);\n"),
         ("\tvoid decode(const unsigned char* in, unsigned char* out, unsigned int offset) const;\n",
-         "\tvoid decode(const unsigned char* in, unsigned char* out, unsigned int offset);\n\tvoid raise(unsigned char* out, unsigned int offset);\n"
-         "\tfloat m_level;\n\tfloat m_was;\n\tfloat m_now;\n"))),
+         "\tvoid decode(const unsigned char* in, unsigned char* out, unsigned int offset);\n\tCVoiceLevel m_level;\n"))),
     ("ModeConv.cpp", (
-        ("#include <cstring>\n", "#include <cstring>\n#include <cmath>\n"),
-        ("m_DMR(5000U, \"NXDN2DMR\")\n{", "m_DMR(5000U, \"NXDN2DMR\"),\nm_level(0.0F),\nm_was(0.0F),\nm_now(0.0F)\n{"),
         ("\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\treturn tag[0U];\n",
-         "\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\tm_was = m_now = 0.0F;\n\t\t\treturn tag[0U];\n"),
+         "\t\t\tm_NXDN.getData(vch, 9U);\n\t\t\tm_nxdnN -= 1U;\n\t\t\tm_level.start();\n\t\t\treturn tag[0U];\n"),
         ("void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset) const\n{",
-         LEVEL_CODE + "void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)\n{"),
+         "void CModeConv::decode(const unsigned char* in, unsigned char* out, unsigned int offset)\n{"),
         ("\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n}",
-         "\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n\n\traise(out, offset);\n}"))),
+         "\t\tunsigned int cPos = i + offset + 24U;\n\t\tWRITE_BIT(out, cPos, c & MASK);\n\t}\n\n\tm_level.raise(out, offset);\n}"))),
 )
 P25_EDITS = (
     ("P25Gateway.cpp", (
@@ -1719,17 +1805,18 @@ M17LINK_EDITS = (
 )
 M17_VOICE = voice_files("7.0F", """#include "codec2/codec2.h"
 #include "codec2/lpc.h"
-""", """static const float BELOW_1K = 0.79F;
-static const float ABOVE_1K = 2.51F;
+""", """static const float BELOW_1K = 0.85F;
+static const float LIFTS[3U] = { 1.8F, 1.3F, BELOW_1K };
 
 struct Up {
 	Up() : codec(true), voiced(0) {}
 
-	void turn(const mbe_parms& from, uint8_t* out)
+	float shape(const mbe_parms& from, float lift, float* lsp, float& yes, float& no)
 	{
-		float power[58], R[LPC_ORD + 1] = { 0.0F }, yes = 0.0F, no = 0.0F;
+		float power[58], R[LPC_ORD + 1] = { 0.0F };
+		yes = no = 0.0F;
 		for (int n = 1; n <= from.L; n++) {
-			power[n] = ::powf(from.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) * (n * from.w0 < TURN / 8.0F ? BELOW_1K : ABOVE_1K) + 1e-9F;
+			power[n] = ::powf(from.Ml[n] * voiceLevel, 2.0F) / (2.0F * FFT_ENC) * (n * from.w0 < TURN / 8.0F ? BELOW_1K : lift) + 1e-9F;
 			if (n * from.w0 < TURN / 8.0F)
 				(from.Vl[n] ? yes : no) += power[n];
 		}
@@ -1745,7 +1832,7 @@ struct Up {
 		}
 		R[0] = R[0] * 1.0001F + 1e-6F;
 
-		float ak[LPC_ORD + 1], lsp[LPC_ORD], energy = 0.0F;
+		float ak[LPC_ORD + 1], energy = 0.0F;
 		Clpc().levinson_durbin(R, ak, LPC_ORD);
 		for (int i = 0; i <= LPC_ORD; i++) {
 			energy += ak[i] * R[i];
@@ -1755,10 +1842,20 @@ struct Up {
 			for (int i = 0; i < LPC_ORD; i++)
 				lsp[i] = i * TURN / 2.0F / LPC_ORD;
 		}
-		energy = ::fmaxf(energy, 1e-6F);
+		return ::fmaxf(energy, 1e-6F);
+	}
 
-		int now = yes > no, loud = codec.qt.encode_energy(energy, E_BITS), index[LPC_ORD];
-		CCallReport::carried(true, (yes + no) * 2.0F * FFT_ENC / (BASE_LEVEL * BASE_LEVEL), codec.qt.decode_energy(loud, E_BITS) / energy, loud == (1 << E_BITS) - 1);
+	void turn(const mbe_parms& from, uint8_t* out)
+	{
+		float lsp[LPC_ORD], yes = 0.0F, no = 0.0F, energy = 0.0F;
+		int top = (1 << E_BITS) - 1, loud = top;
+		for (unsigned int n = 0U; n < 3U && loud == top; n++) {
+			energy = shape(from, LIFTS[n], lsp, yes, no);
+			loud = codec.qt.encode_energy(energy, E_BITS);
+		}
+
+		int now = yes > no, index[LPC_ORD];
+		CCallReport::carried(true, (yes + no) * 2.0F * FFT_ENC / (BASE_LEVEL * BASE_LEVEL), codec.qt.decode_energy(loud, E_BITS) / energy, loud == top);
 
 		unsigned int at = 0U;
 		::memset(out, 0, 8U);
@@ -2506,9 +2603,9 @@ PROGRAMS = OrderedDict([
     ("net", {"name": "DMRGateway", "url": "https://github.com/g4klx/DMRGateway.git",
              "commit": "45135141068e2f3581806c5c1600237841daa93e",
              "make": ("CFLAGS=-O2 -Wall -std=c++0x -MMD -MD -pthread", "LDFLAGS="),
-             "edits": GATEWAY_EDITS,
-             "fix": "it signs in at once after a talkgroup change, a disconnect gets through at any time, and a server name that is not found no longer stops the other networks",
-             "lack": "Changing the talkgroup takes 10 seconds longer, a room can be missed when you key up early, and a server name that is not found stops all the networks."}),
+             "edits": GATEWAY_EDITS, "files": VOICE_LEVEL,
+             "fix": "it signs in at once after a talkgroup change, a disconnect gets through at any time, your voice can be made louder on a network, and a server name that is not found no longer stops the other networks",
+             "lack": "Changing the talkgroup takes 10 seconds longer, a room can be missed when you key up early, your voice can not be made louder on a network, and a server name that is not found stops all the networks."}),
     ("ysf", {"name": "YSFGateway", "url": "https://github.com/g4klx/YSFClients.git",
              "commit": "2aaaa24188781aa687d10332ba63bcdd918c06e2", "folder": "YSFGateway",
              "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -MMD -MD -pthread", "LDFLAGS="),
@@ -2518,7 +2615,7 @@ PROGRAMS = OrderedDict([
     ("link", {"name": "DMR2YSF", "url": "https://github.com/juribeparada/MMDVM_CM.git",
               "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2YSF",
               "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-              "edits": LINK_EDITS, "files": {**CALL_REPORT, **REPACK_TEST},
+              "edits": LINK_EDITS, "files": {**CALL_REPORT, **REPACK_TEST, **VOICE_LEVEL},
               "fix": "every room is reached by its number, a disconnect always goes through, the first call after a change of room starts as it should, your voice can be made louder, and the log tells how each call went"}),
     ("nxdn", {"name": "NXDNGateway", "url": "https://github.com/g4klx/NXDNClients.git",
               "commit": "89230860a19ebe2228179703314af538695f79b1", "folder": "NXDNGateway",
@@ -2529,7 +2626,7 @@ PROGRAMS = OrderedDict([
     ("nxlink", {"name": "DMR2NXDN", "url": "https://github.com/juribeparada/MMDVM_CM.git",
                 "commit": "7328c9e9532d29cf4d9d7d24541d57f825207be4", "folder": "DMR2NXDN",
                 "make": ("CFLAGS=-O2 -Wall -std=c++0x -pthread", "LDFLAGS="),
-                "edits": NXLINK_EDITS, "files": {**CALL_REPORT, **REPACK_TEST},
+                "edits": NXLINK_EDITS, "files": {**CALL_REPORT, **REPACK_TEST, **VOICE_LEVEL},
                 "fix": "a caller without a DMR ID shows the room's number, not your own DMR ID, your voice can be made louder, and the log tells how each call went"}),
     ("p25", {"name": "P25Gateway", "url": "https://github.com/g4klx/P25Clients.git",
              "commit": "0e549af0ff32ce2ca5c3f8ab499e75ee1f853241", "folder": "P25Gateway",
@@ -4097,7 +4194,7 @@ def parse_fav_conf(text, fav_limit=FAV_MAX, net_limit=DMR_NET_MAX):
 
 
 def blank_net(name, server, prefix):
-    return {"name": name, "password": "", "address": "%s:%d" % (server, NET_PORT), "url": "", "prefix": prefix, "on": True, "node": ""}
+    return {"name": name, "password": "", "address": "%s:%d" % (server, NET_PORT), "url": "", "prefix": prefix, "on": True, "node": "", "level": 0}
 
 
 def bm_net():
@@ -4189,7 +4286,7 @@ def check_radio(body, cur):
 
 
 def bridge_net(bridge, on=True):
-    return {"name": bridge.name, "password": "not-needed", "address": "127.0.0.1:%d" % bridge.udp, "url": "", "prefix": bridge.prefix, "on": on, "node": ""}
+    return {"name": bridge.name, "password": "not-needed", "address": "127.0.0.1:%d" % bridge.udp, "url": "", "prefix": bridge.prefix, "on": on, "node": "", "level": 0}
 
 
 def bridge_of(net):
@@ -4435,8 +4532,9 @@ def put_net(nets, raw, was="", saved=False):
     if old is None and len([n for n in nets if not bridge_of(n)]) >= NET_MAX:
         raise SettingsError("The list holds %d networks." % NET_MAX)
     prefix = net_prefix(net, old, others, mates, raw.get("prefix", 0), saved)
-    net.update(password=word, prefix=prefix, on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
-    nets = [net if n is old else dict(n, prefix=prefix) if n in mates else n for n in nets] + ([] if old else [net])
+    net.update(password=word, prefix=prefix, on=raw.get("on") is not False, node=_text(raw.get("node"), 24),
+               level=_choice(raw.get("level", (old or (mates or [{}])[0]).get("level", 0)), LEVELS, "the voice level"))
+    nets = [net if n is old else dict(n, prefix=prefix, level=net["level"]) if n in mates else n for n in nets] + ([] if old else [net])
     return bridges_last(nets)
 
 
@@ -5047,7 +5145,7 @@ def net_sections(settings):
         local = [("Local", bridge_of(net).back)] if bridge_of(net) else []
         rules = net_rules(net, names, use.tune, use.silent or use.open not in ["", *names])
         out.append((NET_HEAD + str(n), [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + local + rules +
-                    [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)]))
+                    [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)] + ([("VoiceLevel", net["level"])] if net["level"] else [])))
     return out
 
 
@@ -7660,7 +7758,7 @@ def status_view():
 def settings_view():
     settings = settings_now()
     return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
-            "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), rooms=rooms_about(settings, bridge_of(net)),
+            "nets": [dict(shown, password=net["password"], prefix=net["prefix"], on=net["on"], node=bool(net["node"]), level=net["level"], rooms=rooms_about(settings, bridge_of(net)),
                           ready=not bridge_of(net) or bridge_ready(bridge_of(net))) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [[name, list(servers)] for name, servers in NET_HINTS], "most": MOST_USE, "prefix": free_prefix(settings["nets"]),
             "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "hosts": hosts_now(), "tgif": TGIF_PREFIX, "prefixes": sorted(PREFIXES), "kept": list(kept_prefixes(settings["nets"]).items()), "lent": list(lent_prefixes(settings["nets"]).items()),
@@ -7727,6 +7825,23 @@ def bridge_level(bridge, level):
     change_settings(lambda new: new["levels"].update({bridge.name: level}))
     log_event("%s: voice level %s" % (bridge.name, level_text(level)))
     return bridge_voice(bridge, "Your voice goes to the %s rooms %s." % (bridge.mode, "%d dB louder" % level if level else "as it comes"))
+
+
+def net_level(name, level):
+    level = _choice(level, LEVELS, "the voice level")
+
+    def edit(new):
+        net = find_net(new["nets"], name)
+        if net is None:
+            raise SettingsError("%s is not in the list any more." % (name or "That network"))
+        for mate in on_server(new["nets"], server_of(net)):
+            mate["level"] = level
+    old = change_settings(edit)
+    log_event("%s: voice level %s" % (name, level_text(level)))
+    said = "Your voice goes to %s %s." % (name, "%d dB louder" % level if level else "as it comes")
+    if level and hotspot_complete() and PROGRAMS["net"]["name"] in old_programs(job_now()):
+        said = "Saved. It works once DMRGateway is built again: press Update on the Install card, on the Edit tab."
+    return hotspot_apply(old, said)
 
 
 def star_tone(tone):
@@ -7835,6 +7950,8 @@ def save_net(body):
         if bridge_named(was) is DSTAR and "repeater" in body["net"]:
             return save_repeater(body["net"]["repeater"])
         return bridge_switch(bridge_named(was), body["net"].get("on"))
+    if action == "save" and isinstance(body.get("net"), dict) and set(body["net"]) == {"level"}:
+        return net_level(was, body["net"]["level"])
     said = {"save": "Saved.", "remove": "Removed %s and its favorites." % was, "forget": "Forgot the password for %s." % was}
     if action not in said:
         raise SettingsError("Pick Save, Forget password or Remove.")
@@ -13718,7 +13835,7 @@ function netCard(n){
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
   g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.rooms&&n.on)box.append(finder(n).box);box.append(g);
   if(n.rooms){const num=(saved.favs.find((f)=>f.net===n.name)||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. "+(n.rooms.names?"Type the reflector's name and pick its module, "+named(num,n.name).replace(" "," and Mod-")+". Each module is a room of its own, and you are in one at a time"+(n.rooms.mode==="D-Star"?". REF reflectors only take call signs that are registered for D-Star. A repeater works the same way once it is under Repeaters below":""):"Type the room's number, "+named(num,n.name))+". On the handheld it is "+(n.prefix*1e6+Number(num))+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
-  if(n.rooms&&n.on&&n.rooms.level!==null)box.append(levelBox(n));
+  if(n.on&&(!n.rooms||n.rooms.level!==null))box.append(levelBox(n));
   if(n.rooms&&n.on&&n.rooms.tone)box.append(toneBox(n));
   if(n.rooms&&n.on&&n.rooms.repeaters)box.append(repeaterBox(n));
   if(!n.rooms&&n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
@@ -13739,9 +13856,9 @@ function showLists(){hotLine();const was=$("tnet").value;keep($("tnet"),saved.ne
 async function reload(at,drop){take(await api("/api/settings"),at,drop);$("fhere").hidden=!saved.node;showLists();drawName();drawServer();findRooms();}
 function bridgeSwitch(button,n){act(button,async()=>{const d=await api("/api/net",{action:"save",was:n.name,net:{on:!n.on}});_edCollapsed[sectionOf(n.name)]=n.on;await reload();loadIds();return d;});}
 function levelBox(n){
-  const d=el("div","under"),l=el("div","lab","Your voice in the "+n.rooms.mode+" rooms"),p=el("div","pick four"),h=el("p","hint","Raise it when the rooms say you are too quiet. The voice you hear stays the same."),id="lv-"+n.rooms.mode;
+  const d=el("div","under"),l=el("div","lab",n.rooms?"Your voice in the "+n.rooms.mode+" rooms":"Your voice on "+n.name),p=el("div","pick four"),h=el("p","hint","Raise it when "+(n.rooms?"the rooms say":"others say")+" you are too quiet. The voice you hear stays the same."),id="lv-"+(n.rooms?n.rooms.mode:"net"+saved.nets.indexOf(n)),at=n.rooms||n;
   l.id=id;h.id=id+"-note";h.style.marginTop="6px";p.setAttribute("role","group");p.setAttribute("aria-labelledby",l.id);p.setAttribute("aria-describedby",h.id);
-  const draw=()=>pickRow(p,[[0,"As it comes"],[3,"+3 dB"],[6,"+6 dB"],[9,"+9 dB"]],n.rooms.level,(v)=>{if(v!==n.rooms.level)act(p,async()=>{const r=await api("/api/net",{action:"save",was:n.name,net:{level:v}}),had=p.contains(document.activeElement);n.rooms.level=v;draw();if(had)p.querySelector("[aria-pressed=true]").focus({preventScroll:true});return r;});});
+  const draw=()=>pickRow(p,[[0,"As it comes"],[3,"+3 dB"],[6,"+6 dB"],[9,"+9 dB"]],at.level,(v)=>{if(v!==at.level)act(p,async()=>{const r=await api("/api/net",{action:"save",was:n.name,net:{level:v}}),had=p.contains(document.activeElement);at.level=v;draw();if(had)p.querySelector("[aria-pressed=true]").focus({preventScroll:true});return r;});});
   draw();d.append(l,p,h);return d;
 }
 const dB=(v)=>(v>0?"+":"")+v+" dB";
