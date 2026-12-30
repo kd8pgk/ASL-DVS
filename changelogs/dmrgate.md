@@ -9,7 +9,7 @@ Current file: `dmrgate_v0_38_0_20261230.py`. Newest entries first.
 Under **Your voice** on each network's card are three new switches. All are on; turn one off if your voice gets worse there.
 
 - **Automatic level** brings your voice to an even loudness, up or down, and goes on learning while you talk. It starts from the choice above (as it comes to
-  +9 dB) and stays between -12 and +15 dB. The noise between words does not count as voice. M17 is kept 2 dB lower, because it distorts first.
+  +9 dB) and stays between -12 and +20 dB. A very quiet voice is up to 14 dB louder within 5 seconds of the first call. The noise between words does not count as voice. M17 is kept 2 dB lower, because it distorts first.
 - **Quieter pauses** turns the noise between words down by 10 dB. It opens again at once when you speak.
 - **Loud word control** holds back the loudest words, so they do not distort.
 - **The log** tells what was done: "-34 dB, -23 dB in the room, automatic +11 dB". The advice to raise your mic gain is left out when Automatic level makes up for it.

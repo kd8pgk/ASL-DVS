@@ -3261,9 +3261,9 @@ class VoiceCare(Base):
             self.assertAlmostEqual(loud + talks, -22, delta=1.5)
             self.assertAlmostEqual(talks, pause, delta=0.1)
             self.assertLess(abs(room + 22), 4)
-            self.assertGreater(after, 12)
+            self.assertGreater(after, 17)
         self.assertEqual(self.care(6, 1, -45, -58)[0][0], 6.0)
-        self.assertAlmostEqual(self.care(0, 1, -48, -58)[0][1], 15, delta=0.1)
+        self.assertAlmostEqual(self.care(0, 1, -48, -58)[0][1], 20, delta=0.1)
         self.assertEqual(self.care(0, 1, -40, -40)[0], [0.0, 0.0, 0.0])
 
     def test_quieter_pauses(self):

@@ -281,7 +281,7 @@ public:
 			}
 			if (m_seen >= 10U) {
 				float want = ::fminf(::fmaxf(aim() - 10.0F * ::log10f(m_power), -12.0F), MOST);
-				m_gain += ::fminf(::fmaxf(want - m_gain, -0.3F), 0.15F);
+				m_gain += ::fminf(::fmaxf(want - m_gain, -0.3F), ::fminf(::fmaxf(0.04F * (want - m_gain), 0.15F), 0.5F));
 			}
 		}
 
@@ -329,7 +329,7 @@ private:
 		}
 	}
 
-	static constexpr float MOST = 15.0F, KNEE = -12.0F, CUT = 10.0F;
+	static constexpr float MOST = 20.0F, KNEE = -12.0F, CUT = 10.0F;
 	static constexpr unsigned int LONG = 200U, KEEP = 50U, FIRST = 40U, HANG = 8U, BLOCK = 25U, BLOCKS = 5U;
 
 	unsigned int m_level = 0U;
