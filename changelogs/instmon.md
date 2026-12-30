@@ -1,6 +1,12 @@
 # instmon changelog
 
-Current file: `instmon_v2_134_2_20261229.py`.
+Current file: `instmon_v2_134_3_20261230.py`.
+
+## 2.134.3 (2026-12-30)
+
+**Update keeps the versions that DMR_1701_Gateway can roll back to.** Update on a library card deletes the older copies. DMR_1701_Gateway 0.37.0 writes down which of its versions it needs for **Roll back**; those stay now. An older gateway writes no such list, and nothing changes for it or for any other tool.
+
+- Tests: `ci/test_instmon_gateway.py`.
 
 ## 2.134.2 (2026-12-29)
 

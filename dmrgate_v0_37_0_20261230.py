@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.36.0"
+VERSION = "0.37.0"
 DATE_STR = "2026-12-30"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -6331,15 +6331,15 @@ def _job_log(path: str) -> str:
         return ""
 
 
-def job_spawn(action):
-    return unit_spawn(JOB_UNIT, "--hotspot", action, "-p", "Nice=10", "-p", "IOSchedulingClass=idle", "-p", "OOMScoreAdjust=500", "-p", "KillMode=mixed")
+def job_spawn(action, **more):
+    return unit_spawn(JOB_UNIT, "--hotspot", action, "-p", "Nice=10", "-p", "IOSchedulingClass=idle", "-p", "OOMScoreAdjust=500", "-p", "KillMode=mixed", **more)
 
 
-def unit_spawn(unit, option, value, *limits):
+def unit_spawn(unit, option, value, *limits, tool=""):
     if not shutil.which("systemd-run"):
         return "This system has no systemd-run, so the job can't be started."
     _systemctl("reset-failed", unit + ".service")
-    cmd = ["systemd-run", "--unit=" + unit, "--collect", *limits, "/usr/bin/python3", os.path.realpath(__file__), option, value]
+    cmd = ["systemd-run", "--unit=" + unit, "--collect", *limits, "/usr/bin/python3", tool or os.path.realpath(__file__), option, value]
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -6958,6 +6958,9 @@ def source_open(job, prog, src):
     for cmd in (["git", "init", "-q", "--separate-git-dir", kept, src], ["git", "-C", src, "config", "remote.origin.url", prog["url"]]):
         if job.run(cmd, builder=True) != 0:
             raise Refused("git could not make the build folder.")
+    was = job.read(["git", "-C", src, "rev-parse", "-q", "--verify", "refs/kept/source"], builder=True)[1].strip()
+    if re.fullmatch("[0-9a-f]{40}", was):
+        job.run(["git", "-C", src, "update-ref", "refs/kept/" + was, was], builder=True)
     job.checked.add(kept)
 
 
@@ -6998,7 +7001,7 @@ def source_pieces(job, prog, src):
     for at in range(0, len(need), SLOW_GROUP):
         group = need[at:at + SLOW_GROUP]
         get(FilesProgress(total - len(need) + at, len(group), total), "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "origin", *group)
-    for cmd in (["update-ref", "--no-deref", "HEAD", commit], ["update-ref", "refs/kept/source", commit], ["read-tree", commit], ["checkout-index", "-f", "--", *files]):
+    for cmd in (["update-ref", "--no-deref", "HEAD", commit], ["update-ref", "refs/kept/source", commit], ["update-ref", "refs/kept/" + commit, commit], ["read-tree", commit], ["checkout-index", "-f", "--", *files]):
         if job.run([*git[:3], *cmd], builder=True) != 0:
             raise Refused("git could not put the files in place.")
 
@@ -7013,6 +7016,18 @@ def source_get(job, prog, src):
             source_pieces(job, prog, src)
         except Refused:
             raise JobError("%s could not be downloaded from GitHub. The output says why." % prog["name"])
+
+
+def own_sources():
+    return sorted({(os.path.basename(part["url"]), part["commit"]) for prog in PROGRAMS.values() for part in (prog, *prog.get("parts", ()))})
+
+
+def sources_tidy(job):
+    wanted = {tuple(pair) for row in roll_rows() for pair in row["sources"]} | set(own_sources())
+    for kept in filter(os.path.isdir, glob.glob(os.path.join(glob.escape(SOURCE_DIR), "*"))):
+        for ref in job.read(["git", "--git-dir=" + kept, "for-each-ref", "--format=%(refname)", "refs/kept"], builder=True)[1].split():
+            if ref != "refs/kept/source" and (os.path.basename(kept), os.path.basename(ref)) not in wanted:
+                job.run(["git", "--git-dir=" + kept, "update-ref", "-d", ref], builder=True)
 
 
 def source_ready(job, prog):
@@ -7133,6 +7148,7 @@ def hotspot_job(action):
                 (step_tools if key == "tools" else step_boot)(job)
             if job.state["steps"][key] == "run":
                 job.mark(key, "ok")
+        sources_tidy(job)
         shutil.rmtree(BUILD_DIR, ignore_errors=True)
         job.finish(True, "Finished. The hotspot programs are installed.")
         return 0
@@ -12030,9 +12046,9 @@ def update_get():
     file_checked(name, data, entry)
     ensure_dirs()
     compare_before_write(dest, data)
-    using = file_sha256(resolve_installed_target(COMP))
+    using, stay = file_sha256(resolve_installed_target(COMP)), roll_keep()
     gone = [old for old, ver, _key, full in _gh_local_files(TOOL, entry["glob"])
-            if old != name and _gh_variant(ver) == _gh_variant(version) and not lib_locked(TOOL, old) and file_sha256(full) != using]
+            if old != name and old not in stay and _gh_variant(ver) == _gh_variant(version) and not lib_locked(TOOL, old) and file_sha256(full) != using]
     for old in gone:
         os.unlink(os.path.join(folder, old))
     with UPDATE_LOCK:
@@ -12094,7 +12110,8 @@ def lib_files():
     except OSError:
         return []
     using = file_sha256(resolve_installed_target(COMP))
-    locked = _locks_read().get(TOOL, set())
+    locked, back = _locks_read().get(TOOL, set()), {(row["name"], row["sha"]): row for row in roll_rows()}
+    now = _version_sort_key(VERSION)
     out = []
     for name in names:
         path = os.path.join(LIB_SUBDIRS[TOOL], name)
@@ -12103,14 +12120,170 @@ def lib_files():
             st = os.stat(path)
         except OSError:
             continue
+        row = back.get((name, sha)) if sha != using else None
         out.append({"name": name, "version": version or "?", "size": human_size(st.st_size), "at": int(st.st_mtime),
                     "installed": sha is not None and sha == using, "locked": name in locked,
+                    "back": {"at": row["left"], "conf": os.path.isfile(roll_file(row["conf"])), "newer": _version_sort_key(version) > now} if row else None,
                     "old": _version_sort_key(version) < _version_sort_key("0.9.0")})
     return sorted(out, key=lambda row: (_version_sort_key(row["version"]), row["at"]), reverse=True)
 
 
+ROLL_DIR = os.path.join(STATE_DIR, "rollback")
+ROLL_PATH = os.path.join(ROLL_DIR, "versions.json")
+ROLL_KEPT = 3
+
+
+def roll_file(name):
+    return os.path.join(ROLL_DIR, os.path.basename(name) or "none")
+
+
+def roll_read():
+    try:
+        with open(ROLL_PATH, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def roll_rows():
+    blank, rows = {"name": "", "sha": "", "version": "", "left": 0, "conf": "", "programs": {}, "sources": []}, roll_read().get("rows")
+    return [{key: row[key] if type(row.get(key)) is type(was) else was for key, was in blank.items()}
+            for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
+
+
+def roll_keep():
+    keep = roll_read().get("keep")
+    return [name for name in keep if isinstance(name, str)] if isinstance(keep, list) else []
+
+
+def roll_save(rows):
+    locked, out, spare = _locks_read().get(TOOL, set()), rows[:1], ROLL_KEPT
+    for row in rows[1:]:
+        if lib_path(row["name"]) and (row["name"] in locked or spare > 0):
+            out.append(row)
+            spare -= row["name"] not in locked
+    keep = [row["name"] for row in out]
+    older = [row["name"] for row in lib_files() if row["name"] not in keep and not (row["locked"] or row["old"] or row["installed"])
+             and _version_sort_key(row["version"]) < _version_sort_key(VERSION)]
+    os.makedirs(ROLL_DIR, mode=0o700, exist_ok=True)
+    atomic_write(ROLL_PATH, json.dumps({"rows": out, "keep": keep + older[:spare]}, sort_keys=True), mode=0o600)
+    used = {os.path.basename(ROLL_PATH)} | {row["conf"] for row in out} | {kept["sha"] for row in out for kept in row["programs"].values()}
+    for name in set(os.listdir(ROLL_DIR)) - used:
+        os.remove(os.path.join(ROLL_DIR, name))
+
+
+def roll_state():
+    os.makedirs(ROLL_DIR, mode=0o700, exist_ok=True)
+    with open(CONF_PATH, encoding="utf-8") as fh:
+        text = fh.read()
+    conf, job, programs = "settings-%s.json" % hashlib.sha256(text.encode()).hexdigest()[:16], job_load(), {}
+    atomic_write(roll_file(conf), text, mode=0o600)
+    for key in PROGRAMS:
+        path, made = program_path(key), job["commits"].get(key)
+        if made and os.path.isfile(path):
+            sha = _file_sha256_uncached(path)
+            if _file_sha256_uncached(roll_file(sha)) != sha:
+                shutil.copyfile(path, roll_file(sha) + ".new")
+                os.replace(roll_file(sha) + ".new", roll_file(sha))
+            programs[key] = {"made": made, "said": job["versions"].get(key, ""), "sha": sha}
+    return {"left": int(time.time()), "conf": conf, "programs": programs}
+
+
+def roll_here(rows):
+    target = resolve_installed_target(COMP)
+    sha = file_sha256(target)
+    if sha is None:
+        raise OSError("this page is not installed")
+    if rows and rows[0]["sha"] == sha:
+        return rows
+    _saved, name, _note, bad = stage_installed_copy_if_missing(COMP)
+    if bad:
+        raise OSError(bad)
+    old = next((row for row in rows if row["sha"] == sha), {"conf": "", "programs": {}})
+    return [{"name": name, "sha": sha, "version": VERSION, "left": 0, "conf": old["conf"], "programs": old["programs"], "sources": own_sources()},
+            *[row for row in rows if row["sha"] != sha and row["name"] != name]]
+
+
+def roll_leave():
+    rows = roll_here(roll_rows())
+    rows[0].update(roll_state())
+    roll_save(rows)
+    return rows
+
+
+def roll_note():
+    if file_sha256(resolve_installed_target(COMP)) is None:
+        return
+    try:
+        was = roll_rows()
+        rows = roll_here(was)
+        if rows is was and not was[0]["left"]:
+            return
+        if rows is not was and was and not was[0]["left"]:
+            was[0].update(roll_state())
+        rows[0]["left"] = 0
+        roll_save(rows)
+    except (OSError, ValueError) as exc:
+        log_event("The versions for a roll back could not be kept: %s" % exc, "warn")
+
+
+def roll_start():
+    if not swap_now()["running"]:
+        roll_note()
+        return
+
+    def later():
+        while swap_now()["running"]:
+            time.sleep(1)
+        roll_note()
+    threading.Thread(target=later, daemon=True, name="rollback").start()
+
+
+def roll_put(row, conf, say):
+    job = job_load()
+    for key, kept in row["programs"].items():
+        if key not in PROGRAMS or not os.path.isfile(program_path(key)) or job["commits"].get(key) == kept["made"]:
+            continue
+        name = PROGRAMS[key]["name"]
+        if _file_sha256_uncached(roll_file(kept["sha"])) == kept["sha"]:
+            put_program(roll_file(kept["sha"]), program_path(key), os.geteuid())
+            job["commits"][key], job["versions"][key] = kept["made"], kept["said"]
+            say("Put back %s." % name)
+        else:
+            job["commits"][key] = "damaged"
+            say("The kept copy of %s is damaged. It is built again." % name)
+        job_save(job)
+    if conf:
+        with open(roll_file(row["conf"]), encoding="utf-8") as fh:
+            atomic_write(CONF_PATH, fh.read(), mode=0o600)
+        say("Put back the settings of version %s." % row["version"])
+
+
+def roll_undo(rows, back, say):
+    try:
+        if rows:
+            roll_put(rows[0], back == "then", say)
+    except (OSError, ValueError) as exc:
+        say("What this version used could not be put back: %s" % exc)
+
+
+def roll_job(say):
+    if not programs_ready():
+        return ""
+    old = job_load()
+    new = dict(_job_blank(), action="update", running=True, started=time.time(), commits=old["commits"], versions=old["versions"])
+    job_save(new)
+    bad = job_spawn("update", tool=resolve_installed_target(COMP))
+    if bad:
+        job_save(dict(new, running=False, message=bad))
+        say(bad)
+        return " Its programs could not be started. Press Build again on the Install card, on the Edit tab."
+    return " The hotspot restarts with the programs of that version."
+
+
 def swap_blank():
-    return {"running": False, "pid": 0, "started": 0, "ended": 0, "ok": False, "name": "", "version": "", "message": ""}
+    return {"running": False, "pid": 0, "started": 0, "ended": 0, "ok": False, "name": "", "version": "", "back": "", "message": ""}
 
 
 def swap_now():
@@ -12132,10 +12305,15 @@ def swap_save(swap):
     atomic_write(SWAP_PATH, json.dumps(swap, sort_keys=True), mode=0o600)
 
 
-def update_install(name):
+def update_install(name, back=""):
     path = lib_path(name)
     if not path:
         return 404, NO_FILE
+    row = next((row for row in lib_files() if row["name"] == name and row["back"]), None) if back else None
+    if back and not row:
+        return 409, "%s is not one of the versions you can roll back to." % name
+    if back == "then" and not row["back"]["conf"]:
+        return 409, "The settings from then are not here any more."
     if job_now()["running"]:
         return 409, "The hotspot programs are being built. Install this when that is done."
     with UPDATE_LOCK:
@@ -12150,7 +12328,7 @@ def update_install(name):
     with _JOB_START:
         if swap_now()["running"]:
             return 409, "An install is running."
-        new = dict(swap_blank(), running=True, started=int(time.time()), name=name, version=version)
+        new = dict(swap_blank(), running=True, started=int(time.time()), name=name, version=version, back=back)
         atomic_write(step_log("update"), "", mode=0o600)
         swap_save(new)
         bad = unit_spawn(SWAP_UNIT, "--swap", path)
@@ -12159,8 +12337,8 @@ def update_install(name):
             return 500, bad
     with UPDATE_LOCK:
         UPDATE.update(said="", tone="")
-    log_event("Updates: installing %s" % name)
-    return 200, "Installing version %s. This page restarts." % version
+    log_event("Updates: %s %s" % ("rolling back to" if back else "installing", name))
+    return 200, ("Going back to version %s. This page restarts." if back else "Installing version %s. This page restarts.") % version
 
 
 def service_pid():
@@ -12214,10 +12392,24 @@ def swap_job(path):
     if bad:
         return finish(False, "Nothing was installed: %s." % bad)
     say("The version in use is kept in the library: %s." % note)
+    rows = []
+    try:
+        rows = roll_leave()
+        if swap["back"]:
+            roll_put(next(row for row in rows[1:] if row["name"] == swap["name"]), swap["back"] == "then", say)
+    except (OSError, ValueError, StopIteration) as exc:
+        if swap["back"]:
+            roll_undo(rows, swap["back"], say)
+            return finish(False, "Nothing was changed: %s." % (exc or "that version is not kept any more"))
+        say("What this version used could not be kept: %s" % exc)
     bad = swap_in(path, say)
+    if not bad and swap["back"]:
+        return finish(True, "Version %s is back.%s" % (swap["version"], roll_job(say)))
     if not bad:
         return finish(True, "Version %s is installed and running." % swap["version"])
     say("Version %s did not work: %s. Putting the old version back." % (swap["version"], bad))
+    if swap["back"]:
+        roll_undo(rows, swap["back"], say)
     worse = swap_in(os.path.join(LIB_SUBDIRS[TOOL], old), say)
     if worse:
         return finish(False, "Version %s did not work, and the old version did not come back either: %s." % (swap["version"], worse))
@@ -12250,6 +12442,8 @@ def update_do(body):
         return update_channel(body.get("channel"))
     if action == "install":
         return update_install(name)
+    if action == "rollback":
+        return update_install(name, "then" if body.get("settings") == "then" else "keep")
     if action not in ("delete", "lock") or not lib_path(name):
         return (404, NO_FILE) if action in ("delete", "lock") else (400, "Unknown action.")
     if action == "lock":
@@ -13474,7 +13668,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><div class="row"><button class="btn blue" type="button" id="vtest">Test the voice</button><button class="btn" type="button" id="vtcopy" hidden>Copy the results</button></div><p class="hint">Keeps your next call to an echo or parrot room, before and after the conversion, so that it can be played through the converter again. Pick the room, press the button, and say one short sentence. The copied text holds your voice, call sign and ID.</p><div class="row"><button class="btn" type="button" id="ekeep">Keep my next echo call</button><button class="btn" type="button" id="logecho" hidden>Copy the echo call</button></div></div></div></section>
 <section class="card" id="upcard"><div class="cardhead"><h2>Updates</h2><div class="step-actions"><button class="btn small" type="button" id="upcheck">Check GitHub</button><button class="btn small green" type="button" id="upget">Update</button></div></div><dl id="upfacts"></dl>
 <div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div>
-<div class="cardhead" id="uplibhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
+<div class="cardhead" id="uplibhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. The last three you used stay here for Roll back, with their programs and settings. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
 <section class="card" data-pwr></section>
 </div></div></div>
 <div class="panel" id="p-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
@@ -13574,7 +13768,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <button class="btn small green" type="button" id="uf-save" disabled>Save</button><button class="btn small" type="button" id="uf-copy">Copy</button><button class="btn small" type="button" id="uf-close">Close</button></div></div>
 <div id="uf-toolbar"><span id="uf-path"></span><button class="btn small" type="button" id="uf-reload">Reload</button><button class="btn small red" type="button" id="uf-undo" hidden>Undo my changes</button><p id="uf-status" role="status"></p></div>
 <textarea id="uf-textarea" aria-label="The file's text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" data-gramm="false"></textarea></div></div>
-<dialog id="ask" aria-labelledby="askt"><h2 id="askt"></h2><p id="askp"></p><div class="acts"><button class="btn" type="button" id="askno">Cancel</button><button class="btn amber" type="button" id="askyes">OK</button></div></dialog>
+<dialog id="ask" aria-labelledby="askt"><h2 id="askt"></h2><p id="askp"></p><div class="acts"><button class="btn" type="button" id="askno">Cancel</button><button class="btn" type="button" id="askalt" hidden></button><button class="btn amber" type="button" id="askyes">OK</button></div></dialog>
 <script nonce="__NONCE__">
 (function(){
 "use strict";
@@ -13705,9 +13899,9 @@ async function api(path,body){
 }
 function showLogin(){clearTimeout(timer);status=null;shutFile();$("app").hidden=true;$("top").hidden=true;$("login").hidden=false;}
 async function showApp(){$("login").hidden=true;$("top").hidden=false;$("app").hidden=false;first=true;await loadSettings();tick();}
-function ask(title,text,yes,cls){
+function ask(title,text,yes,cls,alt){
   return new Promise((done)=>{const d=$("ask");$("askt").textContent=title;$("askp").textContent=text;const b=$("askyes");b.textContent=yes;b.className="btn "+(cls||"amber");
-    let said=false;b.onclick=()=>{said=true;d.close();};$("askno").onclick=()=>d.close();d.onclose=()=>done(said);d.showModal();$("askno").focus();});
+    let said=false;$("askalt").hidden=!alt;$("askalt").textContent=alt||"";$("askalt").onclick=()=>{said="alt";d.close();};b.onclick=()=>{said=true;d.close();};$("askno").onclick=()=>d.close();d.onclose=()=>done(said);d.showModal();$("askno").focus();});
 }
 const pad=(n)=>String(n).padStart(2,"0");
 function span(s){s=Math.max(0,Math.floor(s));const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+" d "+pad(h)+":"+pad(m):h?h+" h "+m+" min":m?m+" min":s+" s";}
@@ -14446,8 +14640,9 @@ function drawLib(f){
   const row=el("div","lib"),name=el("b","","Version "+f.version),acts=el("div","step-actions");
   const button=(text,cls,work,off)=>{const b=el("button","btn small"+cls,text);b.type="button";b.disabled=!!off;b.dataset.lib=text+" "+f.name;b.setAttribute("aria-label",text+" "+f.name);b.addEventListener("click",()=>work(b));acts.append(b);return b;};
   if(f.installed)name.append(el("span","step-pill done","Installed"));if(f.locked)name.append(el("span","step-pill","Locked"));
-  row.append(name,el("small","",f.name),el("small","",f.size+", "+day(f.at)));
-  button(f.installed?"Reinstall":"Install"," green",async(b)=>{if(await ask("Install version "+f.version+"?","This page restarts. The hotspot stays on the air. If the version does not run, the one you have now comes back by itself."+(f.old?" This version has no Updates card, so you need Install Monitor or a terminal to go forward again.":""),f.installed?"Reinstall":"Install"))upAct(b,"install",{name:f.name});});
+  row.append(name,el("small","",f.name),el("small","",f.size+", "+day(f.at)+(f.back&&f.back.at?". Last used "+stamp(f.back.at):"")));
+  if(f.back)button(f.back.newer?"Go forward":"Roll back"," green",async(b)=>{const way=await ask((f.back.newer?"Go forward":"Roll back")+" to version "+f.version+"?","This page restarts, and the hotspot goes off the air for a few seconds while the programs of that version are put back. If it does not run, the version you have now comes back by itself. "+(f.back.conf?"Keep the settings you have now, or go back to the settings from "+stamp(f.back.at)+", when you last used that version.":"Your settings stay as they are."),"Keep my settings","green",f.back.conf?"Settings from then":"");if(way)upAct(b,"rollback",{name:f.name,settings:way==="alt"?"then":"keep"});});
+  else button(f.installed?"Reinstall":"Install"," green",async(b)=>{if(await ask("Install version "+f.version+"?","This page restarts. The hotspot stays on the air. If the version does not run, the one you have now comes back by itself."+(f.old?" This version has no Updates card, so you need Install Monitor or a terminal to go forward again.":""),f.installed?"Reinstall":"Install"))upAct(b,"install",{name:f.name});});
   button("Edit"," blue",(b)=>act(b,()=>openFile(f.name)));
   const get=el("a","btn small","Download");get.href=libUrl("download",f.name);get.setAttribute("download",f.name);get.setAttribute("aria-label","Download "+f.name);acts.append(get);
   button("Delete"," red",async(b)=>{if(await ask("Delete "+f.name+"?",f.installed?"The copy in the library goes. The page that runs now stays installed.":"The copy in the library goes.","Delete","red"))upAct(b,"delete",{name:f.name});},f.locked);
@@ -14724,6 +14919,7 @@ def uninstall_service():
 
 def run_server(port):
     global _TLS_NOTE
+    roll_start()
     settings = settings_now()
     try:
         make_config_dir()

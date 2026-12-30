@@ -42,8 +42,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.134.2"
-DATE_STR ="2026-12-29"
+VERSION ="2.134.3"
+DATE_STR ="2026-12-30"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -3231,6 +3231,7 @@ INSTALLABLE_CATEGORIES ={c ["category"]for c in COMPONENTS }
 
 NO_CARD_CATEGORIES =()
 
+ROLLBACK_LISTS = {"dmrgate": os.path.join(os.environ.get("DMRGATE_STATE_DIR", "/var/lib/asl_dvs/dmrgate"), "rollback", "versions.json")}
 HARDWARE_NOTES = {"dmrgate": "Needs a Baofeng DM-1701 with RadioFoundry firmware on USB."}
 
 HOME_SCAN_PATTERN_MAP =[
@@ -6326,7 +6327,7 @@ def _fetched_prune(entry):
             if path is None or not os.path.isfile(path):
                 del table[name]
                 continue
-            if lib_locked(kind[0], name) or (installed_hash and file_sha256(path) == installed_hash):
+            if lib_locked(kind[0], name) or name in _kept_for_rollback(kind[0]) or (installed_hash and file_sha256(path) == installed_hash):
                 continue
             try:
                 os.unlink(path)
@@ -6740,6 +6741,15 @@ def _gh_start_group_now (category ):
     threading .Thread (target =_gh_group_update_bg ,args =(pick ,),daemon =True ).start ()
     return 200 ,f"Updating {pick ['name']} (v{pick ['version']}) from GitHub -- the result shows in the log.","info"
 
+def _kept_for_rollback(category):
+    path = ROLLBACK_LISTS.get(category)
+    try:
+        with open(path or "", encoding="utf-8") as fh:
+            keep = json.load(fh).get("keep")
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return {name for name in keep if isinstance(name, str)} if isinstance(keep, list) else set()
+
 def _gh_group_update_bg (entry ):
     name =entry ["name"]
     category =entry ["category"]
@@ -6757,8 +6767,10 @@ def _gh_group_update_bg (entry ):
         old =[n for n ,ver ,_key ,_full in _gh_local_files (category ,entry ["glob"])
         if _gh_variant (ver )==wanted and n !=name ]
         wrote ,reason =compare_before_write (dest ,data )
-        removed ,kept =[],[]
+        removed ,kept ,back =[],[],_kept_for_rollback (category )
         for n in old :
+            if n in back :
+                continue
             if lib_locked (category ,n ):
                 kept .append (n )
                 continue

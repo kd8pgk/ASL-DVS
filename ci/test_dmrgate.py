@@ -3155,7 +3155,7 @@ class Updated(Base):
         self.runs = write(self.path("prog", "dmrgate_v0_9_0_20261228.py"), version("0.9.0").decode())
         self.m.COMP["install_link"] = self.runs
         self.m._gh_fetch_impl = self.fetch
-        self.m.units_state = lambda: {}
+        self.real_units, self.m.units_state = self.m.units_state, lambda: {}
         self.offer("0.8.0", "0.9.0", "1.0.0")
 
     def offer(self, *numbers):
@@ -3187,6 +3187,220 @@ class Updated(Base):
 
     def testing(self):
         self.assertEqual(self.m.update_do({"action": "channel", "channel": "testing"}), (200, "Channel: Testing. Press Check GitHub."))
+
+
+class Rolled(Updated):
+    def setUp(self):
+        super().setUp()
+        self.fill()
+        self.installed()
+        self.jobs = []
+        self.m.job_spawn = lambda action, tool="": self.jobs.append((action, os.path.basename(tool))) or ""
+        os.remove(self.runs)
+
+    def run_version(self, number, programs="", freq=""):
+        write(os.path.join(self.folder, self.name(number)), version(number).decode())
+        self.start(number)
+        if programs:
+            self.program(programs)
+        if freq:
+            self.m.change_settings(lambda new: new["radio"].update(freq=freq))
+
+    def start(self, number):
+        self.runs = write(self.path("prog", self.name(number)), version(number).decode())
+        self.m.COMP["install_link"] = self.runs
+        self.m.VERSION = number
+        self.m.roll_start()
+
+    def program(self, text):
+        commits = {}
+        for key in self.m.HOTSPOT_KEYS:
+            write(self.m.program_path(key), "%s %s" % (key, text), 0o755)
+            commits[key] = "made-" + text
+        self.m.job_save(dict(self.m.job_load(), commits=commits, versions=dict.fromkeys(commits, "version " + text)))
+
+    def rows(self):
+        return [(row["version"], bool(row["back"]), row["installed"]) for row in self.m.lib_files()]
+
+    def back(self, number, settings="keep", works=True):
+        self.m.unit_spawn = lambda *_args: ""
+        self.assertEqual(self.do("rollback", name=self.name(number), settings=settings), (200, "Going back to version %s. This page restarts." % number))
+        self.m._pid_is_job = lambda _pid, _word=b"": True
+
+        def swap_in(path, _say):
+            self.start(re.search(r"_v(\d+_\d+_\d+)_", path)[1].replace("_", "."))
+            return "" if works or path.startswith(self.folder) and not path.endswith(self.name(number)) else "the page stopped again"
+        self.m.swap_in = swap_in
+        code = self.m.swap_job(os.path.join(self.folder, self.name(number)))
+        self.m._pid_is_job = lambda _pid, _word=b"": False
+        for thread in [thread for thread in threading.enumerate() if thread.name == "rollback"]:
+            thread.join(10)
+        self.running = self.m.job_load()["running"]
+        self.m.job_save(dict(self.m.job_load(), running=False))
+        return code, self.m.swap_now()["message"]
+
+    def state(self):
+        job = self.m.job_load()
+        return [read(self.m.program_path(key)) for key in self.m.HOTSPOT_KEYS], job["commits"], self.m.load_settings()["radio"]["freq"]
+
+    def used(self, text, freq):
+        return ["%s %s" % (key, text) for key in self.m.HOTSPOT_KEYS], dict.fromkeys(self.m.HOTSPOT_KEYS, "made-" + text), freq
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_roll_back_button(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.m.save_favs({"favs": [{"num": "91", "net": "BrandMeister", "label": "World"}]})
+        self.run_version("1.1.0", "A")
+        was = self.m.VERSION
+        self.run_version("1.2.0", "B")
+        asked = []
+        self.m.update_install = lambda name, back="": asked.append((name, back)) or (200, "Going back to version 1.1.0. This page restarts.")
+        self.m.units_state = self.real_units
+        fake_feed(self.m)
+        self.httpd = self.m.Server(("127.0.0.1", 0), self.m.Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        out = Page.browse(self, ROLL_JS, file=self.name(was), shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["rows"], ["Version 1.2.0Installed|Reinstall|false", "Version 1.1.0|Roll back|true"])
+        for title, text, buttons in out["asks"]:
+            self.assertEqual((title, buttons), ("Roll back to version 1.1.0?", ["Cancel", "Settings from then", "Keep my settings"]))
+            self.assertRegex(text, r"or go back to the settings from \w+ \d+, .+, when you last used that version\.$")
+        self.assertEqual((asked, out["wide"], out["plain"]), ([(self.name(was), "keep"), (self.name(was), "then")], [True, True], True))
+
+    def test_the_last_three_stay(self):
+        self.testing()
+        for number in ("1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"):
+            self.run_version(number, "A" if number < "1.3.0" else "B")
+        self.assertEqual(self.rows(), [("1.5.0", False, True), ("1.4.0", True, False), ("1.3.0", True, False), ("1.2.0", True, False), ("1.1.0", False, False)])
+        write(os.path.join(self.folder, self.name("1.4.5")), version("1.4.5").decode())
+        self.offer("1.6.0")
+        self.assertEqual(self.do("update")[1].count("Deleted the old copy"), 1)
+        self.assertEqual([row[0] for row in self.rows()], ["1.6.0", "1.5.0", "1.4.0", "1.3.0", "1.2.0"])
+        kept = os.listdir(self.m.ROLL_DIR)
+        self.assertEqual(len([name for name in kept if re.fullmatch("[0-9a-f]{64}", name)]), 4)
+        self.assertEqual((os.stat(self.m.ROLL_DIR).st_mode & 0o777, os.stat(self.m.ROLL_PATH).st_mode & 0o777), (0o700, 0o600))
+        self.assertEqual({os.stat(os.path.join(self.m.ROLL_DIR, name)).st_mode & 0o777 for name in kept if name.startswith("settings")}, {0o600})
+
+    def test_a_locked_one_takes_no_place(self):
+        for number in ("1.1.0", "1.2.0"):
+            self.run_version(number, "A")
+        self.do("lock", name=self.name("1.1.0"), locked=True)
+        for number in ("1.3.0", "1.4.0", "1.5.0", "1.6.0"):
+            self.run_version(number, "A")
+        self.assertEqual([row[0] for row in self.rows() if row[1]], ["1.5.0", "1.4.0", "1.3.0", "1.1.0"])
+        os.remove(os.path.join(self.folder, self.name("1.4.0")))
+        self.run_version("1.7.0")
+        self.assertEqual([row[0] for row in self.rows() if row[1]], ["1.6.0", "1.5.0", "1.3.0", "1.1.0"])
+
+    def test_the_first_time_older_copies_stay(self):
+        self.testing()
+        for number in ("0.8.0", "0.9.0", "0.9.5", "1.0.0"):
+            write(os.path.join(self.folder, self.name(number)), version(number).decode())
+        self.run_version("1.1.0")
+        self.offer("1.2.0")
+        self.do("update")
+        self.assertEqual(self.rows(), [("1.2.0", False, False), ("1.1.0", False, True), ("1.0.0", False, False), ("0.9.5", False, False), ("0.9.0", False, False)])
+        self.assertEqual(self.m.update_do({"action": "rollback", "name": self.name("1.0.0")})[0], 409)
+        self.assertEqual(self.m.update_do({"action": "rollback", "name": "../x"})[0], 404)
+
+    def test_a_roll_back_with_the_settings_of_now(self):
+        self.run_version("1.1.0", "A", "433.500")
+        self.run_version("1.2.0", "B", "434.500")
+        self.assertEqual(self.back("1.1.0"), (0, "Version 1.1.0 is back. The hotspot restarts with the programs of that version."))
+        self.assertEqual(self.state(), self.used("A", "434.500"))
+        self.assertEqual((self.jobs, self.running), ([("update", self.name("1.1.0"))], True))
+        self.assertTrue(os.access(self.m.program_path("net"), os.X_OK))
+        self.assertEqual(self.rows(), [("1.2.0", True, False), ("1.1.0", False, True)])
+        self.assertTrue(self.m.lib_files()[0]["back"]["newer"])
+        self.assertEqual(self.back("1.2.0")[0], 0)
+        self.assertEqual(self.state(), self.used("B", "434.500"))
+
+    def test_a_roll_back_with_the_settings_from_then(self):
+        self.run_version("1.1.0", "A", "433.500")
+        self.run_version("1.2.0", "B", "434.500")
+        self.assertEqual(self.back("1.1.0", "then")[0], 0)
+        self.assertEqual(self.state(), self.used("A", "433.500"))
+        self.assertEqual(self.back("1.2.0", "then")[0], 0)
+        self.assertEqual(self.state(), self.used("B", "434.500"))
+
+    def test_a_roll_back_that_does_not_run(self):
+        self.run_version("1.1.0", "A", "433.500")
+        self.run_version("1.2.0", "B", "434.500")
+        for settings in ("keep", "then"):
+            code, said = self.back("1.1.0", settings, works=False)
+            self.assertEqual((code, said), (1, "Version 1.1.0 did not work: the page stopped again. The old version is back."))
+            self.assertEqual((self.state(), self.jobs), (self.used("B", "434.500"), []))
+            self.assertEqual(self.rows(), [("1.2.0", False, True), ("1.1.0", True, False)])
+        self.assertEqual(self.back("1.1.0")[0], 0)
+
+    def test_a_damaged_program_is_built_again(self):
+        self.run_version("1.1.0", "A")
+        self.run_version("1.2.0", "B")
+        kept = next(row for row in self.m.roll_rows() if row["version"] == "1.1.0")["programs"]
+        write(os.path.join(self.m.ROLL_DIR, kept["net"]["sha"]), "broken")
+        self.assertEqual(self.back("1.1.0")[0], 0)
+        made, commits, _freq = self.state()
+        self.assertEqual((made, commits), (["host A", "net B"], {"host": "made-A", "net": "damaged"}))
+        self.assertIn("The kept copy of DMRGateway is damaged. It is built again.", read(self.m.step_log("update")))
+        self.assertEqual(self.jobs, [("update", self.name("1.1.0"))])
+
+    def test_a_kept_list_that_is_damaged(self):
+        self.run_version("1.1.0", "A")
+        for text in ("{", "[]", '{"rows": 5, "keep": 5}', '{"rows": [5, {"name": 5}], "keep": [5]}'):
+            write(self.m.ROLL_PATH, text)
+            self.assertEqual(self.m.roll_keep(), [])
+            self.assertEqual(len(self.m.lib_files()), 1)
+        self.start("1.1.0")
+        self.assertEqual(self.m.roll_keep(), [self.name("1.1.0")])
+        os.remove(self.m.CONF_PATH)
+        self.run_version("1.2.0")
+        self.assertEqual(self.m.roll_rows()[0]["version"], "1.1.0")
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_the_sources_of_a_kept_version_stay(self):
+        m, far = self.m, self.path("far")
+        git = lambda *args: subprocess.run(["git", "-C", far, "-c", "user.name=x", "-c", "user.email=x@example.invalid", *args], check=True, capture_output=True, text=True).stdout.strip()
+        os.makedirs(far)
+        git("init", "-q")
+        git("config", "uploadpack.allowAnySHA1InWant", "true")
+        git("config", "uploadpack.allowFilter", "true")
+        commits = []
+        for number in range(3):
+            write(os.path.join(far, "Makefile"), "all:\n\t@echo %d\n" % number)
+            git("add", "-A")
+            git("commit", "-q", "--no-gpg-sign", "-m", str(number))
+            commits.append(git("rev-parse", "HEAD"))
+        if os.geteuid() == 0:
+            subprocess.run(["chown", "-R", "nobody", far], check=True)
+        m.RETRY_SEC = 0
+        prog = {"name": "One", "url": "file://" + far, "make": ()}
+        os.makedirs(m.SOURCE_DIR)
+        os.chmod(self.path(), 0o755)
+        m.change_settings(lambda new: new.update(slow="off"))
+
+        def get(commit):
+            job = m.Job("update")
+            job.build = tempfile.mkdtemp(dir=self.path())
+            if os.geteuid() == 0:
+                who = m.pwd.getpwnam("nobody")
+                for path in (job.build, m.SOURCE_DIR):
+                    os.chown(path, who.pw_uid, who.pw_gid)
+            job.start("net")
+            m.PROGRAMS = {"net": dict(prog, commit=commit)}
+            src, got = m.source_ready(job, m.PROGRAMS["net"])
+            m.sources_tidy(job)
+            job.close()
+            return got, read(os.path.join(src, "Makefile"))
+        rows = lambda *wanted: write(m.ROLL_PATH, json.dumps({"rows": [{"name": "x", "sources": [["far", commit]]} for commit in wanted]}))
+        for number, commit in enumerate(commits):
+            rows(*commits[max(0, number - 1):number])
+            self.assertEqual(get(commit), (commit, "all:\n\t@echo %d\n" % number))
+        os.rename(far, far + "-gone")
+        self.assertEqual(get(commits[1])[0], commits[1])
+        kept = subprocess.run(["git", "-c", "safe.directory=*", "--git-dir=" + os.path.join(m.SOURCE_DIR, "far"), "for-each-ref", "--format=%(refname:lstrip=2)"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(sorted(kept), sorted(["source", commits[1]]))
 
 
 ID_LIST = ("RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n"
@@ -4392,6 +4606,49 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   console.log(JSON.stringify(out));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+ROLL_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  await page.goto(input.url);
+  await page.waitForSelector("#favs .fav");
+  await page.click("#tab-system");
+  await page.click("[data-fold=uplib]");
+  const rows = () => page.$$eval("#uprows .lib", (x) => x.map((n) => [n.querySelector("b").textContent, n.querySelector(".step-actions button").textContent, /Last used/.test(n.textContent)].join("|")));
+  const said = (text) => page.waitForFunction((t) => document.querySelector("#toast").textContent.includes(t), text);
+  await page.waitForSelector("#uprows .lib");
+  out.rows = await rows();
+  out.asks = [];
+  for (const press of ["#askno", "#askyes", "#askalt"]) {
+    await page.click("[data-lib='Roll back " + input.file + "']");
+    out.asks.push([await page.textContent("#askt"), await page.textContent("#askp"), await page.$$eval("#ask button:not([hidden])", (x) => x.map((n) => n.textContent))]);
+    if (press === "#askalt") {
+      out.wide = [];
+      for (const width of [1280, 320]) {
+        await page.setViewportSize({ width, height: 640 });
+        out.wide.push(await page.evaluate(() => { const b = document.querySelector("#ask").getBoundingClientRect(); return b.left >= 8 && b.right <= innerWidth - 8 && b.top >= 0 && b.bottom <= innerHeight; }));
+        if (input.shots) await page.screenshot({ path: input.shots + "/roll_" + width + ".png" });
+      }
+    }
+    await page.click(press);
+    if (press !== "#askno") { await said("Going back to version"); await page.waitForTimeout(3500); }
+  }
+  await page.click("[data-lib='Delete " + input.file + "']");
+  out.plain = await page.isHidden("#askalt");
+  await browser.close();
+  console.log(JSON.stringify(out));
+})();
 """
 
 
@@ -9128,7 +9385,7 @@ class RealRooms(Base):
             self.assertIn("this page stopped its own key-up", said[0][1])
             self.assertRegex(told()[-1], r"^N0CALL, 3\.[56] seconds, 1(?:77|80) voice frames, 0 lost,")
             self.assertFalse([line for line in told() if ", 0 lost," not in line])
-            self.assertGreater(len(room.heard), 15)
+            self.assertGreater(len(room.heard), 15, "\n".join(self.lines[before - 5:]))
             self.assertEqual(self.row()["text"], linked)
 
     def keyed_early(self, *rooms):
