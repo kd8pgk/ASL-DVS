@@ -5,8 +5,9 @@ rules are binding. **This is a plan. No part of it has a go, and nothing in it h
 
 ## 1. The short version
 
-- **Node Scope** is a new web tool. It shows the sound at every point between the radio, Asterisk (ASL), DVSwitch and the gateway: how loud, how
-  clean, what got lost, and which box changed it.
+- **Node Scope** is a new web tool. It shows the sound live at every point between the radio, Asterisk (ASL), DVSwitch and the gateway, and logs it.
+- **The meaning comes first, the number second.** Every meter says in words what it means, whether it is good, which box caused it and what to do. A
+  number without that is not finished. Section 3 is the heart of this plan.
 - It **listens in from outside**, on the packets that the programs already send each other. No setting changes, and when it stops the audio goes on.
 - It reads the ASL and DVSwitch **settings** next to the meters, says which one causes a problem, and can change it, with Undo.
 - It has a part for the **digital voice codecs**: what each one does to the voice, and voice cleaning before the codec.
@@ -21,6 +22,7 @@ rules are binding. **This is a plan. No part of it has a go, and nothing in it h
 | Is the gateway on the same machine as the ASL node? | **No.** So each machine runs its own Node Scope (section 11) |
 | A Listen button at each point? | **Yes** (section 8) |
 | Keep the last 200 call reports? | **Yes.** Numbers only, no sound, cleared at a reboot (section 10) |
+| What it is for | "We want a live scope as well as robust logging. But it's the interpretation of the data. What each meter means." (sections 3 and 10) |
 | An Apply button for a suggested setting? | **Yes,** with a backup and Undo (section 7) |
 | The gateway in the desktop app? | **Yes** (section 12) |
 | Digital voice | "We want to be able to adjust and improve audio codecs used in digital voice" (section 9) |
@@ -28,21 +30,114 @@ rules are binding. **This is a plan. No part of it has a go, and nothing in it h
 Proposed, not confirmed: port **8994** (free; 8988 to 8995 are otherwise taken), service `nodescope`, file `nodescope_vX_Y_Z_YYYYMMDD.py`, a common tool in the
 **Node control** group. It works alone, on the ASL node and on the gateway's machine, and shows only what it finds there.
 
-## 3. The screens
+## 3. What it shows, and what it means
+
+### 3.1 The screens
 
 | Tab | What is on it |
 |---|---|
-| **Signal path** (home) | The boxes in a line, with a meter on each wire: level, peak, clipping, frames lost. A wire that is the wrong way or silent stands out. |
-| **Scope** | One point in detail: waveform, spectrum, waterfall, freeze, start at key-up, two points on top of each other, **Listen** |
-| **Frames** | Rate, lost, double, late, jitter and longest gap, as a time line |
-| **Codecs** | One row per digital mode: which codec, which program codes it, the voice before and after, and the voice cleaning switches |
-| **Calls** | The last 200 calls, one line each |
-| **Advice** | What is wrong, which setting causes it, **Apply** |
+| **Live** (home) | On top one sentence: what is happening now and whether it is good. Under it the boxes in a line with a meter on each wire, and under that the live scope of the wire you tap |
+| **Calls** | The last 200 calls. Each one starts with its verdict in words; tap it for the meters, wire by wire |
+| **Log** | What happened and when, in words, with the numbers behind it (section 10) |
+| **Codecs** | One row per digital mode: which codec, which program codes it, the voice before and after, the voice cleaning switches (section 9) |
+| **Advice** | What is wrong, which setting causes it, **Apply** (section 7) |
 | **Setup** | What was found, the link to the other machine, on and off switches, install and remove |
 
-Worked out from two points of the same call: gain, delay and frames lost across a box, a cut-off start, and the time from key-up to the first sound.
+### 3.2 How a meter reads
 
-**Every number says what it is:** *Measured* (from the sound itself), *Estimated* (from the codec's loudness value, about 1 to 3 dB off) or *Counted only* (packets, no level).
+Every meter has the same four parts, and the first two are always visible:
+
+1. **The word:** Good, Low, Too loud, Noisy, Choppy, Nothing to judge. With a color, never by color alone.
+2. **What it means here, now:** "DVSwitch makes the voice too loud: the top of the sound is cut off."
+3. **The number, with its good range drawn on the scale,** so that it can be read without knowing the unit.
+4. **Tap for more:** what this meter is, what moves it, what to do, how sure it is and what it was worked out from ("42 seconds of voice in 3 calls").
+
+**How sure:** *Measured* is from the sound itself. *Estimated* is from the loudness value inside the codec, 1 to 3 dB off. *Counted only* means packets without a level.
+
+### 3.3 What each meter means
+
+**dB here** counts down from the loudest sound the system can carry, which is 0. So -10 is louder than -20. 6 dB is twice the size on the scope; about 10 dB sounds twice as loud. The limits come from the tools that are there, so that
+all of them say the same: **G** is the gateway's call line, **N** is Node Talker's Audio check and receive health. **S** is a starting value from general experience, to be set on the owner's node.
+
+| Meter | What it tells you | Good | Not good, and what it means | From |
+|---|---|---|---|---|
+| **Voice level** | How loud people are while they talk. Pauses do not count | -24 to -14 dB | Above -13: too loud, the next box or the codec will distort. Below -30: too quiet, noise comes up with it | G, N |
+| **Peak** | The loudest single moment | -12 to -3 dB | Above -1: no room left. Far above the voice level is normal for speech | N, S |
+| **Cut off (clipping)** | How much of the voice hit the top and lost its shape. It sounds harsh, and turning it down later does not repair it | 0% | Above 1%: a gain **before** this point is too high | N |
+| **Flat tops** | The same damage, but under the top: it was cut off earlier and turned down since | 0% | The fault is in a box before this one, or at the station that talks | S |
+| **At the top** (digital) | The codec cannot go louder. The digital form of cut off | under 5% | Above 20%: turn the voice down before the codec | G, S |
+| **Background** | What is left in the pauses: hiss, hum, a fan, a car | below -60 dB | Look at the next meter, not at this one alone | G |
+| **Voice above background** | How far the voice stands out. The best single figure for clean sound | 25 dB or more | Under 15: noisy. Codecs turn that noise into warble and robot sound | N, S |
+| **Low hum** | Sound under 300 Hz against the rest: mains hum, a tone squelch | under -25 dB | Above: the tone filter is off, or a bad ground | N |
+| **Bass, treble** | The color of the voice against an average voice, which is 0 | within 6 dB | Little treble: dull (de-emphasis twice, or missing pre-emphasis). Much treble: thin and sharp. A **change** across one box matters more than the value | G, S |
+| **Stations apart** | The difference between the loudest and the quietest station | under 8 dB | Above 10: you reach for the volume knob. Automatic level is the cure, not a gain | N |
+| **Lost** | Pieces of sound that were sent and never came | 0; under 1% is not heard | 1 to 5%: clicks and short holes. Above 5%: words are missing | S |
+| **Longest gap** | The longest hole while someone talks | under 60 ms | 60 to 150 ms: a click. Above 150 ms: a syllable is gone | N, G |
+| **Jitter** | How unevenly the pieces arrive. It is not heard by itself: the buffer hides it until it runs empty | under 60 ms | Above: gaps follow. The line or the Wi-Fi, not the audio settings | N |
+| **Delay across a box** | How long this box holds the sound | the same each call | Growing during a call: a buffer that fills up | S |
+| **Key-up to sound** | From the first keyed piece to the first voice | under 0.5 s | Longer: the first word is cut off | S |
+| **Wrong bits** (digital) | Bits the radio path spoiled. Most are repaired | under 1% | 1 to 3%: some bubbling. Above 5%: it breaks up. The radio path, never a gain | S |
+| **Damaged pieces** (digital) | Pieces that could not be repaired. The piece before is played again | under 1% | A robot sound for a moment, then a hole | S |
+| **Loudness jumps** (gateway) | How much the conversion makes the loudness hop | under 1 dB | Above 2: a warble | G |
+| **Buzz** (gateway) | How much of the voice is tone and not breath, before and after the conversion | nearly the same | Much more after it: robotic. The codec or the coder, not your microphone | G |
+| **Gain across a box** | What this box did to the level | what its setting says | A difference: another setting, an automatic level, or an old program that has not read the file | |
+
+### 3.4 Reading them together
+
+One meter shows what is wrong. **The first wire where it goes wrong shows who did it.** Node Scope follows the call from the station to the end, and only the first wire with a new fault gets the blame. The same fault further on is
+shown in grey as "comes from before", so one wrong gain does not light up the whole page.
+
+| What the meters show together | What it means | Where to go |
+|---|---|---|
+| Good before a box, cut off after it | The gain of that box is too high | Its gain, from the table in section 7 |
+| Flat tops already on the first wire | The station that talks is distorted. Nothing here can repair it | Nothing to set. Tell them |
+| Quiet everywhere, from the first wire on | A quiet station | Automatic level. **Not** a gain: that makes everybody else too loud |
+| One mode quiet, the others good | The gain of that mode | Its level in the voice cleaning, or its slider on the gateway |
+| Every station a different loudness | People, not settings | Automatic level |
+| Good level, but the background is close behind | Noise at the station, or an open squelch | Quieter pauses. A higher gain makes it worse |
+| Good level, no loss, a lot more buzz after the conversion | The codec has trouble with this voice | Section 9: cleaner sound in, or another coder |
+| Loss and jitter on a link, the wires inside good | The internet line or Wi-Fi | The jitter buffer. No audio setting helps |
+| Loss that starts at a wire inside the machine | The machine is too busy or short of power | Processor, heat, power supply |
+| Wrong bits high, nothing lost | A weak radio path | Antenna, distance, frequency offset |
+| Keyed, but no sound | Wrong ports, or a muted side | The port pair in section 7 |
+| Good on every wire, and still bad at the ear | The last piece: the radio, its speaker, the person's hearing | The sound card settings, or the listener's radio |
+
+**It must also say when it cannot tell.** Under 5 seconds of voice: "Too little voice to judge." A suggestion needs three calls that agree. At most two suggestions at a time, in this order: no sound, lost, cut off, level, noise. One
+change is made and measured before the next is offered. Node Talker's Audio check works this way already (`chkSuggest`).
+
+**Tried here:** `bench/reading.py` sends one made-up voice down a path of boxes, breaks it in 12 ways (a gain too high, too low, loss, noise, a wrong port, a voice that was cut off before it came in, two faults at once, and so on) and names the right
+cause and the right box each time, or says that there is too little to judge. That proves the way of reasoning, not the limits. Those need real calls.
+
+| What was wrong | What it said |
+|---|---|
+| `usrpGain` at 4 | DVSwitch makes the voice too loud: the top of the sound is cut off. |
+| The same, turned down again in the next box | The same sentence: the damage stays, and so does the blame |
+| 5% lost on the link, and DVSwitch too quiet | The link loses pieces of the sound. DVSwitch makes the voice too quiet. |
+| Two seconds of voice | Too little voice to judge |
+
+### 3.5 The live scope
+
+- **All wires at once, on one time line.** The same word can be followed from box to box, so a delay, a hole or a flat top shows where it begins.
+- **For the wire you tap:** the waveform, the spectrum and the waterfall (time to the right, low sounds at the bottom, bright is loud). Two wires can lie on top of each other, lined up by the delay between them.
+- **Marks with words on the picture:** key-up, end, cut off, a hole, a lost piece. Tap a mark for what it means.
+- **Freeze** and go back 60 seconds. Start at key-up. **Save the picture**, with the words and the numbers on it.
+- **Listen** on the wires with clear sound (section 8).
+- **Digital wires** have no waveform, because there is no sound on them. They show the loudness in steps of 20 ms, the damaged pieces and the lost ones, and say so.
+- The sound for the picture is held in the browser only, for those 60 seconds. The Pi keeps numbers.
+- Everything live stops when no page is open. The log goes on.
+
+**What the picture means** is a drawer next to it:
+
+| You see | It is |
+|---|---|
+| Stripes on top of each other that move together | A voice |
+| Even grey over the whole height | Hiss: an open squelch or a weak signal |
+| A thin steady line at 60 or 120 Hz | Mains hum |
+| A thin steady line between 67 and 254 Hz | A tone squelch that was not filtered out |
+| Tops of the wave cut straight | Clipping |
+| Short black columns | Lost pieces |
+| Nothing above about 3400 Hz | Normal: all these links stop there |
+| Blocks that hold still for a moment, then jump | A codec that repeats a piece because one was damaged |
 
 ## 4. Where the sound passes
 
@@ -247,11 +342,31 @@ tone, score and processor load. The user then hears both and picks one with Appl
 No change to a coder without a number before and after. The programs come from `docs/handoff/dmr_1701_gateway/bench/build.py`. **The scoring is not in the repository** and has to be written again: a score for how well speech is
 understood, 0 to 1, over several voices and languages, clean, loud, quiet and noisy. It runs on a test computer, so it may use numpy. Speech whose use is allowed goes into the bench, never the owner's own calls.
 
-## 10. Call reports
+## 10. The log
 
-- One line per call: time, mode, room, call sign, length, level, peak, clipping or share at the top, lost, longest gap, bit errors, delay, coder. Numbers and call signs only.
-- The last 200, in `/run/asl_dvs/nodescope/`, so nothing is written to the SD card and a reboot clears them.
-- They can be copied as text, as the gateway's logs can.
+It has to answer "what happened last night at nine, and why", days later, without anybody having watched.
+
+| Part | What | How much |
+|---|---|---|
+| **Calls** | One entry per call: time, mode, room, call sign, length, **the verdict in words**, the meters for each wire, the coder, and the gains that were in use | The last 200, about 140 KB |
+| **Events** | A fault begins, a fault ends, a program starts or stops, a setting changes, Apply and Undo, the machine gets hot or short of power. With the numbers from 10 seconds before to 10 seconds after | The last 2000, under 1 MB |
+| **Minutes** | One row per wire and minute with sound: voice level, peak, cut off, background, lost, jitter. For trends: "DVSwitch got 4 dB louder on Tuesday" | At most 3.5 MB a day |
+
+**What makes it robust**
+
+- **It never hides its own holes.** When Node Scope was not running, was too slow, or the kernel dropped packets (`PACKET_STATISTICS`), an entry says from when to when it was blind. No entry never means "all was well".
+- Each line is complete by itself. A damaged line is skipped and counted, the rest is still read.
+- A clock that jumps is written down. Lengths come from the monotonic clock.
+- A fault that repeats becomes one entry with a count. Sizes are fixed, and the oldest goes first.
+- **The numbers are kept with the words, and the version of the limits too.** When a limit changes, old calls can be read again with the new one, and the log can say "this was judged by the old limit".
+- **Before and after:** since each call knows its gains, the log can say "since `usrpGain` went from 2 to 1: cut off from 4% to 0%, 31 calls".
+- No sound, no passwords. Call signs and rooms stay on the machine.
+
+**Getting it out:** **Copy report** gives plain text, the meaning first and the numbers under it, for a person or an AI agent. **Download** gives every row as one JSON object per line. While Install Monitor's Suite Log collects, the events go there too
+(`suitelog_append`, as Node Talker does). On the gateway's machine the gateway's own call lines are read in and get the same words.
+
+**One decision is open.** The owner said that the call reports are cleared at a reboot. A fault that ends in a reboot or a power cut then takes its own evidence with it. Proposed: keep it in memory as decided, and add a switch **Keep the log over a restart**, which
+saves the packed log once an hour and at a clean stop, 30 days and 20 MB at most, on a USB drive when there is one. That is 24 small writes a day on the SD card.
 
 ## 11. Two machines
 
@@ -280,13 +395,15 @@ Also try its saving and loading of files inside the app. The AppImage and the Wi
 | Phase | What | Changes sound? |
 |---|---|---|
 | **A** | The gateway in the desktop app | No |
-| **1** | The listener, private nodes, Signal path, Scope, Listen, settings next to the meters | No |
-| **2** | The digital side: DVSwitch and gateway packets, Codecs tab as a display | No |
-| **3** | Call reports, Advice, then Apply with Undo | Only by Apply |
+| **1** | The listener and the private nodes: the **Live** tab with the scope, every meter with its meaning, the reading of section 3.4, Listen, and the **log** (calls and events) | No |
+| **2** | The digital side: DVSwitch and gateway packets with their meters, Codecs tab as a display | No |
+| **3** | The settings next to the meters, Advice, Apply with Undo, minutes and trends | Only by Apply |
 | **4** | Voice cleaning on the node, the codec bench, Compare | Yes, when turned on |
 | **5** | AllStar links, EchoLink, phone | No |
 | **6** | One page for two machines, Install Monitor, the installer and uninstaller, the desktop page | No |
 | **G** | The gateway's own voice work (9.4), any time | Yes |
+
+The meaning is in phase 1 and in every phase after it. **No meter is released without its line in table 3.3 and a test that breaks the sound and expects the right words.**
 
 A, 1 and G can start independently. 2 needs the capture from the node for the DVSwitch half. 4 should come after 3, so that a wrong level is put right before it is cleaned.
 
@@ -300,10 +417,10 @@ Start from `lastheard_v*.py`, the closest tool in form.
 - **CI:** `SERVERS` in `ci/test_servers.py`, `EXPECT` in `ci/test_security.py`, `TOOLS` in `ci/test_install.py`, all three in the first pull request. `SHARED_LOOK_TOOLS` in `ci/check_repo.py`. A `ci/test_nodescope.py` in `.github/workflows/checks.yml`.
 - **Install Monitor (phase 6):** `COMPONENTS`, `INSTALLABLE_CATEGORIES`, `GH_CATEGORIES`, `_LIBRARY_GROUPS`, `FU_ORDER`, `ALLOWED_EXT`, `HOME_SCAN_PATTERN_MAP`, `SL_UNITS` and the upload list.
 - **From `CLAUDE.md`:** no comments in scripts, a changelog, the README list, login focus, **Reset** on the install card, popups that stay on screen, Readex Pro and the shared look.
-- **Tests worth having:** known frames in and known numbers out (as `bench/selftest.py`), the whole page with a fake node, Apply and Undo on copies of the preset files, the voice service killed in the middle of a call, and no page open means no live metering.
+- **Tests worth having:** known frames in and known numbers out (as `bench/selftest.py`), a broken path in and the right words out (as `bench/reading.py`), a log that is cut in the middle of a line, the whole page with a fake node, Apply and Undo on copies of the preset files, the voice service killed in the middle of a call, and no page open means no live metering.
 
 **In `bench/`:** `sudo python3 selftest.py` checks the meters (needs `g++`). `sudo python3 capture.py 20` prints what passes on a node for 20 seconds; it only listens and saves nothing.
-`insert.py` runs only in a closed-off network: `sudo unshare -n sh -c 'ip link set lo up; python3 insert.py'`.
+`python3 reading.py` tries the reasoning of section 3.4 and needs nothing. `insert.py` runs only in a closed-off network: `sudo unshare -n sh -c 'ip link set lo up; python3 insert.py'`.
 
 ## 15. Needed from the owner's machines
 
@@ -314,6 +431,7 @@ Start from `lastheard_v*.py`, the closest tool in form.
 | `/tmp/ABInfo_*.json` | Does it show the gains in use? |
 | `/opt/MMDVM_Bridge/dvswitch.sh help` | Can it change gains without a restart? |
 | Whether `var.txt` puts gains back | Decides how Apply works |
+| 10 to 20 ordinary calls through `capture.py`, and your own word for each: good, too loud, choppy, noisy | Sets the limits marked **S** in 3.3 by what people hear |
 | Is `md380-emu` there, is there an AMBE stick, is `nft` there | Sections 9.2 and 9.3 |
 | Byte 54 of a DMR packet from the DM-1701 | Is the signal value ever more than 0? |
 
