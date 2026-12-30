@@ -1,6 +1,20 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_35_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_36_0_20261230.py`. Newest entries first.
+
+## 0.36.0 (2026-12-30)
+**Press Update on the Install card once** (Edit tab). Until then the new sliders and the M17 change do nothing.
+- **YSF has a "Your voice" slider too,** on the DMR2YSF card of the Edit tab: As it comes, +3, +6 or +9 dB, as NXDN, P25, D-Star and M17 have. At
+  "As it comes" the voice still goes over unchanged. On the test bench +9 dB made a voice that came in at -18 dB arrive in the room at -10 dB. The YSF log tells the
+  level in the room and gives the same hints as the other modes. After the slider is moved, your next call joins the same room again by itself.
+- **Every DMR network has a "Your voice" slider,** on its card of the Edit tab: As it comes, +3, +6 or +9 dB, for BrandMeister, TGIF and any
+  other network. It raises only the loudness value inside each piece of your voice, so nothing is decoded and the sound stays the same. The voice you
+  hear is not changed. Two networks on one server share the slider. Moving it signs in to the networks again, which takes a few seconds.
+- **Your voice keeps more of its treble in the M17 rooms.** The M17 voice decoder makes everything below 1000 Hz louder, so your voice sounded dull in the
+  rooms. The gateway now sends that part a little softer and the rest up to 5 dB louder. A loud voice gets less of it, so that it does not
+  lose loudness. The voice you hear from other M17 stations stays the same.
+- **The Network card of the System tab shows the digital voice modes** that are switched on: YSF, NXDN, P25, D-Star and M17, each with the room it is in.
+- **The Voice test card has a Copy the results button.** It shows when a test is done, next to **Test the voice**.
 
 ## 0.35.0 (2026-12-30)
 **Press Update on the Install card once** (Edit tab). Until then room changes can still be missed, and the log has no voice line.

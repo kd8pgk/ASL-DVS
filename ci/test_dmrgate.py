@@ -181,8 +181,8 @@ class Settings(Base):
         self.assertEqual(s["radio"], {"freq": "433.550", "cc": 3, "power": 2, "call": "N0CALL", "id": "1234567", "suffix": "07",
                                       "nxid": "", "nxend": "", "m17end": "", "cwid": 15, "limit": 120})
         self.assertEqual(s["nets"], [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "url": "",
-                                      "prefix": 0, "on": True, "node": ""},
-                                     {"name": "TGIF", "address": "tgif.network:62031", "password": "", "url": "", "prefix": 5, "on": True, "node": ""}, *self.bridges(True)])
+                                      "prefix": 0, "on": True, "node": "", "level": 0},
+                                     {"name": "TGIF", "address": "tgif.network:62031", "password": "", "url": "", "prefix": 5, "on": True, "node": "", "level": 0}, *self.bridges(True)])
         self.assertEqual(self.m.settings_missing(s), [])
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONF_PATH).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONFIG_DIR).st_mode), 0o700)
@@ -229,7 +229,7 @@ class Settings(Base):
         self.assertEqual([(row["name"], row["rooms"] and row["rooms"]["mode"], row["ready"], row["on"], row["has_password"]) for row in rows[1:]],
                          [("TGIF", None, True, True, False), ("DMR2YSF", "YSF", False, True, True), ("DMR2NXDN", "NXDN", False, False, True), ("DMR2P25", "P25", False, False, True), ("DMR2DSTAR", "D-Star", False, False, True), ("DMR2M17", "M17", False, False, True)])
         self.assertEqual(rows[:1], [{"name": "BrandMeister", "address": "3104.master.brandmeister.network:62031", "url": "",
-                                                           "has_password": True, "password": WORD, "prefix": 0, "on": True, "node": False, "rooms": None, "ready": True}])
+                                                           "has_password": True, "password": WORD, "prefix": 0, "on": True, "node": False, "level": 0, "rooms": None, "ready": True}])
 
     def test_empty_password_keeps_the_saved_one_and_forget_drops_it(self):
         self.fill()
@@ -1633,8 +1633,8 @@ class Units(Base):
             self.assertEqual(m.echo_view()["text"], "The call could not be kept: no")
         self.assertEqual(stat.S_IMODE(os.stat(m.ECHO_PATH).st_mode), 0o600)
         rows = m.log_view("echo").splitlines()
-        self.assertEqual(rows[1], "Echo call, YSF, GB-Echo")
-        data = m.zlib.decompress(m.base64.b64decode("".join(rows[2:])))
+        self.assertEqual(rows[1:3], ["Echo call, YSF, GB-Echo", "YSF sliders: your voice as it comes"])
+        data = m.zlib.decompress(m.base64.b64decode("".join(rows[3:])))
         self.assertEqual([data[0], data[5:9], data[60], data[65:69]], [0, b"DMRD", 2, b"YSFD"])
         self.assertEqual([kind for _text, kind in told], ["info", "info", "info", "err"])
 
@@ -2233,7 +2233,7 @@ if [ -e "$DG_TMP/wait-$name" ]; then sleep 2.5; fi
 if [ -e "$DG_TMP/fail-$name" ]; then echo "error: no"; exit 2; fi
 if [ -e "$DG_TMP/oom-$name" ]; then echo "c++: fatal error: Killed signal terminated program cc1plus"; exit 2; fi
 if [ -e "$DG_TMP/slow-$name" ]; then sleep 60; fi
-[ -e DMRNetwork.cpp ] && cat DMRNetwork.h DMRNetwork.cpp DMRGateway.cpp >> "$DG_TMP/made" 2> /dev/null
+[ -e DMRNetwork.cpp ] && cat DMRNetwork.h DMRNetwork.cpp Conf.h Conf.cpp DMRGateway.cpp >> "$DG_TMP/made" 2> /dev/null
 printf '#!/bin/sh\\necho "%s version 1"\\n' "$name" > "$made"
 chmod +x "$made"
 echo "$name $all" >> "$DG_TMP/made"
@@ -2501,7 +2501,7 @@ class Install(Base):
                 self.assertIn(new, made)
                 if old not in new:
                     self.assertNotIn(old, made)
-        self.assertIn("Changed DMRNetwork.h, DMRNetwork.cpp and DMRGateway.cpp: ", self.out("net"))
+        self.assertIn("Changed VoiceLevel.h, DMRNetwork.h, DMRNetwork.cpp, Conf.h, Conf.cpp and DMRGateway.cpp: ", self.out("net"))
 
     def test_other_source_is_built_as_it_is(self):
         self.m.PROGRAMS["net"]["edits"] = (("DMRNetwork.h", (("// one", "// two"),)), ("DMRNetwork.cpp", (("// one", "// two"), ("not there", "x"))))
@@ -4254,19 +4254,22 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const show = page.locator("#vtcard [data-fold]");
   out.shut = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded")];
   await show.click();
-  out.open = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded"), await rows()];
+  out.open = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded"), await rows(), await page.isVisible("#vtcopy")];
   await page.click("#vtest");
   await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dd")].some((n) => n.textContent === "Testing"));
   out.busy = [await page.isDisabled("#vtest"), await page.textContent("#toast")];
   await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dt")].some((n) => n.textContent === "Tested"));
   out.done = [await page.isDisabled("#vtest"), (await rows()).slice(0, 5)];
   out.bare = await page.isVisible("#logecho");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
+  await page.click("#vtcopy");
+  await page.waitForFunction(() => document.querySelector("#vtcopy").textContent === "Copied!");
+  out.results = await page.evaluate(() => window.copied);
   await page.click("#ekeep");
   await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dt")].some((n) => n.textContent === "Echo call"));
   out.waits = [(await rows()).pop(), await page.textContent("#toast"), await page.isVisible("#logecho")];
   await page.waitForSelector("#logecho:visible");
   out.kept = [(await rows()).pop(), await page.isDisabled("#ekeep")];
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text; } } }));
   await page.click("#logecho");
   await page.waitForFunction(() => document.querySelector("#logecho").textContent === "Copied!");
   out.copied = await page.evaluate(() => window.copied);
@@ -4307,10 +4310,13 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   out.modes = await copied("#logmodes");
   out.all = await copied("#logall");
   await page.waitForFunction(() => !document.getElementById("logmodes").textContent.includes("Copied"));
+  await page.waitForFunction(() => document.getElementById("netfacts").textContent.includes("M17"));
+  out.net = await page.$$eval("#netfacts dt", (x) => x.map((n) => [n.textContent, n.nextElementSibling.textContent]));
   for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
     await page.setViewportSize({ width, height });
     out.wide.push([width, await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), await page.$$eval("#logcopy, #logmodes, #logall", (x) => x.filter((n) => { const r = n.getBoundingClientRect(); return r.left < 8 || r.right > innerWidth - 8; }).length)]);
     if (input.shots) await page.locator("section:has(> .body > #logtext)").screenshot({ path: input.shots + "/modes" + width + ".png" });
+    if (input.shots) await page.locator("section:has(> #netfacts)").screenshot({ path: input.shots + "/net" + width + ".png" });
   }
   await browser.close();
   console.log(JSON.stringify(out));
@@ -4386,6 +4392,43 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   console.log(JSON.stringify(out));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+NET_VOICE_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  await page.goto(input.url);
+  await page.waitForSelector("#favs .fav");
+  await page.click("#tab-edit");
+  await page.click("[data-fold=eds-TGS-TGIF]");
+  const box = page.locator("#eds-TGS-TGIF .pick.four"), now = () => box.locator("[aria-pressed=true]").textContent();
+  out.label = await box.evaluate((x) => document.getElementById(x.getAttribute("aria-labelledby")).textContent);
+  out.level = [await box.locator("button").allTextContents(), await now()];
+  await box.getByRole("button", { name: "+6 dB" }).click();
+  await page.waitForFunction(() => document.body.innerText.includes("Your voice goes to TGIF 6 dB louder."));
+  out.level.push(await now(), await page.evaluate(() => document.activeElement.textContent));
+  out.wide = [];
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    out.wide.push(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth));
+    if (input.shots) await page.locator("#eds-TGS-TGIF").screenshot({ path: input.shots + "/net_voice_" + width + ".png" });
+  }
+  await page.reload();
+  await page.waitForSelector("#favs .fav");
+  out.level.push(await now());
+  await browser.close();
+  console.log(JSON.stringify(out));
+})();
 """
 
 
@@ -5310,13 +5353,15 @@ class Ysf(Rooms):
         view = self.m.system_view()
         self.assertEqual([row["name"] for row in view["services"]], ["mmdvmhost", "dmrgateway", "dmrgate-ysf", "dmrgate-dmr2ysf", "dmrgate"])
         self.assertEqual([row["name"] for row in view["net"]["reach"]], ["BrandMeister", "TGIF"])
+        self.assertEqual(view["net"]["modes"], [{"name": "DMR2YSF", "mode": "YSF"}])
         self.assertEqual(list(self.m.heard_settings(self.m.settings_now(), True)["networks"]), ["BrandMeister", "TGIF"])
         self.m.journal_rows = lambda units, args: [(units[0], time.time(), "M: 2026-12-28 12:00:00.000 %s, a password is not-needed" % " ".join(units), "")]
         self.assertIn("dmrgate-ysf.service dmrgate-dmr2ysf.service, a password is not-needed", self.m.log_view("ysf"))
         self.assertIn("== YSF log ==", self.m.log_view("all"))
-        head = r"^DMR_1701_Gateway %s, \d{4}-\d\d-\d\d [0-9:]{8}, system up \d+ minutes\n" % re.escape(self.m.VERSION)
+        head = r"^DMR_1701_Gateway %s, \d{4}-\d\d-\d\d [0-9:]{8}, system up \d+ minutes\nYSF sliders: your voice as it comes\n" % re.escape(self.m.VERSION)
         self.assertRegex(self.m.log_view("modes"), head + r"\n== YSF log ==\n[0-9:]{8}  dmrgate-ysf\.service dmrgate-dmr2ysf\.service, a password is not-needed$")
         self.switch(False)
+        self.assertEqual(self.m.system_view()["net"]["modes"], [])
         self.assertNotIn("== YSF log ==", self.m.log_view("all"))
         self.assertEqual(self.m.log_view("modes"), "No mode is on. Switch one on on the Edit tab.")
 
@@ -5598,7 +5643,7 @@ class Nxdn(Rooms):
         self.assertIn("\nNXDN sliders: your voice as it comes\n", self.m.log_view("all"))
         self.m.bridge_level(self.m.NXDN, 9)
         text = self.m.log_view("modes")
-        self.assertRegex(text, r"^DMR_1701_Gateway .* minutes\nNXDN sliders: your voice \+9 dB\n\n== YSF log ==\n.*\n\n== NXDN log ==\n.*$")
+        self.assertRegex(text, r"^DMR_1701_Gateway .* minutes\nYSF sliders: your voice as it comes\nNXDN sliders: your voice \+9 dB\n\n== YSF log ==\n.*\n\n== NXDN log ==\n.*$")
         self.assertNotIn("Radio log", text)
         self.assertIn("dmrgate-nxdn.service dmrgate-dmr2nxdn.service", self.m.log_view("nxdn"))
         self.calls.clear()
@@ -5692,7 +5737,7 @@ class P25(Rooms):
         self.assertEqual([step["key"] for step in self.m.status_view()["install"]["steps"]], ["radio", "tools", "host", "net", "p25", "p25link", "boot"])
         about = self.about("DMR2P25")
         self.assertEqual((about["mode"], about["count"], about["list"], about["own"], about["level"]), ("P25", 2, "p25rooms", None, 0))
-        self.assertEqual([self.about(name)["level"] for name in ("DMR2YSF", "DMR2NXDN")], [None, 0])
+        self.assertEqual([self.about(name)["level"] for name in ("DMR2YSF", "DMR2NXDN")], [0, 0])
 
     def test_picking_a_room_and_the_files(self):
         self.on()
@@ -5737,7 +5782,7 @@ class P25(Rooms):
         level = lambda value, name="DMR2P25": self.m.save_net({"action": "save", "was": name, "net": {"level": value}})
         self.assertEqual(level(6), (200, "Your voice goes to the P25 rooms 6 dB louder. Wait 15 seconds before you talk."))
         self.assertEqual((self.ini("DMR2P25.ini")["DMR Network"]["VoiceLevel"], self.calls), ("6", [("try-restart", "dmrgate-dmr2p25.service")]))
-        self.assertEqual((self.m.load_settings()["levels"], self.about("DMR2P25")["level"]), ({"DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0}, 6))
+        self.assertEqual((self.m.load_settings()["levels"], self.about("DMR2P25")["level"]), ({"DMR2YSF": 0, "DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0}, 6))
         self.assertEqual(level(0), (200, "Your voice goes to the P25 rooms as it comes. Wait 15 seconds before you talk."))
         self.assertNotIn("VoiceLevel", self.ini("DMR2P25.ini")["DMR Network"])
         old = self.m.old_programs
@@ -5747,14 +5792,14 @@ class P25(Rooms):
         for bad in (1, 12, True, "loud", None, -3):
             with self.assertRaises(self.m.SettingsError):
                 level(bad)
-        with self.assertRaisesRegex(self.m.SettingsError, "Turn DMR2YSF on or off"):
-            level(3, "DMR2YSF")
         self.calls.clear()
+        self.assertEqual((level(3, "DMR2YSF"), self.calls), ((200, "Your voice goes to the YSF rooms 3 dB louder."), []))
+        self.assertIn("\nVoiceLevel=3\n", self.m.ini_text("DMR2YSF.ini", self.m.load_settings(), None))
         self.assertEqual((level(9, "DMR2NXDN"), self.calls), ((200, "Your voice goes to the NXDN rooms 9 dB louder."), []))
         raw = json.loads(read(self.m.CONF_PATH))
         raw["levels"] = {"DMR2NXDN": 9, "DMR2P25": 7, "Other": 3}
         write(self.m.CONF_PATH, json.dumps(raw))
-        self.assertEqual(self.m.load_settings()["levels"], {"DMR2NXDN": 9, "DMR2P25": 0, "DMR2DSTAR": 0, "DMR2M17": 0})
+        self.assertEqual(self.m.load_settings()["levels"], {"DMR2YSF": 0, "DMR2NXDN": 9, "DMR2P25": 0, "DMR2DSTAR": 0, "DMR2M17": 0})
         self.assertIn("\nVoiceLevel=9\n", self.m.ini_text("DMR2NXDN.ini", self.m.load_settings(), None))
         self.m._systemctl = lambda *args, timeout=0: done(1, err="no such unit")
         self.assertEqual(level(3)[0], 500)
@@ -6830,7 +6875,8 @@ class Page(Web):
         self.assertEqual(out["on"], "DMR2YSF is on. The room list is on its way.")
         self.assertEqual(out["after"], [["Hide", "Turn off"], True, "5 rooms. Type a name, a number, or a country such as US.", ["BrandMeister", "TGIF", "DMR2YSF"]])
         self.assertIn("On the handheld it is 7000052, and 7000000 leaves the room.", out["hint"])
-        self.assertEqual((out["nx"], out["level"]), ([False, False], []))
+        self.assertEqual(out["nx"], [False, False])
+        self.assertEqual(out["level"], [["As it comes", "+3 dB", "+6 dB", "+9 dB"], "As it comes", "Your voice goes to the YSF rooms 6 dB louder. Wait 15 seconds before you talk.", "+6 dB", "+6 dB"])
         self.assertIn("YSF rooms5", out["rooms"])
         self.assertEqual(out["found"], ["00074ES-PARROT-QB, Parrot", "99999DE-Parrot"])
         self.assertEqual(out["added"], ["ES-PARROT-QB is in the list. Press Save to keep it.", "DMR2YSF", "ES-PARROT-QB", "74", "PARROT"])
@@ -6961,7 +7007,7 @@ class Page(Web):
         self.assertEqual((out["tuned"], out["refused"]), ("Keyed up on Room 22022.", "Room 55 is not in the room list."))
         self.assertEqual((out["logs"], out["steps"][-3:]), (["Radio", "Networks", "P25", "This page"], ["5Build P25Gateway", "6Build DMR2P25", "7Start at boot"]))
         self.assertEqual(out["level"], [["As it comes", "+3 dB", "+6 dB", "+9 dB"], "As it comes", "Your voice goes to the P25 rooms 6 dB louder. Wait 15 seconds before you talk.", "+6 dB", "+6 dB"])
-        self.assertEqual(self.m.load_settings()["levels"], {"DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0})
+        self.assertEqual(self.m.load_settings()["levels"], {"DMR2YSF": 0, "DMR2NXDN": 0, "DMR2P25": 6, "DMR2DSTAR": 0, "DMR2M17": 0})
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_phone_app(self):
@@ -7020,10 +7066,12 @@ class Page(Web):
         self.m.journal_rows = lambda units, args: [("", 1.0, "said by " + mode.get(units, "a DMR program"), "")]
         out = self.browse(MODES_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual((out["errors"], out["label"]), ([], "Copy all modes"))
+        self.assertEqual([row[0] for row in out["net"]][-5:], ["YSF", "NXDN", "P25", "D-Star", "M17"])
+        self.assertEqual([row[1] for row in out["net"]][-5:], [net["text"] for name in [bridge.name for bridge in self.m.BRIDGES] for net in self.m.status_view()["nets"] if net["name"] == name])
         name = "DMR_1701_Gateway " + self.m.VERSION
         self.assertRegex(out["one"], "^%s, P25 log\nP25 sliders: your voice \\+9 dB\n[0-9:]{8}  said by P25$" % re.escape(name))
-        self.assertRegex(out["plain"], "^%s, YSF log\n[0-9:]{8}  said by YSF$" % re.escape(name))
-        sliders = ("\nNXDN sliders: your voice as it comes\nP25 sliders: your voice +9 dB\nD-Star sliders: your voice as it comes, bass you hear +6 dB, treble you hear 0 dB, bass you send 0 dB, treble you send 0 dB\n"
+        self.assertRegex(out["plain"], "^%s, YSF log\nYSF sliders: your voice as it comes\n[0-9:]{8}  said by YSF$" % re.escape(name))
+        sliders = ("\nYSF sliders: your voice as it comes\nNXDN sliders: your voice as it comes\nP25 sliders: your voice +9 dB\nD-Star sliders: your voice as it comes, bass you hear +6 dB, treble you hear 0 dB, bass you send 0 dB, treble you send 0 dB\n"
                    "M17 sliders: your voice as it comes\n")
         self.assertEqual(re.findall(r"== (.*) log ==\n[0-9:]{8}  said by (.*)", out["modes"]), [(bridge.mode, bridge.mode) for bridge in self.m.BRIDGES])
         self.assertTrue(out["modes"].startswith(name))
@@ -7054,7 +7102,8 @@ class Page(Web):
         out = self.browse(VOICE_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["shut"], [False, "Show", "false"])
-        self.assertEqual(out["open"], [True, "Hide", "true", []])
+        self.assertEqual(out["open"], [True, "Hide", "true", [], False])
+        self.assertRegex(out["results"], "^DMR_1701_Gateway %s, Voice test\n%s\nTested: [^\n]+$" % (re.escape(self.m.VERSION), "\n".join(re.escape("%s: %s" % (name, text)) for name, (_tone, text) in rows.items())))
         self.assertEqual(out["busy"], [True, "Testing the voice of each network. Nothing is sent."])
         self.assertEqual(out["done"], [False, [[name, text, tone] for name, (tone, text) in rows.items()]])
         self.assertEqual(out["wide"], [[width, 0, 0] for width in (320, 390, 768, 1280)])
@@ -7353,6 +7402,47 @@ class Page(Web):
         self.assertEqual(out["full"][1], "The battery is as it was when the hotspot started. To see it now, look on the radio.")
         self.assertIn("\nBattery: Low, 18%", out["copied"])
         self.assertEqual(out["wide"], {"1280": 0, "390": 0, "320": 0})
+
+    def test_a_louder_voice_on_a_network(self):
+        self.installed()
+        self.two()
+        self.current()
+        self.net("TGIF 2", was="", address="tgif.network:62031", password="key-of-tgif")
+        self.m.hotspot_apply(self.m.default_settings(), whole=True)
+        self.calls.clear()
+        level = lambda name, value: self.m.save_net({"action": "save", "was": name, "net": {"level": value}})
+        levels = lambda: {net["name"]: net["level"] for net in self.m.load_settings()["nets"] if not self.m.bridge_of(net)}
+        text = lambda: read(self.m.CONFIG_DIR, "DMRGateway.ini")
+        self.assertNotIn("VoiceLevel", text())
+        self.assertEqual(level("TGIF 2", 6), (200, "Your voice goes to TGIF 2 6 dB louder."))
+        self.assertEqual((levels(), text().count("\nVoiceLevel=6\n")), ({"BrandMeister": 0, "TGIF": 6, "TGIF 2": 6}, 1))
+        self.assertIn(("restart", "dmrgateway.service"), self.calls)
+        self.net("TGIF 3", was="TGIF 2", address="tgif.network:62031", password="")
+        self.net("TGIF 4", was="", address="tgif.network:62031", password="key-of-tgif")
+        self.assertEqual(levels(), {"BrandMeister": 0, "TGIF": 6, "TGIF 3": 6, "TGIF 4": 6})
+        for bad in (1, 12, "x", None, True):
+            with self.assertRaises(self.m.SettingsError):
+                level("BrandMeister", bad)
+        with self.assertRaises(self.m.SettingsError):
+            level("Gone", 3)
+        self.assertEqual(level("TGIF", 0), (200, "Your voice goes to TGIF as it comes."))
+        self.assertNotIn("VoiceLevel", text())
+        self.m.job_save(dict(self.m._job_blank(), commits={"net": "old"}))
+        self.assertEqual(level("BrandMeister", 9), (200, "Saved. It works once DMRGateway is built again: press Update on the Install card, on the Edit tab."))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_voice_slider_of_a_network(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.current()
+        self.m.save_favs({"favs": [{"num": "91", "net": "BrandMeister", "label": "World"}]})
+        out = self.browse(NET_VOICE_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["label"], "Your voice on TGIF")
+        self.assertEqual(out["level"], [["As it comes", "+3 dB", "+6 dB", "+9 dB"], "As it comes", "+6 dB", "+6 dB", "+6 dB"])
+        self.assertEqual(out["wide"], [0, 0])
+        self.assertEqual([net["level"] for net in self.m.load_settings()["nets"][:2]], [0, 6])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_an_import_makes_one_card_of_two(self):
@@ -8116,7 +8206,7 @@ class RealGateway(Base):
         self.addCleanup(setattr, master, "on", False)
         return master
 
-    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin="", typed=None, more=()):
+    def gateway(self, word, host_port=0, pick=None, dialed="", lost=False, twin="", typed=None, more=(), level=0):
         self.two()
         self.current()
         self.master, self.second = self.server(word), self.server("key-of-tgif")
@@ -8132,6 +8222,7 @@ class RealGateway(Base):
         s = self.m.settings_now()
         for net, master in zip(s["nets"], (self.master, self.second)):
             net["address"] = "localhost:%d" % master.port
+        s["nets"][0]["level"] = level
         if twin:
             s["nets"].append(dict(s["nets"][1], name=twin))
         s["nets"][2:2] = [dict(s["nets"][1], name="Net %d" % prefix, address="localhost:%d" % master.port, prefix=prefix) for prefix, master in more]
@@ -8163,10 +8254,11 @@ class RealGateway(Base):
         self.lines = []
 
     def until(self, what, limit=15):
-        end = time.time() + limit
-        while time.time() < end and not what():
+        end, done = time.time() + limit, what()
+        while time.time() < end and not done:
             time.sleep(0.05)
-        self.assertTrue(what(), "\n".join(self.lines[-25:]))
+            done = what()
+        self.assertTrue(done, "\n".join(self.lines[-25:]))
 
     def wait_net(self, state):
         end = time.time() + 30
@@ -8291,6 +8383,62 @@ class RealGateway(Base):
         self.assertEqual(self.arrives(host, dmrd(3112345, 91), self.master), (3112345, 91, False))
         host.sendto(dmrd(1234567, 9), gate)
         self.assertEqual(self.heard(self.second), 9050)
+
+    def test_a_louder_voice_on_one_network(self):
+        if not self.changed():
+            self.skipTest("this DMRGateway was built without the tool's changes")
+        order = [n * 4 % 71 for n in range(71)] + [71]
+
+        def pieces(voice):
+            bits = "".join(format(byte, "08b") for byte in voice)
+            for start in (0, 72, 144):
+                yield "".join(bits[at if at < 108 else at + 48] for at in (start + n for n in order))
+
+        def golay(word):
+            code = word << 11
+            for n in range(22, 10, -1):
+                if code >> n & 1:
+                    code ^= 0xC75 << n - 11
+            code |= word << 11
+            return code << 1 | bin(code).count("1") & 1
+
+        def read(piece):
+            first, noise, mask = int(piece[:12], 2), int(piece[:12], 2) << 4, 0
+            self.assertEqual(int(piece[:24], 2), golay(first))
+            for _n in range(23):
+                noise = noise * 173 + 13849 & 0xFFFF
+                mask = mask << 1 | noise >> 15
+            second = format(int(piece[24:47], 2) ^ mask, "023b") + piece[47:]
+            return first >> 8, second[:35] + second[36:], (first & 15) << 1 | int(piece[59])
+
+        host, gate = self.gateway(WORD, level=9)
+        self.wait_net("ok")
+        got = []
+        for dial, master in ((91, self.master), (5000777, self.second)):
+            self.until(lambda: master.peer is not None)
+            master.seen.clear()
+            sent = [(0x21, RF_HEAD)] + [(0x10 if n % 6 == 0 else n % 6, VOICE[n % 6]) for n in range(18)] + [(0x22, RF_TAIL)]
+            for n, (kind, voice) in enumerate(sent):
+                host.sendto(dmrd(1234567, dial, kind=kind, count=n, voice=voice), gate)
+                time.sleep(0.03)
+            self.until(lambda: len(master.seen) == 20, 5)
+            got.append([data[20:53] for data in master.seen if not data[15] & 0x20])
+            time.sleep(1.3)
+        plain = [VOICE[n % 6] for n in range(18)]
+        same = lambda burst: (burst[13] & 15, burst[14:19], burst[19] >> 4)
+        self.assertEqual(list(map(same, got[0])), list(map(same, plain)))
+        was, now, other = ([read(piece) for burst in part for piece in pieces(burst)] for part in (plain, *got))
+        self.assertEqual(other, was)
+        self.assertEqual([row[:2] for row in now], [row[:2] for row in was])
+        steps = [float(value) for value in re.findall(r"-?\d+\.\d+(?=F)", self.m.GAIN_ROWS)]
+        loud, ends = [0.0, 0.0], [[], []]
+        for pair in zip(was, now):
+            loud = [steps[row[2]] + level / 2 for row, level in zip(pair, loud)]
+            for end, level in zip(ends, loud):
+                end.append(level * 6.0206)
+        gained = [b - a for a, b in zip(*ends)]
+        print("Louder by %.1f to %.1f dB" % (min(gained[6:]), max(gained[6:])))
+        self.assertAlmostEqual(sum(gained[6:]) / len(gained[6:]), 9, delta=1)
 
     def test_two_cards_on_one_server_sign_in_once(self):
         host, gate = self.gateway(WORD, pick=("TGIF 2", "9050"), dialed="TGIF 2", twin="TGIF 2")
@@ -8934,7 +9082,7 @@ class RealRooms(Base):
         self.assertGreaterEqual(len(voices[1]), 32)
         self.assertGreater(min(between), 15)
 
-    def louder(self, room, linked, read_voice, num="22022"):
+    def louder(self, room, linked, read_voice, num="22022", again=False):
         self.assertEqual(self.pick(self.b.name, num)[0], 200)
         self.until(lambda: self.row()["text"] == linked)
         time.sleep(1)
@@ -8953,7 +9101,11 @@ class RealRooms(Base):
             sent.append([voice for voice in map(read_voice, room.heard) if voice][1:])
         pitch, gain = [{voice[0] for voice in calls} for calls in sent], [sum(voice[1] for voice in calls) / len(calls) for calls in sent]
         print("Gain steps %.1f and %.1f" % tuple(gain))
-        self.assertEqual((pitch[0], room.gone), (pitch[1], 0))
+        self.assertEqual(pitch[0], pitch[1])
+        if again:
+            self.until(lambda: self.row()["text"] == linked)
+        else:
+            self.assertEqual(room.gone, 0)
         self.assertGreater(gain[1], gain[0])
 
     def keyed_over(self, room, num, linked):
@@ -9040,6 +9192,18 @@ class RealRooms(Base):
 
 @unittest.skipUnless(GATEWAY and BUILT["ysf"] and BUILT["link"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_YSFGATEWAY and ASL_TEST_DMR2YSF to built programs to run")
 class RealYsf(RealRooms):
+    def test_a_louder_voice_keeps_the_room(self):
+        white = bytes.fromhex("93d751219c2f6cd0ef0ff83df1")
+
+        def voice(data):
+            if len(data) != 155 or data[:4] != b"YSFD" or data[34] < 2 or data[34] & 1:
+                return None
+            sent = "".join(format(byte, "08b") for byte in data[35:])[280:384]
+            bits = "".join(str(int(sent[n]) ^ (white[at // 8] >> (7 - at % 8) & 1)) for at, n in enumerate(n for row in range(4) for n in range(row, 104, 4)))
+            first = bits[1:36:3]
+            return first[:4] + bits[91:94], int(first[8:] + bits[90], 2)
+        self.louder(self.rooms[0], "Linked to GB-Echo", voice, "52", True)
+
     def test_a_handheld_that_keys_up_early_gets_the_new_room(self):
         self.keyed_early(("52", "Linked to GB-Echo"), ("74", "Linked to ES-Parrot"))
 
