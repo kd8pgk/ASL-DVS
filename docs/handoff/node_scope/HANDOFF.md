@@ -1,0 +1,330 @@
+# Handoff: Node Scope, a meter and voice dashboard
+
+Written 2026-12-30 for another agent. It stands alone: you do not need the conversation it came from. Read `CLAUDE.md` in the top folder first: its
+rules are binding. **This is a plan. No part of it has a go, and nothing in it has been built,** apart from the test scripts in `bench/`.
+
+## 1. The short version
+
+- **Node Scope** is a new web tool. It shows the sound at every point between the radio, Asterisk (ASL), DVSwitch and the gateway: how loud, how
+  clean, what got lost, and which box changed it.
+- It **listens in from outside**, on the packets that the programs already send each other. No setting changes, and when it stops the audio goes on.
+- It reads the ASL and DVSwitch **settings** next to the meters, says which one causes a problem, and can change it, with Undo.
+- It has a part for the **digital voice codecs**: what each one does to the voice, and voice cleaning before the codec.
+- The **gateway** (DMR_1701_Gateway) also becomes a page in Node Controller Desktop. That part stands on its own.
+
+## 2. What the owner decided
+
+| Question | Answer |
+|---|---|
+| Name | **Node Scope** |
+| What to meter | Everything that can be metered |
+| Is the gateway on the same machine as the ASL node? | **No.** So each machine runs its own Node Scope (section 11) |
+| A Listen button at each point? | **Yes** (section 8) |
+| Keep the last 200 call reports? | **Yes.** Numbers only, no sound, cleared at a reboot (section 10) |
+| An Apply button for a suggested setting? | **Yes,** with a backup and Undo (section 7) |
+| The gateway in the desktop app? | **Yes** (section 12) |
+| Digital voice | "We want to be able to adjust and improve audio codecs used in digital voice" (section 9) |
+
+Proposed, not confirmed: port **8994** (free; 8988 to 8995 are otherwise taken), service `nodescope`, file `nodescope_vX_Y_Z_YYYYMMDD.py`, a common tool in the
+**Node control** group. It works alone, on the ASL node and on the gateway's machine, and shows only what it finds there.
+
+## 3. The screens
+
+| Tab | What is on it |
+|---|---|
+| **Signal path** (home) | The boxes in a line, with a meter on each wire: level, peak, clipping, frames lost. A wire that is the wrong way or silent stands out. |
+| **Scope** | One point in detail: waveform, spectrum, waterfall, freeze, start at key-up, two points on top of each other, **Listen** |
+| **Frames** | Rate, lost, double, late, jitter and longest gap, as a time line |
+| **Codecs** | One row per digital mode: which codec, which program codes it, the voice before and after, and the voice cleaning switches |
+| **Calls** | The last 200 calls, one line each |
+| **Advice** | What is wrong, which setting causes it, **Apply** |
+| **Setup** | What was found, the link to the other machine, on and off switches, install and remove |
+
+Worked out from two points of the same call: gain, delay and frames lost across a box, a cut-off start, and the time from key-up to the first sound.
+
+**Every number says what it is:** *Measured* (from the sound itself), *Estimated* (from the codec's loudness value, about 1 to 3 dB off) or *Counted only* (packets, no level).
+
+## 4. Where the sound passes
+
+Read the ports from the settings; these are the usual ones. All on 127.0.0.1 unless it says internet.
+
+**The ASL node, clear sound** (USRP packets, *Measured*). In `rpt.conf`, `rxchannel = USRP/127.0.0.1:A:B` means that the bridge listens on A and Asterisk on B.
+
+| Private node | To the bridge | To Asterisk |
+|---|---|---|
+| 1999 DVSwitch (Analog_Bridge) | 34001 | 32001 |
+| 1917 M17 (USRP2M17) | 34008 | 32008 |
+| 1900 SvxLink | 34000 | 32000 |
+| 1918 Zello | 34012 | 32012 |
+| 1921 Node Talker / Node Recorder | 34018 | 32018 |
+| Main node's feed (`outstreamcmd`, only while Node Talker's feed is on) | 6200, plain u-law | |
+
+**The ASL node, digital side** (*Estimated* or *Counted only*):
+
+| From and to | Ports |
+|---|---|
+| Analog_Bridge and MMDVM_Bridge | DMR 31100/31103, D-Star 32100/32103, NXDN 33100/33103, P25 34100/34103, YSF 35100/35103 (wide 35105), STFU 36100/36103 |
+| MMDVM_Bridge and its networks | DMR to the internet 62031 (own port 62032), D-Star 20010/20011, YSF 4200/3200, P25 42020/32010, NXDN 14020/14021 |
+| USRP2M17 and its reflector | 17010/17000 |
+| md380-emu | 2470 |
+
+**Links:** AllStar over IAX2 on 4569 (u-law and ADPCM *Measured*, GSM level only), EchoLink RTP 5198/5199, phone RTP. `iax2 show netstats` gives round trip,
+jitter and loss (`parse_netstats` and `RxHealth` in Node Talker read it already).
+
+**The gateway's machine** (DMR packets, *Estimated*): MMDVM-Host 62052 and DMRGateway 62051, then five ports for each mode program: YSF 62053 to 62057, NXDN 62058
+to 62062, P25 62063 to 62067, M17 62068 to 62072, D-Star 62073 to 62077. The DMR networks are at 62031 on the internet.
+
+- The mode logs of the gateway already have one line per call with loudness in and out, bass, treble, buzz and noise (`details` in `CallReport.h`, inside `dmrgate_v*.py`).
+  Read those lines rather than working the values out again.
+- Its settings in `/etc/asl_dvs/dmrgate/` hold passwords. Node Scope reads the ports and sliders from there and never shows or logs the rest.
+
+**The packets:**
+
+| Packet | Layout |
+|---|---|
+| USRP, 352 bytes | `>4s7i`: `USRP`, number, memory, keyed, talkgroup, type (0 is voice), mpxid, spare. Then 160 samples, 16 bit **little-endian**, 8 kHz: 20 ms |
+| DMR `DMRD`, 55 bytes | [4] number, [5:8] source, [8:11] target, [11:15] repeater, [15] flags (0x80 slot 2, 0x40 private, 0x20 not voice: 0x21 start, 0x22 end), [16:20] call, [20:53] the voice, 60 ms in three pieces, [53] bit errors, [54] signal |
+| Analog_Bridge to MMDVM_Bridge ("TLV") | **Not known.** Needs a capture from the owner's node (section 15) |
+
+## 5. How it listens in: tried, works
+
+`bench/capture.py` opens a packet socket (`AF_PACKET`, `SOCK_DGRAM`, so that packets start at the IP header on every kind of interface) and gives the kernel a small port
+filter, so only the listed ports reach Python. It needs root, as the other tools have.
+
+- On loopback each packet passes twice. The filter drops the outgoing copy there and keeps it on real interfaces.
+- The filter is first tried on a socket that receives nothing. Packets that slipped in before the filter was set are thrown away.
+- No `audioop` (gone in Python 3.13) and no numpy. `array` is enough. The browser draws the spectrum.
+
+| Checked here, on a test computer (Xeon, 2.1 GHz) | Result |
+|---|---|
+| Eight streams at once, 2400 frames | All measured, 2.2% of one core, about 25 µs per frame |
+| `bench/selftest.py`: known frames, three left out | 197 seen, 3 lost, -23.0 dB for a sine at -20 dB peak, clipping found |
+| The same for DMR packets | 64 seen, 3 lost, no damaged piece |
+| **A Pi Zero 2 W** | **Not measured** |
+
+Without a page open, Node Scope does no live metering. The call reports go on and can be switched off.
+
+## 6. The level of digital voice, without decoding: tried, works
+
+DMR, YSF and NXDN voice carries a loudness value in each 20 ms piece. `bench/dmr_level.py` reads it in Python, with the numbers the gateway uses (`CVoiceLevel` in `VoiceLevel.h`).
+
+- **Checked against the gateway:** its own C++ code raised a voice by 3, 6 and 9 dB, and the Python reader saw 2.2, 4.5 and 7.3 dB on average, with a middle value of 3.2, 5.1 and 8.7 dB.
+  The rest is real: the test voice has pieces that are already at the top of the scale and cannot go higher (11 to 16% of them).
+- So also show **how much of the call is at the top**. It is the digital form of clipping.
+- A damaged piece is found by its check code and left out. That count is worth showing too.
+- 15 µs per 60 ms on the test computer.
+- P25, D-Star and M17 store loudness in other ways. On the gateway take it from the log lines. On the node it depends on the capture.
+
+## 7. Settings: find the cause, then Apply
+
+What is there today: SysMon's **Tune** page edits the sound card settings (`/api/simpleusb/tune`), and SysMon and 44helper check that ports match. No tool reads `usrpAudio`, `usrpGain`, `usrpAGC`, `tlvAudio`, `tlvGain`,
+`minTxTimeMS`, `erxgain`, `etxgain`, `telemnomdb`, `telemduckdb` or the IAX jitter buffer, and none compares a setting with the sound.
+
+| What you hear or see | Settings to look at | What the meters add |
+|---|---|---|
+| Digital voices too loud or quiet on ASL | `Analog_Bridge.ini` `[USRP]`: `usrpAudio`, `usrpGain`, `usrpAGC` | Level and clipping at 32001 |
+| You are too loud or quiet on digital | The same part: `tlvAudio`, `tlvGain` | 34001 against the digital side |
+| M17 too loud or quiet | `USRP2M17.ini`: `GainAdjustdB`, in **both** parts | 34008, 32008 |
+| EchoLink level | `rpt.conf`: `erxgain`, `etxgain` | EchoLink against the main feed |
+| Radio dull, thin or too hot | `simpleusb.conf`: `rxmixerset`, `txmixaset`, `rxboost`, `deemphasis`, `preemphasis` | Bass against treble, peaks |
+| Choppy links | `iax.conf`: jitter buffer settings and codec order | Loss, jitter, gaps |
+| IDs and tones too loud | `rpt.conf`: `telemnomdb`, `telemduckdb` | Tone level against voice level |
+| Echo or a loop | `duplex`, `linktolink` | The same sound twice, and the delay |
+| Start or end cut off | `rxondelay`, `txoffdelay`, `hangtime`, `minTxTimeMS`, DMR `Jitter` | Key-up to first sound |
+| Sound one way only | The port pairs | One wire keyed, the other silent |
+
+**Worth a look on the owner's node first:** the Pi Zero 2 W preset has `usrpGain = 2`, which is +6 dB, and USRP2M17 has +3 dB each way. The preset's copy of DVSwitch's own `/var/lib/dvswitch/dvs/var.txt`
+says `usrpGain=4.00`, which is +12 dB. Loud digital voices may clip there, and nothing after that point can repair it.
+
+**Rules for reading**
+
+- Three results: **Wrong**, **Causing a problem** (the meters agree), **Unusual but harmless**. A level suggestion needs several calls, not one.
+- `rpt.conf` uses templates (`[1999](node-main)`) and `#tryinclude`. Work out the value that counts, and name the part it comes from.
+- When a file is newer than the running program, say so: the meters then show the old setting.
+- Read only the keys in the table. Never show a line with a password.
+
+**Rules for Apply**
+
+- One setting at a time. Show the old and new value, what will restart and what that interrupts (an Asterisk or Analog_Bridge restart ends calls and links), and ask.
+- Copy the file first, write it with `atomic_write`, keep owner and mode, wait for a quiet channel, restart only what is needed, measure the next calls and show before and after. **Undo** puts the copy back.
+- **To change a line, use the way of `_cfgr_set_key` in 44helper.** It was tried on four preset files (`Analog_Bridge.ini`, `USRP2M17.ini`, `rpt.conf`, `iax.conf`) and changed only the one line, with the comment behind the value kept. `ini_update` from
+  `shared/confio.py` is **not** safe for these: it starts from an empty text when the file is not a plain ini file, so it returned `Analog_Bridge.ini` and `iax.conf` with everything else gone.
+- A value from a template: change the template only after saying which nodes it covers, else add the line to the one node.
+- DVSwitch may put a gain back from `var.txt` (check on the node). Then both have to change.
+- **The M17 gain cannot simply be applied.** Node Controller, Node Talker and Node Recorder each write a whole new `USRP2M17.ini` at every M17 room change, with a fixed gain of 3 (`_M17_GAIN_DB`, `M17_GAIN_DB`). Either
+  those three keep the value that is in the file, or the M17 level is set in the voice cleaning (9.2) and the file stays as it is. The second needs no change in another tool, so it is the better one.
+- For the sound card, open SysMon's Tune page rather than writing the file from two places.
+- On the gateway's machine write nothing. Point to the slider on the network's card.
+
+## 8. Listen
+
+- A **Listen** button on each point with clear sound: the private nodes, the main feed and u-law links. It needs a login, saves nothing, and has a limit on listeners at once.
+- Copy the way of `/api/listen` in Node Talker (`_stream`; plain chunks, `X-Audio-Format: mulaw; rate=8000; channels=1` or `s16le`).
+- **On the gateway's machine there is nothing to listen to at first:** everything there is coded voice. Playing it needs a decoder. Later, a small helper can be built from the OP25 code
+  that the gateway already downloads and builds. Do not share the node's `md380-emu` for it: it is busy with the live voice.
+
+## 9. Better digital voice
+
+**What cannot change:** the codec itself. Every radio and reflector expects the same bits, so there is no better version, higher rate or wider sound to switch on. What can change is everything around it:
+
+1. the level and the cleanness of the voice **before** the codec. I expect the most from this (figures in 9.1);
+2. **which program or chip** does the coding, because they do not sound the same;
+3. the voice **after** decoding: level and tone;
+4. fewer conversions: DMR, YSF (normal) and NXDN share one codec and pass the voice on unchanged.
+
+| Codec | Modes | Voice data | Known here |
+|---|---|---|---|
+| AMBE+2, half rate | DMR, YSF normal, NXDN | 2450 bit/s | Loudness value can be read and changed without decoding |
+| IMBE | P25, YSF wide | 4400 bit/s | |
+| AMBE | D-Star | 2400 bit/s | Cannot go as loud as DMR. A quarter of the sound at a time is either voice or hiss |
+| Codec 2 | M17 | 3200 bit/s | Tops out at about -12 dB. Its decoder raises everything below 1000 Hz |
+
+### 9.1 What the gateway already does
+
+It is ahead of the node, so copy from it. For **your own voice**: a level slider, **Automatic level**, **Quieter pauses** and **Loud word control** on every mode, bass and treble on D-Star, more treble on M17, and
+corrected coders for D-Star, P25 and M17 (0.28.0 to 0.38.0 in `changelogs/dmrgate.md`; `CVoiceCare` in `VoiceLevel.h`). What cleaning before the codec brought on its bench, scored for how well speech
+is understood (1 is best):
+
+| | Before | After |
+|---|---|---|
+| Loud voice, P25 | 0.79 | 0.93 |
+| Loud voice, D-Star | 0.86 | 0.93 |
+| Loud voice, M17 | 0.63 | 0.82 |
+| Noise behind the voice, P25 | 0.62 | 0.75 |
+| Noise behind the voice, M17 | 0.54 | 0.68 |
+
+### 9.2 New on the ASL node: voice cleaning in front of the codec
+
+A small second service, `nodescope-voice`, off until the user turns it on. It sits between Asterisk and Analog_Bridge (34001), Asterisk and USRP2M17 (34008), and on the way back (32001, 32008).
+It is separate from the listener, because this part **is** in the audio path.
+
+- **For each mode and each direction:** Automatic level, Quieter pauses, Loud word control, bass, treble. Use the gateway's words, and its aims: -22 dB, M17 -24 dB. The mode comes from `ambe_mode` in `/tmp/ABInfo_*.json`.
+- **For voices you hear,** Automatic level evens out loud and quiet stations. The gateway does not do that yet.
+- **M17:** the treble correction of the gateway (`BELOW_1K`, `LIFTS`: below 1000 Hz 1.4 dB softer, the rest up to 5 dB louder) can be done here with a plain filter. Not tried.
+- **The code is there:** `RxClean` in Node Talker has low cut, automatic level, gate, tone filter and a soft limit. Tried here on its own: a -33 dB sound came up to -20 dB within 2 seconds, at 64 µs per 20 ms
+  frame. Bass and treble are two more filters. As two tools would have the same code, list it in `PY_COPIES`.
+- When it is on, `usrpGain` and `tlvGain` go to 1.0, or the level is changed twice. Offer that through Apply. For M17, allow for the fixed 3 dB (section 7).
+
+**How it gets into the path without touching any setting** (`bench/insert.py`, tried, works): one firewall rule sends the packets for 34001 to port 34941. The service cleans them and sends them on to 34001 with a mark that
+the rule lets pass.
+
+```
+table ip nodescope {
+	chain out {
+		type filter hook output priority raw; policy accept;
+		ip daddr 127.0.0.1 udp dport 34001 meta mark != 20051 notrack udp dport set 34941
+	}
+}
+```
+
+- Taking the rule away puts the direct path back at once, with nothing lost. So the unit removes it whenever the service stops (`ExecStopPost`), and a systemd watchdog ends a service that hangs.
+- The settings files stay as they are, so the port checks in SysMon, 44helper, Node Monitor and Node Talker still agree. Changing the ports in `Analog_Bridge.ini` instead would confuse them.
+- The listener sees the packets at 34941 **and** at 34001: before and after, for free.
+- Tried only in a closed-off network on the test computer. Check that `nft` and the kernel parts are on the Pi.
+
+### 9.3 Which coder the node uses
+
+The preset has `useEmulator = false` and `decoderFallBack = true`, so Analog_Bridge codes DMR, YSF and NXDN with its own software. The choices, in `Analog_Bridge.ini`:
+
+| Choice | Setting | For |
+|---|---|---|
+| Analog_Bridge's own software | as now | DMR, YSF, NXDN. P25: check |
+| `md380-emu`, the code of a real DMR radio | `useEmulator = true` | DMR, YSF normal, NXDN |
+| An AMBE stick or AMBE server, the real chip | `[DV3000]` | Also D-Star, which most likely needs it (see the D-Star repeater handoff) |
+
+`md380-emu` most likely sounds better than the built-in software and costs more processor time. **That is not checked.** The Codecs tab gets a **Compare** button: it plays one recorded sentence through each choice that is there, off the air, and shows level,
+tone, score and processor load. The user then hears both and picks one with Apply.
+
+### 9.4 On the gateway, each its own release and its own go
+
+- Automatic level for the voices **you hear**. Today the sliders and switches work on your own voice only.
+- Bass and treble for P25 and M17, as D-Star has them. Not for DMR, YSF and NXDN: the voice goes through unchanged there, and coding it again would cost more than it gives.
+- An echo test that scores what comes back (already in `docs/handoff/dmr_1701_gateway/STATUS.md`, section 6).
+- D-Star still has "some robot in there" for the owner. The buzz figure in the log is the one to bring down.
+
+### 9.5 The codec bench
+
+No change to a coder without a number before and after. The programs come from `docs/handoff/dmr_1701_gateway/bench/build.py`. **The scoring is not in the repository** and has to be written again: a score for how well speech is
+understood, 0 to 1, over several voices and languages, clean, loud, quiet and noisy. It runs on a test computer, so it may use numpy. Speech whose use is allowed goes into the bench, never the owner's own calls.
+
+## 10. Call reports
+
+- One line per call: time, mode, room, call sign, length, level, peak, clipping or share at the top, lost, longest gap, bit errors, delay, coder. Numbers and call signs only.
+- The last 200, in `/run/asl_dvs/nodescope/`, so nothing is written to the SD card and a reboot clears them.
+- They can be copied as text, as the gateway's logs can.
+
+## 11. Two machines
+
+The gateway is on another machine than the ASL node, so each one runs Node Scope.
+
+- **At first:** open both in Node Controller Desktop, side by side.
+- **Then one page for both:** one Node Scope reads the numbers of the other. Use the way of `PiLink` in Pi-Piper: own network only, the certificate pinned by its fingerprint, the other machine's login, the cookie in memory only. Numbers only, no sound.
+- The same call on both is matched by source ID, talkgroup and start time. Both clocks have to be right. Check that and say so when they are not.
+
+## 12. The gateway in Node Controller Desktop
+
+It does not depend on Node Scope and can go first. A gateway is on its own machine, so the user adds it with **Add node**; the other pages of that entry stay hidden, as stopped tools do.
+
+| File in `desktop/` | Change |
+|---|---|
+| `src/node.js` | `PAGES`: `{ id: 'gateway', label: 'Gateway', port: 8988, away: false }` |
+| `src/logins.js` | `LOGIN_PAGES`: the gateway shares the common login, and `/api/whoami` tells `auth` |
+| `src/titlebar.js` | `BARS`: a rule for its title bar in a split. Its title and tabs stay in place since 0.39.0 and measure themselves, so check that the tabs move up when the title is gone |
+| `test/` | `policy`, `node`, `titlebar`, `logins`, `smoke`, `audit`, `recover` and `login` list the pages |
+| `package.json`, `changelogs/nodecontroller_desktop.md`, `CLAUDE.md` | New version, entry, list of pages |
+
+Also try its saving and loading of files inside the app. The AppImage and the Windows exe go out together. Node Scope becomes a page the same way.
+
+## 13. Phases
+
+| Phase | What | Changes sound? |
+|---|---|---|
+| **A** | The gateway in the desktop app | No |
+| **1** | The listener, private nodes, Signal path, Scope, Listen, settings next to the meters | No |
+| **2** | The digital side: DVSwitch and gateway packets, Codecs tab as a display | No |
+| **3** | Call reports, Advice, then Apply with Undo | Only by Apply |
+| **4** | Voice cleaning on the node, the codec bench, Compare | Yes, when turned on |
+| **5** | AllStar links, EchoLink, phone | No |
+| **6** | One page for two machines, Install Monitor, the installer and uninstaller, the desktop page | No |
+| **G** | The gateway's own voice work (9.4), any time | Yes |
+
+A, 1 and G can start independently. 2 needs the capture from the node for the DVSwitch half. 4 should come after 3, so that a wrong level is put right before it is cleaned.
+
+**Say so before touching them** (common tools): Install Monitor, the installer, the uninstaller, 44helper.
+
+## 14. Files and tests for a new tool
+
+Start from `lastheard_v*.py`, the closest tool in form.
+
+- **Shared code:** the login, TLS, firewall, launcher and page functions that `USED_BY` in `shared/confio.py` lists for `lastheard`, copied unchanged, with `nodescope` added there. Standard login tier. Also useful: `ami_credentials`, `rpt_scan`, `tool_ports`.
+- **CI:** `SERVERS` in `ci/test_servers.py`, `EXPECT` in `ci/test_security.py`, `TOOLS` in `ci/test_install.py`, all three in the first pull request. `SHARED_LOOK_TOOLS` in `ci/check_repo.py`. A `ci/test_nodescope.py` in `.github/workflows/checks.yml`.
+- **Install Monitor (phase 6):** `COMPONENTS`, `INSTALLABLE_CATEGORIES`, `GH_CATEGORIES`, `_LIBRARY_GROUPS`, `FU_ORDER`, `ALLOWED_EXT`, `HOME_SCAN_PATTERN_MAP`, `SL_UNITS` and the upload list.
+- **From `CLAUDE.md`:** no comments in scripts, a changelog, the README list, login focus, **Reset** on the install card, popups that stay on screen, Readex Pro and the shared look.
+- **Tests worth having:** known frames in and known numbers out (as `bench/selftest.py`), the whole page with a fake node, Apply and Undo on copies of the preset files, the voice service killed in the middle of a call, and no page open means no live metering.
+
+**In `bench/`:** `sudo python3 selftest.py` checks the meters (needs `g++`). `sudo python3 capture.py 20` prints what passes on a node for 20 seconds; it only listens and saves nothing.
+`insert.py` runs only in a closed-off network: `sudo unshare -n sh -c 'ip link set lo up; python3 insert.py'`.
+
+## 15. Needed from the owner's machines
+
+| What | Why |
+|---|---|
+| `capture.py` during a call on the Pi Zero 2 W: the last line is the processor load | Not measured on a Pi |
+| A short capture between Analog_Bridge and MMDVM_Bridge, one call in each mode used | The packet layout is not known. It holds voice, call sign and ID, so it stays out of the repository |
+| `/tmp/ABInfo_*.json` | Does it show the gains in use? |
+| `/opt/MMDVM_Bridge/dvswitch.sh help` | Can it change gains without a restart? |
+| Whether `var.txt` puts gains back | Decides how Apply works |
+| Is `md380-emu` there, is there an AMBE stick, is `nft` there | Sections 9.2 and 9.3 |
+| Byte 54 of a DMR packet from the DM-1701 | Is the signal value ever more than 0? |
+
+Where a DVSwitch setting is described without a source here, it comes from the comments in its own file. The AllStarLink pages on `rpt.conf` were not reachable while this was written.
+
+## 16. How the owner wants it
+
+- Plain words. "Plan only" means no code. The line that asks for a go is in bold.
+- The Pi Zero 2 W fork first; the full build is not touched. Light on the Pi.
+- Use code that is there, and the functions the suite shares.
+- Real call signs, IDs and passwords never go into the repository.
+- Finished DMR2P25, DMR2M17 and DMR2DSTAR programs, or a decoder built from the same code, are built on the machine that uses them and not given out (licenses, section 11 of the gateway's `HANDOFF.md`).
+
+**Nothing starts without the owner's go. It can be given for A, for phase 1, for G, or for more than one.**

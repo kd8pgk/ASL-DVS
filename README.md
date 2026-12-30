@@ -115,6 +115,9 @@ DMR_1701_Gateway handoff (PDF, 8 pages): for a developer or an AI agent: how the
 D-Star repeater handoff (PDF, 5 pages): for a developer or an AI agent: how the gateway links to a D-Star repeater, which DVSwitch settings give a node with Node Controller the same link, what to change in Node Controller so that it tells whether the link is up, and a bench test with made-up repeaters. The text and the code are in [`docs/handoff/dstar_repeater/`](docs/handoff/dstar_repeater/):
 [`docs/Node_Controller_DStar_Repeater_Handoff.pdf`](docs/Node_Controller_DStar_Repeater_Handoff.pdf)
 
+Node Scope handoff: for a developer or an AI agent: the plan for a meter and voice dashboard for ASL, DVSwitch and the gateway, with the sound's path and ports, the settings check, better digital voice, and test scripts. Nothing in it is built yet:
+[`docs/handoff/node_scope/HANDOFF.md`](docs/handoff/node_scope/HANDOFF.md)
+
 Null apps manual (PDF, 12 pages): Null Downloader, Null Browser, Null Reader and their Android versions: the queue and quarantine, release and remove all, checks and sign-ins, feeds and GitHub links, updates, background running, the private browser, reading and bookmarks, how the apps hand work to each other, and troubleshooting. The source is in `docs/src/null_apps_manual/`:
 [`docs/Node_Controller_Null_Apps_Manual.pdf`](docs/Node_Controller_Null_Apps_Manual.pdf)
 
