@@ -1,6 +1,21 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_33_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_34_0_20261230.py`. Newest entries first.
+
+## 0.34.0 (2026-12-30)
+- **Keying up right after you pick a room now lands on that room.** If the handheld keyed up in the first second or so after a
+  pick, the call could go out before the gateway was signed in again, and the gateway stayed on the old room until the next
+  key-up. NXDN did this most often; D-Star did it at times. The page now waits for the new sign-in after a restart, and when your
+  handheld was first it passes on the start of your call again. On the test bench, single key-ups from 0 to 2.8 seconds after
+  the pick reached the new room on YSF, NXDN, P25, D-Star and M17.
+- **Known limit:** it can still miss now and then. In a test of 464 picks, all with a key-up 0.8 to 2.4 seconds after the pick,
+  the gateway stayed on the old room 9 times. The cause is not found yet. Pick the room again when the card shows the old one.
+- **The page no longer drops a disconnect when you talk over it.** A disconnect that the page sent while your handheld was talking got mixed with your
+  voice. The room could stay linked while you were already on another network. The page now holds the disconnect back while you
+  talk and sends it when you stop. The log on **This page** says so.
+- The page no longer sends its own key-up after your handheld has stopped its disconnect.
+- **D-Star restarts sooner.** When the D-Plus sign-in server does not answer, DStarGateway cannot stop by itself. It is now ended
+  after 3 seconds instead of 10. Nothing has to be pressed on the Install card.
 
 ## 0.33.0.1 (2026-12-29)
 - The Credits card names DM32-nxdn-p25, the firmware for the DM-32 handheld by lyra XE1POC (donttellmeimcute).
