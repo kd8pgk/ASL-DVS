@@ -7563,7 +7563,7 @@ class Page(Web):
         self.assertEqual(out["gateway"], {"tabs": ["Gateway", "System", "Edit"], "cards": ["air", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "Favorites", "Last heard", "Through this gateway", "OK", "Restart Pi", "Shut down"]})
         self.assertEqual((out["system"]["cards"], out["off"]), (["Power", "Services", "Network", "Logs"], "Transmit off"))
         self.assertEqual(out["lists"], [["favlist", True, True, True], ["callcard", True, True, True], ["hcard", True, True, True]])
-        self.assertEqual(out["edit"], ["Power", "Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2DSTAR", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "SD card", "Updates", "Voice test", "Library", "Text size", "Install", "Credits"])
+        self.assertEqual(out["edit"], ["Power", "Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2DSTAR", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "SD card", "Voice test", "Updates", "Library", "Text size", "Install", "Credits"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
             self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]] + [[4, 0, 0]] * 2, size)
@@ -7778,7 +7778,7 @@ class Page(Web):
         self.m._run, self.m._systemctl = node.show, node.systemd
         out = self.browse(OTHERS_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
         self.assertEqual((out["errors"], out["wide"]), ([], [[width, 0, 0, True] for width in (320, 390, 768, 1280)]))
-        self.assertEqual(out["place"], [["Power", "Services", "Network", "Logs"], ["SD card", "Updates", "Other services on this Pi", "Voice test", "Library"]])
+        self.assertEqual(out["place"], [["Power", "Services", "Network", "Logs"], ["SD card", "Other services on this Pi", "Voice test", "Updates", "Library"]])
         rest = [["USRP2M17", "Running", "ok", "true", False], ["SvxLink", "Running", "ok", "true", False]]
         missing = ["Allmon3", "Not installed", "off", "false", True]
         self.assertEqual(out["first"], [["ASL3", "Running", "ok", "true", False], missing, ["DVSwitch", "3 services running", "ok", "true", False], *rest])
@@ -7800,7 +7800,7 @@ class Page(Web):
         self.m._run = lambda cmd, timeout=0: ""
         out = self.browse(FILES_JS)
         self.assertEqual(out["errors"], [("Failed to load resource: the server responded with a status of 401 (Unauthorized)")] * len(out["errors"]))
-        self.assertEqual(out["list"], ["vtcard,libcard,tscard,incard,crcard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
+        self.assertEqual(out["list"], ["upcard,libcard,tscard,incard,crcard", False, ["DMRGateway.ini", "MMDVM-Host.ini", "dmrgate.json"]])
         for size, got in out["sizes"].items():
             self.assertEqual((got["box"], got["wide"], got["page"], got["spill"]), ([0, 0, 0, 0], 0, 0, []), size)
             self.assertGreaterEqual(got["high"], 220, size)

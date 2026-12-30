@@ -11,6 +11,7 @@ install.
   second "Favorites" title is gone and Power is one line.
 - **System** is new on the phone: Power, the readings, Services, Network and Logs, as on the dashboard. Messages no longer send you to a web browser for it.
 - **The Last Heard tab is gone.**
+- **Updates** is directly above **Library** on the Edit tab, on the dashboard and on the phone.
 - **Text size** on the phone has a slider for each of the three lists and for System.
 
 ## 0.40.0 (2026-12-30)
