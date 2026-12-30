@@ -3225,6 +3225,7 @@ int main(int, char** args)
 	talk(care, -44.0F, -58.0F, 480);
 	printf("%.1f\n", care.next(gamma(-44.0F), true));
 
+	printf("%.1f %.1f %.1f\n", CVoiceCare::still(3.0F, gamma(-2.0F), true), CVoiceCare::still(3.0F, gamma(-70.0F), true), CVoiceCare::still(3.0F, gamma(-2.0F), false));
 	unsigned char bits[7] = { 0x29, 0x5B, 0x11, 0x22, 0x37, 0x44, 0x80 }, was[7];
 	memcpy(was, bits, 7);
 	CVoiceLevel voice;
@@ -3248,7 +3249,7 @@ class VoiceCare(Base):
 
     def care(self, level, helps, loud, noise):
         said = subprocess.run([self.path("care"), str(level), str(helps), str(loud), str(noise)], check=True, capture_output=True, text=True).stdout.splitlines()
-        return [float(value) for value in said[0].split()], [float(value) for value in said[1].split()], said[3] == "1", float(said[2])
+        return [float(value) for value in said[0].split()], [float(value) for value in said[1].split()], said[4] == "1", float(said[2])
 
     def test_all_off_changes_nothing(self):
         self.assertEqual(self.care(0, 0, -30, -45)[0::2], ([0.0, 0.0, 0.0], True))
@@ -3270,6 +3271,13 @@ class VoiceCare(Base):
         (_first, talks, pause), _done, _same, _after = self.care(3, 2, -22, -38)
         self.assertEqual((talks, pause), (3.0, -7.0))
         self.assertEqual(self.care(3, 0, -22, -38)[0], [3.0, 3.0, 3.0])
+        self.assertEqual(self.care(0, 2, -42, -56)[0], [0.0, 0.0, 0.0])
+
+    def test_silence_stays_silent(self):
+        said = subprocess.run([self.path("care"), "3", "0", "-22", "-38"], check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(said[3], "-58.0 3.0 3.0")
+        for voice in (self.m.P25_VOICE, self.m.DSTAR_VOICE, self.m.M17_VOICE):
+            self.assertIn("CVoiceCare::still(m_parts->care.next(from.gamma, b[0] < 120), from.gamma, b[0] == 124 || b[0] == 125)", voice["MBEVocoder.cpp"])
 
     def test_loud_words(self):
         (_first, talks, _pause), (_pieces, held, _room), _same, _after = self.care(9, 4, -14, -40)

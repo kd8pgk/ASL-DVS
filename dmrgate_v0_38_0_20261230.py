@@ -285,7 +285,7 @@ public:
 			}
 		}
 
-		bool pause = speech && loud < floor + 5.0F && loud < top - 8.0F;
+		bool pause = speech && floor > NOISE && loud < floor + 5.0F && loud < top - 8.0F;
 		m_quiet = pause ? m_quiet + 1U : 0U;
 		if ((m_help & PAUSES) == 0U || !pause)
 			m_cut = 0.0F;
@@ -313,6 +313,7 @@ public:
 	};
 	static SDone& done() { static SDone now; return now; }
 	static float& aim() { static float level = -22.0F; return level; }
+	static float still(float gain, float gamma, bool silent) { return silent ? ::fminf(gain, SILENT - 6.0206F * gamma + 74.7F) : gain; }
 
 	enum { AUTO = 1U, PAUSES = 2U, PEAKS = 4U };
 
@@ -329,7 +330,7 @@ private:
 		}
 	}
 
-	static constexpr float MOST = 20.0F, KNEE = -12.0F, CUT = 10.0F;
+	static constexpr float MOST = 20.0F, KNEE = -12.0F, NOISE = -52.0F, SILENT = -60.0F, CUT = 10.0F;
 	static constexpr unsigned int LONG = 200U, KEEP = 50U, FIRST = 40U, HANG = 8U, BLOCK = 25U, BLOCKS = 5U;
 
 	unsigned int m_level = 0U;
@@ -1460,12 +1461,13 @@ void MBEVocoder::send(uint8_t* out, const uint8_t* ambe)
 
 	const mbe_parms& from = m_parts->fromDmr.turn(b, false, false);
 	m_parts->care.set(raised, helped);
-	voiceLevel = BASE_LEVEL * ::powf(10.0F, m_parts->care.next(from.gamma, b[0] < 120) / 20.0F);
+	voiceLevel = BASE_LEVEL * ::powf(10.0F, CVoiceCare::still(m_parts->care.next(from.gamma, b[0] < 120), from.gamma, b[0] == 124 || b[0] == 125) / 20.0F);
 	m_parts->up.turn(from, out);
 	CCallReport::aside(true);
 	const mbe_parms& to = m_parts->there.turn(out, 0);
 	CCallReport::aside(false);
-	compare(true, from, to);
+	if (b[0] < 120)
+		compare(true, from, to);
 }
 
 void MBEVocoder::hear(uint8_t* ambe, const uint8_t* in, int part)
