@@ -1,0 +1,115 @@
+# Where DMR_1701_Gateway stands: 0.34.0, 2026-12-30
+
+For the next session or agent. Read `CLAUDE.md` in the top folder first: its rules are binding. Then this text. `HANDOFF.md` next to it
+explains how the gateway works, but it describes 0.25.0; section 2 here lists what it does not know yet. D-Star repeater links have their own
+handoff in `docs/handoff/dstar_repeater/`.
+
+## 1. State
+
+- 0.34.0 is on `main` (testing channel). Nothing is half done: no open pull request and no unmerged branch for the gateway.
+- One known fault is open, with a recipe that shows it within two minutes (section 3).
+- 0.34.0 passed the 53 groups of the gateway's own tests, the 75 tests with the real programs, and the server, security, Install Monitor and CI tests.
+- **Bench only:** 0.33.0 and 0.34.0 have not been reported from a real node yet. The owner has run 0.30.0 to 0.32.0 on a laptop node with
+  a DM-1701 and a DMR handheld.
+- On the air so far: YSF, NXDN, P25 and M17 rooms, their parrots or echo, and a D-Star repeater link. D-Star was called "better, still some robot in
+  there" after 0.28.0; 0.30.0 changed the conversion again after that.
+
+## 2. What `HANDOFF.md` does not know (0.26.0 to 0.34.0)
+
+`changelogs/dmrgate.md` has the details.
+
+| Version | Change |
+|---|---|
+| 0.26.0 | DMR2DSTAR and DStarGateway: XRF, DCS and REF reflectors, prefix 2. Now twelve programs, not ten. |
+| 0.27.0 | D-Star repeaters by call sign and module, over D-Plus or DExtra |
+| 0.28.0 | Corrected voice table for D-Star, bass and treble sliders. The sources stay on the Pi (`SOURCE_DIR`) and only changes are downloaded. |
+| 0.29.0 | One line per call in the log: length, lost frames, pauses, wrong bits, loudness (`CALL_REPORT`, `CallReport.h`) |
+| 0.30.0, 0.31.0 | New voice conversion for D-Star, then P25 and M17. Voice test card on the System tab. |
+| 0.32.0 | Copy all modes; the sliders at the top of a copied log |
+| 0.33.0 | The page's own key-up stops when the handheld keys up (`key_up`, `hand_keyed`) |
+| 0.34.0 | Early key-ups reach the new room; an interrupted disconnect is sent later (`leave_net`, `leave_rest`, `leave_late`, `key_turn`); D-Star is ended after 3 seconds when it does not stop |
+
+- D-Star ports on 127.0.0.1: DMR2DSTAR listens on 62073, DMRGateway's own port is 62074, then 62075 (DMR2DSTAR, mode side) and 62076 (DStarGateway).
+  DStarGateway uses 62077 to the internet.
+- `patches/` and `build.sh` are those of 0.25.0. Use `bench/build.py` instead: it takes the edits out of the current gateway script.
+- Do not give out finished DMR2P25, DMR2M17 or DMR2DSTAR programs (licenses, section 11 of `HANDOFF.md`).
+
+## 3. Open fault: a room change that is missed
+
+**What the user sees.** The handheld keys up 1 to 2 seconds after a pick, and the gateway stays on the old room or on none. The handheld's next
+key-up on TG 9 links the right room.
+
+**When.** In the last loop (random seed 77, 464 picks on five modes, each with a key-up 0.8 to 2.4 seconds after it) 9 picks missed:
+
+- 8 of the 9 are the same case. The user goes from TGIF to room B and then to room A of the same mode, while the disconnect to TGIF is still held
+  back (`leave_late`), and the handheld keys up into the second pick too. Rounds 28 and 91 are this case, and it missed every time a mode got there.
+  Changes between a room and TGIF in the same state worked, apart from one.
+- The other one is NXDN round 5: from a room to TGIF, held back as well. It worked on the other four modes. Not looked at yet.
+
+**Show it on purpose:**
+
+```bash
+BIN=/path/to/bin docs/handoff/dmr_1701_gateway/bench/run.sh /tmp/out pending PM.test_pending
+```
+
+It goes to TGIF, to room B, and `PAUSES` seconds later (3, then 30) to room A. With 3 seconds M17, D-Star and YSF missed (one try each, M17 twice);
+NXDN and P25 did not. With 30 seconds M17 was fine: by then the held-back disconnect is out.
+
+**Where to look.** Not proven, only read from the code: in the second pick `tune_cycle` calls `leave_net` again for TGIF while `leave_late` from the first pick
+still has it on its own list, so two of them work on the same disconnect (the log of the loop shows "Disconnect sent to TGIF" twice in a row in round 28 on M17). After DMRGateway's restart
+neither the handheld's call nor the page's key-up reaches the DMR2xxx program. Start with one shared list of held-back disconnects, and with what
+`key_pick` passes on when the handheld was heard before the restart.
+
+## 4. Other limits found on the bench
+
+- YSF: a call from a room whose very first piece is lost is not heard at all. A fix needs a program edit, so the page would ask for **Update**.
+- P25, D-Star and M17 cut a call from a room in two at pauses of about half a second or more. D-Star loses the rest after a pause of 2.5 seconds.
+- P25 ends a call early when pieces arrive more than about 80 ms out of order.
+- A D-Star and M17 call in one of the owner's logs came out about 3 dB louder than expected. The bench does not show it. Unexplained.
+- The loudness figure makes the drop of loud voices on M17 look larger than it is.
+- DStarGateway takes over 10 seconds to stop when its sign-in server is silent or refuses. With no server there it stops at once. A server that answers normally
+  was not tried, nor was the 3-second limit under a real systemd.
+
+## 5. The bench (`bench/`)
+
+Loopback only: `run.sh` starts everything with `unshare -n`, so nothing can reach a real network. Never send test traffic to real rooms, reflectors or repeaters.
+It needs root, and the build packages that the gateway's own install step uses.
+
+| File | |
+|---|---|
+| `build.py WORK BIN [names]` | Downloads the twelve programs at their fixed commits, applies the edits of the newest `dmrgate_v*.py` and builds them. Keeps the downloads in `WORK/kept`. |
+| `run.sh OUT real TEST` | One group or test of `ci/test_dmrgate.py` with the real programs, such as `RealM17` |
+| `run.sh OUT night TEST` | `night.py`: `test_loop` (random picks, key-ups and calls), `test_line` (loss, jitter, doubles, pauses), `test_spoiled` (damaged data), and `NDStar.test_stop` |
+| `run.sh OUT early TEST` | `early.py`: a key-up at each of the times in `WAITS` after a pick |
+| `run.sh OUT pending TEST` | `pending.py`: the fault of section 3 |
+
+Classes: `NYsf NNxdn NP25 NDStar NM17` in `night`, `EY EN EP ED EM` in `early`, `PY PN PP PD PM` in `pending`. Different modes can run at the same time.
+Settings are variables: `LIMIT` (seconds, 900), `NIGHT_MIN`, `NIGHT_SEED`, `NIGHT_FOCUS=1` (key-ups at the weak moment only), `NIGHT_BATCHES`, `NIGHT_WAITS`.
+`night` writes one `.jsonl` file per mode; a line with `"kind": "bad"` is a fault. To repeat the loop of section 3:
+
+```bash
+BIN=/path/to/bin NIGHT_FOCUS=1 NIGHT_SEED=77 NIGHT_MIN=25 LIMIT=2400 docs/handoff/dmr_1701_gateway/bench/run.sh /tmp/out night NM17.test_loop
+```
+
+## 6. Ideas with no go yet
+
+Ask the owner before building any of these.
+
+- **More in the log for better audio:** the average change of loudness in the conversion (`CCallReport::carried` already gets it for each piece), bass and treble
+  of a voice, the noise between words, how much of a voice is buzz and how much is hiss, a hint which slider to move, and a "keep my next echo call" button that saves the voice
+  codes so a call can be replayed on the bench.
+- An echo or parrot test from the page that scores what comes back
+- Finding repeaters through ircDDB; an AMBE stick for D-Star
+- Late entry for YSF calls (section 4)
+- Bringing `HANDOFF.md`, `patches/`, `build.sh` and the manual up to 0.34.0
+- Node Controller: read the link state after a repeater link, a D-Plus row in SysMon, DMR2DSTAR as one more DMR network for DVSwitch (see the D-Star repeater handoff)
+
+**Said no or not now:** an audio link from the DM-1701 to ASL3, an FM link or relay, a second dashboard, a bench kit for the radio.
+
+## 7. How the owner wants it
+
+- Plain words. No sound, calls or push messages.
+- Use code that is there and the functions the suite shares. Settings go to the usual system folders.
+- Show/hide sections start hidden. YSF, NXDN, P25, D-Star and M17 come last in lists, in that order.
+- A question that needs a go is in bold. "Plan only" means no code.
+- Real call signs, DMR IDs and passwords never go into the repository. The tests use N0CALL, W9NOID, W1AW, W9RPT and KB9XYZ.
