@@ -1,6 +1,26 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_38_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_39_0_20261230.py`. Newest entries first.
+
+## 0.39.0 (2026-12-30)
+
+**The page stays in reach while you scroll, and the System tab is short.** Only the page changed: nothing to press on the Install card.
+
+- **The title and the tabs stay at the top** while the page scrolls. On the Gateway tab **On the air now** stays under them. On a very short window
+  (a phone held sideways) only the tabs stay.
+- **System tab:** every card has **Show** and **Hide** and starts hidden, with its state in the title bar, such as "3 of 3 running". **Update** can be
+  pressed while its card is hidden. **Library** is a card of its own.
+- **Last heard tab:** on a computer or a tablet **Last heard** and **Through this gateway** are side by side, each with its own scrolling, with tighter
+  rows and the same columns. The explanation of each is behind its **Help** button.
+- **Favorites on the Gateway tab** no longer scroll inside their card; the whole list scrolls with the page. Notices stay at the bottom of the window
+  until the list ends.
+- **Edit tab:** the cards close when you leave the tab. Favorites not saved yet and a half typed network are kept, and the Install card stays open while an
+  install runs or when a step failed.
+- **DMR2DSTAR on the Edit tab:** **Save** is right below the voice switches, as on the other cards. The tone sliders and the repeaters follow it.
+- **Text size** has a slider for each of Gateway, Favorites, Last heard, Through this gateway, System and Edit. The three lists go from 25 to 150 %. They
+  start at the size you had set for their tab.
+- Through this gateway also shows the name and place of a caller when the user ID list has them.
+- Gateway Mobile keeps its layout.
 
 ## 0.38.0 (2026-12-30)
 

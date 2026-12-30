@@ -1,4 +1,4 @@
-# Where DMR_1701_Gateway stands: 0.38.0, 2026-12-30
+# Where DMR_1701_Gateway stands: 0.39.0, 2026-12-30
 
 For the next session or agent. Read `CLAUDE.md` in the top folder first: its rules are binding. Then this text. `HANDOFF.md` next to it
 explains how the gateway works, but it describes 0.25.0; section 2 here lists what it does not know yet. D-Star repeater links have their own
@@ -6,15 +6,15 @@ handoff in `docs/handoff/dstar_repeater/`.
 
 ## 1. State
 
-- 0.38.0 is on `main` (testing channel). Nothing is half done.
+- 0.39.0 is on `main` (testing channel). Nothing is half done.
 - The missed room change of 0.34.0 is fixed (section 3).
-- 0.38.0 passed the gateway's own tests, the 82 tests with the real programs, and the server, security, Install Monitor and CI tests.
-- **Bench only:** 0.36.0 to 0.38.0 have not been reported from a real node yet. The owner has run 0.30.0 to 0.35.0 on a laptop node with
+- 0.39.0 changes only the page; the programs are those of 0.38.0, which passed the gateway's own tests, the 82 tests with the real programs, and the server, security, Install Monitor and CI tests.
+- **Bench only:** 0.38.0 and 0.39.0 have not been reported from a real node yet. The owner has run 0.30.0 to 0.37.0 on a laptop node with
   a DM-1701 and a DMR handheld.
 - On the air so far: YSF, NXDN, P25 and M17 rooms, their parrots or echo, and a D-Star repeater link. D-Star was called "better, still some robot in
   there" after 0.28.0; 0.30.0 changed the conversion again after that.
 
-## 2. What `HANDOFF.md` does not know (0.26.0 to 0.38.0)
+## 2. What `HANDOFF.md` does not know (0.26.0 to 0.39.0)
 
 `changelogs/dmrgate.md` has the details.
 
@@ -32,6 +32,7 @@ handoff in `docs/handoff/dstar_repeater/`.
 | 0.36.0 | `VoiceLevel` for DMR2YSF and for each DMR network of DMRGateway (`VoiceLevel.h` from `VOICE_LEVEL`, shared with DMR2NXDN); M17 treble (`BELOW_1K`, `LIFTS` in `M17_VOICE`); the modes on the Network card (`modes` in `system_view`) |
 | 0.37.0 | Roll back: `roll_*` and `swap_job`. `/var/lib/asl_dvs/dmrgate/rollback/versions.json` lists the versions that ran, with their programs, settings and source commits; its `keep` list is also read by Install Monitor 2.134.3. Kept source commits are held by `refs/kept/<commit>` |
 | 0.38.0 | `CVoiceCare` in `VoiceLevel.h`, in all six programs: `VoiceHelp` in the ini is 1 (automatic level) + 2 (quieter pauses) + 4 (loud word control). `aim()` is the wanted loudness, -22 dB, M17 -24. DMR2YSF and DMR2NXDN fill up an unfinished call before a new header (`m_part`); before, the header could be read as voice |
+| 0.39.0 | Page only: sticky title, tabs and `#air` (`--hh`, `--nh`, `--ah` from a ResizeObserver; off in `.phone`); `sum()`/`worst()` for the state in a System card's title bar; `shutEdit()` when leaving Edit (`netTyped` keeps a typed form); `SIZED`/`sizeOn` for the card sizes |
 
 - D-Star ports on 127.0.0.1: DMR2DSTAR listens on 62073, DMRGateway's own port is 62074, then 62075 (DMR2DSTAR, mode side) and 62076 (DStarGateway).
   DStarGateway uses 62077 to the internet.
@@ -100,7 +101,7 @@ Ask the owner before building any of these.
 - An echo or parrot test from the page that scores what comes back
 - Finding repeaters through ircDDB; an AMBE stick for D-Star
 - Late entry for YSF calls (section 4)
-- Bringing `HANDOFF.md`, `patches/`, `build.sh` and the manual up to 0.38.0
+- Bringing `HANDOFF.md`, `patches/`, `build.sh` and the manual up to 0.39.0
 - Node Controller: read the link state after a repeater link, a D-Plus row in SysMon, DMR2DSTAR as one more DMR network for DVSwitch (see the D-Star repeater handoff)
 
 **Said no or not now:** an audio link from the DM-1701 to ASL3, an FM link or relay, a second dashboard, a bench kit for the radio.
