@@ -1536,7 +1536,7 @@ class Units(Base):
         for name, text in units.items():
             self.assertTrue(text.startswith(self.m.UNIT_MARK + "\n[Unit]\n"))
             self.assertIn("DynamicUser=yes", text)
-            self.assertIn("TimeoutStopSec=10\n", text)
+            self.assertIn("TimeoutStopSec=%d\n" % (3 if "DStarGateway:" in text else 10), text)
             self.assertNotIn(WORD, text)
         self.assertIn("SupplementaryGroups=dialout", units["mmdvmhost.service"])
         self.assertNotIn("SupplementaryGroups", units["dmrgateway.service"])
@@ -2112,6 +2112,7 @@ class Status(Base):
         self.m.job_save(dict(self.m._job_blank(), commits={"net": self.m.PROGRAMS["net"]["commit"]}))
         self.assertIn("The other networks cannot stay signed in until it is found. Update on the Install card, on the Edit tab", text())
         self.net("BrandMeister", on=False)
+        self.feed("dmrgateway.service", "E: 2026-12-28 12:00:00.000 TGIF, Could not lookup the address of the master")
         self.assertTrue(text().endswith("It is tried again every 10 seconds."), text())
 
     def test_an_empty_log_is_searched_once(self):
@@ -6733,7 +6734,8 @@ class Page(Web):
         self.m.NXIDS_LEAST = 2
         self.m.Watch.read = lambda watch, args: None
         self.m.key_pick = lambda pick: (200, "Keyed up on %s." % self.m.pick_text(pick["tg"], pick["net"]))
-        self.m.send_off = lambda settings, net, whole=True: None
+        self.m.send_off = lambda settings, net: True
+        self.m.hand_quiet, self.m.hand_ear = lambda secs: True, lambda: None
         self.two()
         self.installed()
         for one in self.m.BRIDGES:
@@ -7381,6 +7383,8 @@ class Page(Web):
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_in_a_browser(self):
+        self.m.hand_quiet, self.m.hand_ear = lambda secs: True, lambda: None
+        self.m.Watch.restarted = lambda watch, began: None
         self.m._check_session = lambda token, touch=True: True
         self.older()
         self.m._gh_fetch_impl = unittest.mock.Mock(side_effect=self.m.GhRejected("no answer"))
@@ -7396,7 +7400,7 @@ class Page(Web):
         self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
         self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 BrandMeister, Logged into the master successfully")
         self.m.reach_state = lambda host: {"text": "Reachable, 38 ms", "tone": "ok"}
-        self.m.key_up = lambda _settings, number=9, whole=False: sent.append(number) or True
+        self.m.key_up = lambda _settings, number=9, whole=False, cut=False: sent.append(number) or True
         self.m.key_pick = lambda pick: (409, "Nothing was sent: TGIF is not signed in yet.") if pick["net"] == "TGIF" else self.m.KEYED.update(at=time.time()) or (200, "Keyed up.")
         sent = []
         out = self.browse(PAGE_JS)
@@ -7509,6 +7513,10 @@ class Start(Base):
         super().setUp()
         self.two()
         self.m.Watch.read = lambda watch, args: None
+        self.quiet = []
+        self.m.hand_quiet = lambda secs: self.quiet.pop(0) if self.quiet else True
+        self.m.hand_ear = lambda: None
+        self.restarted, self.m.Watch.restarted = self.m.Watch.restarted, lambda watch, began: None
         self.m.time = unittest.mock.Mock(wraps=time, sleep=lambda secs: None)
         self.m.KEY_WAIT = -1
         self.sent = []
@@ -7520,7 +7528,7 @@ class Start(Base):
     def pick(self, net="TGIF", tg="9050"):
         self.installed()
         self.m.tune({"net": net, "tg": tg})
-        self.m.key_up = lambda _settings, number=9, whole=False: self.sent.append(number) or True
+        self.m.key_up = lambda _settings, number=9, whole=False, cut=False: self.sent.append(number) or True
 
     def says(self, unit, words):
         self.m.WATCH.feed(unit, time.time(), "M: 2026-12-28 12:00:00.000 " + words)
@@ -7729,7 +7737,7 @@ class Start(Base):
         self.pick()
         self.signed_in()
 
-        def no(_settings, _number=9, _whole=False):
+        def no(_settings, _number=9, _whole=False, _cut=False):
             raise PermissionError(1, "Operation not permitted")
         self.m.key_up = no
         self.refused("could not be sent", 500)
@@ -7739,17 +7747,17 @@ class Start(Base):
         self.pick()
         self.signed_in()
         self.m.KEYS.clear()
-        cut = []
-        self.m.key_up = lambda _settings, number=9, whole=False: cut.append((number, whole))
+        hits = []
+        self.m.key_up = lambda _settings, number=9, whole=False, cut=False: hits.append((number, whole))
         self.assertEqual(self.m.start({}), (200, "Your handheld keyed up, so this page stopped its own key-up. On TG 9 the handheld connects TG 9050 on TGIF by itself."))
-        self.assertEqual((cut, list(self.m.KEYS), self.m.OFFS), ([(5004000, False), (9, False)], ["TGIF"], {}))
+        self.assertEqual((hits, list(self.m.KEYS), self.m.OFFS), ([(5004000, False)], ["TGIF"], {}))
         self.assertTrue(self.m.status_view()["tune"]["pending"])
         self.assertIn("Start: the handheld keyed up, so this page stopped its own key-up on TGIF", self.m.log_view("page"))
         self.assertNotIn("Disconnect sent", self.m.log_view("page"))
         self.m.tune({"off": True})
         self.signed_in()
         self.assertEqual(self.m.start({}), (200, "Your handheld keyed up, so this page stopped its own key-up. On TG 9 the handheld sends the disconnect by itself."))
-        self.assertEqual((cut[2:], self.m.OFFS), ([(9, False)], {}))
+        self.assertEqual((hits[1:], self.m.OFFS), ([(9, False)], {}))
 
     def ends(self):
         gate, host = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
@@ -7759,6 +7767,101 @@ class Start(Base):
             sock.settimeout(3)
         self.m.HOST_UDP, self.m.GATE_UDP = host.getsockname()[1], gate.getsockname()[1]
         return gate, host
+
+    def test_the_disconnect_waits_for_the_handheld(self):
+        self.pick()
+        self.signed_in()
+        self.m.start({})
+        self.sent.clear()
+        busy = [3]
+
+        def key_up(_settings, number=9, cut=False):
+            if number == 5004000 and busy[0]:
+                busy[0] -= 1
+                return False
+            self.sent.append(number)
+            return True
+        self.m.key_up = key_up
+        self.quiet[:] = [False, False]
+        self.assertEqual(self.m.tune_cycle({"net": "BrandMeister", "tg": "91", "key": True})[0], 200)
+        self.assertIn("Your handheld keyed up. The disconnect to TGIF waits until it stops.", self.m.log_view("page"))
+        end = time.time() + 10
+        while 5004000 not in self.sent and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual((sorted(self.sent), busy), ([9, 4000, 5004000], [0]))
+        while self.m.KEY_LOCK.locked() and time.time() < end:
+            time.sleep(0.02)
+        self.assertIn("TGIF", self.m.OFFS)
+        self.assertFalse(self.m.LATE.is_set())
+        for late, turn in ((False, False), (True, True)):
+            self.m.KEY_LOCK.acquire()
+            (self.m.LATE.set if late else self.m.LATE.clear)()
+            threading.Timer(0.3, self.m.KEY_LOCK.release).start()
+            self.assertIs(self.m.key_turn(), turn)
+            time.sleep(0 if turn else 0.5)
+        self.m.LATE.clear()
+        self.m.KEY_LOCK.release()
+        self.sent.clear()
+        nets = {net["name"]: net for net in self.m.settings_now()["nets"]}
+        self.m.leave_late([nets["BrandMeister"]])
+        self.assertEqual(self.sent, [])
+        self.m.leave_late([dict(nets["TGIF"], name="Gone"), nets["TGIF"]])
+        self.assertEqual(self.sent, [5004000])
+
+    def test_a_handheld_between_the_disconnect_and_the_switch(self):
+        ears = []
+
+        def ear():
+            ears.append(unittest.mock.MagicMock())
+            ears[-1].__bool__.return_value = True
+            return ears[-1]
+        self.m.hand_ear = ear
+        for quiet, heard, offs in (([False], b"", 2), ([], b"DMRD", 2), ([], b"", 1)):
+            self.m.hand_keyed = lambda sock, ours, wait, heard=heard: heard
+            self.m.OFFS.clear()
+            self.m.KEYS.clear()
+            self.pick()
+            self.signed_in()
+            self.m.start({})
+            self.sent.clear()
+            self.quiet[:] = quiet
+            self.assertEqual(self.m.tune_cycle({"net": "BrandMeister", "tg": "91", "key": True})[0], 200)
+            self.assertEqual((self.sent.count(5004000), self.quiet), (offs, []), (quiet, heard))
+            self.assertTrue(all(ear.__exit__.called for ear in ears))
+        self.assertEqual(len(ears), 2)
+
+    def test_a_restart_waits_for_the_new_sign_in(self):
+        self.pick()
+        self.m.Watch.restarted = self.restarted
+        signed = lambda: self.m.signed_in(self.m.settings_now(), "TGIF")
+        self.signed_in()
+        self.assertTrue(signed())
+        self.m.WATCH.net_since = 0
+        self.assertEqual(self.m.networks_restart(), "")
+        self.assertTrue(signed())
+        self.m.WATCH.net_since = 0
+        self.m.WATCH.restarted(time.time())
+        self.assertFalse(signed())
+        self.signed_in()
+        self.assertTrue(signed())
+        self.m.WATCH.restarted(self.m.WATCH.net_since - 1)
+        self.assertTrue(signed())
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_a_handheld_that_was_first_is_handed_over(self):
+        gate, host = self.ends()
+        gate.settimeout(0.4)
+        self.m.time = time
+        for kind, cut, sent in ((0x03, True, [0x03, 0x04, 0x22, 0x21]), (0x05, True, [0x05, 0x10, 0x22, 0x21]), (0x03, False, [0x03, 0x21]), (0x21, True, [0x21])):
+            hand = threading.Timer(0.04, host.sendto, (dmrd(3101234, 5000777, kind=kind, count=77, voice=RF_HEAD), ("127.0.0.1", self.m.GATE_UDP)))
+            hand.start()
+            self.assertIs(self.m.key_up(self.m.settings_now(), cut=cut), False)
+            got = []
+            with contextlib.suppress(OSError):
+                while True:
+                    got.append(gate.recv(2048))
+            self.assertEqual([data[15] & 0x3F for data in got], sent)
+            self.assertEqual({(data[5:8], data[16:20]) for data in got}, {((3101234).to_bytes(3, "big"), b"\x11\x22\x33\x44")})
 
     @unittest.skipUnless(os.geteuid() == 0, "needs root")
     def test_the_key_up_listens_for_the_handheld(self):
@@ -7781,15 +7884,15 @@ class Start(Base):
                     if len(ours) == after:
                         (gate if back else host).sendto(dmrd(3101234, 5000777, kind=kind, count=77, voice=RF_HEAD), ("127.0.0.1", host.getsockname()[1] if back else self.m.GATE_UDP))
         gate.settimeout(0.4)
-        for kind, after, back, whole, done, count in ((0x21, 5, False, False, False, 6), (0x03, 1, False, False, False, 2), (0x10, 19, False, False, False, 20), (0x21, 20, False, False, True, 20), (0x23, 5, False, False, True, 20),
-                                                      (0x22, 5, False, False, True, 20), (0x21, 5, True, False, True, 20), (0x21, 5, False, True, True, 20)):
+        for kind, after, back, done, count in ((0x21, 5, False, False, 6), (0x03, 1, False, False, 2), (0x10, 19, False, False, 20), (0x21, 20, False, True, 20), (0x23, 5, False, True, 20),
+                                               (0x22, 5, False, True, 20), (0x21, 5, True, True, 20)):
             run = threading.Thread(target=follow, args=(kind, after, back))
             run.start()
             began = time.time()
-            self.assertIs(self.m.key_up(self.m.settings_now(), whole=whole), done, (kind, after, back, whole))
+            self.assertIs(self.m.key_up(self.m.settings_now()), done, (kind, after, back))
             self.assertGreater(time.time() - began, 0.06 * after - 0.05 if not done else 1.2)
             run.join()
-            self.assertEqual((ours[0], ours[-1], [number for number, _kind in ours]), ((0, 0x21), (count - 1, 0x22), list(range(count))), (kind, after, back, whole))
+            self.assertEqual((ours[0], ours[-1], [number for number, _kind in ours]), ((0, 0x21), (count - 1, 0x22), list(range(count))), (kind, after, back))
             self.assertEqual(hand[1:], [] if done else [dmrd(3101234, 5000777, count=77, voice=RF_HEAD if kind == 0x21 else bytes.fromhex(self.m.KEY_HEAD))])
         over = threading.Event()
 
@@ -8718,6 +8821,38 @@ class RealRooms(Base):
             self.assertGreater(len(room.heard), 15)
             self.assertEqual(self.row()["text"], linked)
 
+    def keyed_early(self, *rooms):
+        self.assertEqual(self.pick(self.b.name, rooms[1][0])[0], 200)
+        self.until(lambda: self.row()["text"] == rooms[1][1])
+        for turn, wait in enumerate((0, 0.2, 0.4, 0.8)):
+            time.sleep(4)
+            num, linked = rooms[turn % 2]
+            said = []
+            press = threading.Thread(target=lambda said=said, num=num: said.append(self.pick(self.b.name, num)))
+            press.start()
+            time.sleep(wait)
+            self.talk(9, 60, SPEECH)
+            press.join()
+            self.assertEqual(said[0][0], 200)
+            self.until(lambda linked=linked: self.row()["text"] == linked)
+        time.sleep(4)
+        press = threading.Thread(target=self.pick, args=("TGIF", "9050"))
+        press.start()
+        time.sleep(0.5)
+        self.talk(9, 60, SPEECH)
+        press.join()
+        self.until(lambda: self.row()["text"] == "Ready, no room linked", 45)
+        self.assertEqual(self.pick(self.b.name, rooms[0][0])[0], 200)
+        self.until(lambda: self.row()["text"] == rooms[0][1])
+        time.sleep(4)
+        press = threading.Thread(target=self.pick, args=("TGIF", "9050"))
+        press.start()
+        time.sleep(1.5)
+        self.talk(9, 40, SPEECH)
+        press.join()
+        time.sleep(3)
+        self.until(lambda: self.row()["text"] == "Ready, no room linked", 45)
+
     def leave_and_come_back(self, room, num, linked):
         dial, off = int("%d%06d" % (self.b.prefix, num)), self.b.prefix * 1000000
         self.until(lambda: self.row()["text"] == linked)
@@ -8745,6 +8880,9 @@ class RealRooms(Base):
 
 @unittest.skipUnless(GATEWAY and BUILT["ysf"] and BUILT["link"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_YSFGATEWAY and ASL_TEST_DMR2YSF to built programs to run")
 class RealYsf(RealRooms):
+    def test_a_handheld_that_keys_up_early_gets_the_new_room(self):
+        self.keyed_early(("52", "Linked to GB-Echo"), ("74", "Linked to ES-Parrot"))
+
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[0], "52", "Linked to GB-Echo")
 
@@ -8807,6 +8945,9 @@ def nxdn_frames(src, room, count=8):
 @unittest.skipUnless(GATEWAY and BUILT["nxdn"] and BUILT["nxlink"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_NXDNGATEWAY and ASL_TEST_DMR2NXDN to built programs to run")
 class RealNxdn(RealRooms):
     names = ("NXDN",)
+
+    def test_a_handheld_that_keys_up_early_gets_the_new_room(self):
+        self.keyed_early(("22022", "Linked to PA Parrot"), ("10200", "Linked to NXDN NA"))
 
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[2], "22022", "Linked to PA Parrot")
@@ -8929,6 +9070,9 @@ def p25_frames(src, room, rounds=3):
 class RealP25(RealRooms):
     names = ("P25",)
 
+    def test_a_handheld_that_keys_up_early_gets_the_new_room(self):
+        self.keyed_early(("22022", "Linked to US-PA Parrot"), ("9050", "Linked to W2ECR"))
+
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[4], "22022", "Linked to US-PA Parrot")
 
@@ -8993,6 +9137,9 @@ class RealDStar(RealRooms):
 
     def shows(self, text, wait=20):
         self.until(lambda: self.row()["text"] == text, wait)
+
+    def test_a_handheld_that_keys_up_early_gets_the_new_room(self):
+        self.keyed_early(("XRF012 A", "Linked to XRF012 A"), ("XRF012 C", "Linked to XRF012 C"))
 
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[8], "10312", "Linked to XRF012 A")
@@ -9162,6 +9309,9 @@ class RealM17(RealRooms):
 
     def shows(self, text, wait=20):
         self.until(lambda: self.row()["text"] == text, wait)
+
+    def test_a_handheld_that_keys_up_early_gets_the_new_room(self):
+        self.keyed_early(("440484", "Linked to M17-M17 C"), ("M17-USA A", "Linked to M17-USA A"))
 
     def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
         self.keyed_over(self.rooms[6], "440484", "Linked to M17-M17 C")

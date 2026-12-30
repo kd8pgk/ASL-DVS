@@ -45,8 +45,8 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.33.0.1"
-DATE_STR = "2026-12-29"
+VERSION = "0.34.0"
+DATE_STR = "2026-12-30"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
 
@@ -4517,6 +4517,8 @@ def link_tags(links):
 
 
 SIGNED_IN = ("ok", "warn")
+LATE_WAIT = 300
+LATE = threading.Event()
 KEY_WAIT = 20
 KEY_LOCK = threading.Lock()
 KEYED = {"at": -1.0}
@@ -4548,7 +4550,18 @@ def hand_keyed(sock, ours, wait):
     return b""
 
 
-def key_up(settings, number=9, whole=False):
+def hand_ear():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP)
+    sock.bind(("127.0.0.1", 0))
+    return sock
+
+
+def hand_quiet(secs):
+    with hand_ear() as sock:
+        return not hand_keyed(sock, b"", secs)
+
+
+def key_up(settings, number=9, cut=False):
     top = int(settings["radio"]["id"]).to_bytes(3, "big") + number.to_bytes(3, "big") + int(hotspot_id(settings)).to_bytes(4, "big")
     stream = os.urandom(4)
     with HOTSPOT_LOCK, socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP) as sock:
@@ -4559,21 +4572,27 @@ def key_up(settings, number=9, whole=False):
         sock.bind(("127.0.0.1", 0))
         for count, (kind, frame) in enumerate(KEY_FRAMES):
             wait = 0.06 if count else 0.1
-            hand = time.sleep(wait) if whole else hand_keyed(sock, stream, wait)
+            hand = hand_keyed(sock, stream, wait)
             if hand:
                 if count:
                     kind, frame = KEY_FRAMES[-1]
                     send(count, top + bytes([0x80 | kind]) + stream, frame)
+                if count or not hand[15] & 0x20:
+                    spot = count - 1 if count else (hand[15] & 0x0F) + 1
+                    for kind, frame in (KEY_FRAMES[1 + spot % 6], KEY_FRAMES[-1])[:2 if cut else 0]:
+                        send(hand[4], hand[5:15] + bytes([hand[15] & 0xC0 | kind]) + hand[16:20], frame)
                     send(hand[4], hand[5:15] + bytes([hand[15] & 0xC0 | 0x21]) + hand[16:20], hand[20:53] if hand[15] & 0x20 else KEY_FRAMES[0][1])
                 return False
             send(count, top + bytes([0x80 | kind]) + stream, frame)
     return True
 
 
-def send_off(settings, net, whole=True):
-    if key_up(settings, net["prefix"] * 1000000 + int(OFF_TG), whole):
+def send_off(settings, net):
+    sent = key_up(settings, net["prefix"] * 1000000 + int(OFF_TG), bool(bridge_of(net)))
+    if sent:
         OFFS[net["name"]] = time.time()
         log_event("Disconnect sent to %s" % net["name"])
+    return sent
 
 
 def held_nets(use, calls):
@@ -4609,24 +4628,59 @@ def slot_held(use, net, seen):
 def leave_net(settings, target):
     use = look(settings)
     held = [(net, names) for net, names in held_nets(use, WATCH.refresh(settings["radio"]["limit"])["calls"]) if target not in names]
-    now = [net for net, names in held if use.open in names]
+    now, gone = [net for net, names in held if use.open in names], []
     for net in now:
         if signed_in(settings, net["name"]):
             time.sleep(slot_held(use, net["name"], WATCH.refresh(settings["radio"]["limit"])))
-            send_off(settings, net)
-            time.sleep(0.4)
-    return [net for net, _names in held if net not in now]
+            if not send_off(settings, net) or not hand_quiet(0.4):
+                continue
+        gone.append(net)
+    return [net for net, _names in held if net not in gone], gone
 
 
 def leave_rest(nets):
+    late = []
     for net in nets:
         end = time.time() + KEY_WAIT
         while not signed_in(settings_now(), net["name"]) and time.time() < end:
             WATCH.hurry()
             time.sleep(1)
         if signed_in(settings_now(), net["name"]):
-            send_off(settings_now(), net)
-            time.sleep(RF_HOLD)
+            if send_off(settings_now(), net):
+                time.sleep(RF_HOLD)
+            else:
+                late.append(net)
+    return late
+
+
+def key_turn():
+    return KEY_LOCK.acquire(timeout=RF_HOLD + 5 if LATE.is_set() else 0)
+
+
+def leave_late(nets):
+    end = time.time() + LATE_WAIT
+    while nets and time.time() < end:
+        time.sleep(1)
+        try:
+            if not hand_quiet(max(RF_HOLD, NET_HOLD) + 0.5):
+                continue
+            WATCH.hurry()
+            settings, net = settings_now(), nets[0]
+            use, seen = look(settings), WATCH.refresh(settings["radio"]["limit"])
+            if any(use.open in names and net["name"] in names for _net, names in use.links) or net["name"] not in [row["name"] for row in use.nets]:
+                nets = nets[1:]
+            elif not seen["now"] and not slot_held(use, net["name"], seen) and signed_in(settings, net["name"]) and KEY_LOCK.acquire(blocking=False):
+                LATE.set()
+                try:
+                    if send_off(settings, net):
+                        nets = nets[1:]
+                        time.sleep(RF_HOLD)
+                finally:
+                    LATE.clear()
+                    KEY_LOCK.release()
+        except OSError as exc:
+            log_event("The disconnect could not be sent: %s" % exc, "err")
+            return
 
 
 def held_off(use, pick, now):
@@ -4660,10 +4714,11 @@ def key_pick(pick):
     if held_off(use, pick, seen["now"]):
         return 409, "Someone is talking. Press Start again when they stop."
     try:
-        if pick["tg"] != OFF_TG and not pick["tg"].endswith("#"):
-            send_off(use.settings, find_net(use.settings["nets"], net), False)
-            time.sleep(0.4)
-        done = key_up(use.settings)
+        first = pick["tg"] != OFF_TG and not pick["tg"].endswith("#")
+        done = not first or send_off(use.settings, find_net(use.settings["nets"], net))
+        if done:
+            time.sleep(0.4 if first else 0)
+            done = key_up(use.settings, cut=bool(bridge_named(net)))
     except OSError as exc:
         log_event("Start: the key-up could not be sent: %s" % exc, "err")
         return 500, "The key-up could not be sent: %s" % exc
@@ -4694,7 +4749,7 @@ def start(_body):
     bad = no_key(pick)
     if bad:
         return bad
-    if not KEY_LOCK.acquire(blocking=False):
+    if not key_turn():
         return 409, "A start is already on its way."
     try:
         return key_pick(pick)
@@ -4705,23 +4760,30 @@ def start(_body):
 def tune_cycle(body):
     if body.get("key") is not True:
         return tune(body)
-    if not KEY_LOCK.acquire(blocking=False):
+    if not key_turn():
         return 409, "A start is already on its way."
     try:
-        settings, rest = settings_now(), []
+        settings, rest, gone, ear = settings_now(), [], [], None
         use, off = look(settings), body.get("off") is True
         target = {"net": use.tune["net"], "tg": OFF_TG} if off else {"net": body.get("net"), "tg": pick_num(find_net(settings["nets"], body.get("net")), body.get("tg"))}
         net = find_net(use.nets, target["net"])
         if net and no_key(target) is None:
             try:
-                rest = leave_net(settings, net["name"])
+                rest, gone = leave_net(settings, net["name"])
+                ear = hand_ear() if gone else None
             except OSError as exc:
                 log_event("The disconnect could not be sent: %s" % exc, "err")
-        code, said = tune(body)
+        with ear or contextlib.nullcontext():
+            code, said = tune(body)
+            if ear and hand_keyed(ear, b"", 0.1):
+                rest = [*gone, *rest]
         pick = tune_now(settings_now())
         if code != 200 or no_key(pick):
             return code, said
-        leave_rest(rest)
+        late = leave_rest(rest)
+        if late:
+            log_event("Your handheld keyed up. The disconnect to %s waits until it stops." % _spell([net["name"] for net in late]))
+            threading.Thread(target=leave_late, args=(late,), daemon=True).start()
         settings, now = settings_now(), WATCH.refresh(settings["radio"]["limit"])["now"]
         if now and now["way"] == "out" and held_off(look(settings), pick, now):
             return 200, "%s on %s is connected. Someone is talking on it now." % (pick_text(pick["tg"], pick["net"]), pick["net"])
@@ -5263,7 +5325,7 @@ DynamicUser=yes
 %sExecStart=%s ${CREDENTIALS_DIRECTORY}/%s
 Restart=always
 RestartSec=10
-TimeoutStopSec=10
+TimeoutStopSec=%d
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectKernelTunables=yes
@@ -5275,7 +5337,7 @@ StandardError=journal
 [Install]
 WantedBy=multi-user.target
 """ % (UNIT_MARK, text, " ".join(("network-online.target", "mosquitto.service", *after)), " ".join(("network-online.target", *wants)), more, path,
-       "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path, run, program_path(key), ini)
+       "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path, run, program_path(key), ini, 3 if key == "dstar" else 10)
 
 
 REPORT_RUN = "/run/dmrgate-radio"
@@ -5876,7 +5938,9 @@ def networks_restart(rooms=True):
         write_net_file(settings)
         if rooms:
             bridges_run(settings)
+        began = time.time()
         done = _systemctl("restart", NET_UNIT)
+        WATCH.restarted(began)
         if both and done.returncode == 0:
             done = _systemctl("try-restart", HOST_UNIT)
         WATCH.hurry()
@@ -7244,6 +7308,12 @@ class Watch:
     def hurry(self):
         with self.lock:
             self.polled = 0.0
+
+    def restarted(self, began):
+        with self.lock:
+            self.catch_up(time.time())
+            if self.net_since <= began:
+                self.nets, self.net_since = {}, time.time()
 
     def refresh(self, limit):
         with self.lock:
