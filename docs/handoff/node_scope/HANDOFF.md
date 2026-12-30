@@ -27,6 +27,9 @@ rules are binding. **This is a plan. No part of it has a go, and nothing in it h
 | The look | **The Node Controller style** (2026-12-30) |
 | The visual scopes | **A Scope tab of their own** (2026-12-30). Which pictures go on it: asked, see section 3.6 |
 | What it is for | "We want a live scope as well as robust logging. But it's the interpretation of the data. What each meter means." (sections 3 and 10) |
+| Whose fault, the internet or this node? | **Say which, and only what we can prove** (2026-12-30). Section 3.7 |
+| Wi-Fi on the Pi Zero 2 W | **Counts as this node's own side** (proposed, 2026-12-30; the owner to confirm). A weak Wi-Fi link shows as ours, not the internet's |
+| Which codec input matters | **The one in front of the codec**, in both directions (2026-12-30). Section 3.8 |
 | An Apply button for a suggested setting? | **Yes,** with a backup and Undo (section 7) |
 | The gateway in the desktop app? | **Yes** (section 12) |
 | Digital voice | "We want to be able to adjust and improve audio codecs used in digital voice" (section 9) |
@@ -119,6 +122,34 @@ cause and the right box each time, or says that there is too little to judge. Th
 | The same, turned down again in the next box | The same sentence: the damage stays, and so does the blame |
 | 5% lost on the link, and DVSwitch too quiet | The link loses pieces of the sound. DVSwitch makes the voice too quiet. |
 | Two seconds of voice | Too little voice to judge |
+
+### 3.7 Whose fault: the internet or this node
+
+We cannot control the internet, but we can show where a problem first appears. The verdict names the first place we can prove, and never more:
+
+| Where it is seen | What we can say | Words in the verdict |
+|---|---|---|
+| **Lost or late before the node** (its network port) | Not ours. The node counted what arrived | "Lost on the way in from the internet. Our box is clean." |
+| **Arrived late, the buffer held it or did not** | The line is uneven; the buffer decides whether it is heard | "Arrived late. Our buffer held it." / "Arrived late. The buffer ran empty: this is the line." |
+| **Arrived in time, lost or damaged inside the node** | Ours: the buffer, the decoder or the box after it | "Lost inside this node. Check the box and the buffer." |
+| **Our packets left the node clean** | Only that. What is lost after the node cannot be placed from here | "Our packets left clean. Anything lost after that is outside this node." |
+
+- On the pieces (7) and arrival (8) pictures, one colour is "lost before the node" and another is "lost inside it". Lost after the node is never drawn as ours.
+- **Wi-Fi:** the Pi Zero 2 W may be on Wi-Fi. This section counts the Wi-Fi link as the node's own side, so a weak link is reported as ours and the fix (antenna, distance, channel) is offered. The owner is to confirm this.
+- To place a loss after the node, the far end or the reflector's own count is needed. Until then it is "outside this node", not "the internet".
+
+### 3.8 Which codec input matters
+
+The codec has two directions, each with its own input and output:
+
+| Direction | Input to the codec | Output of the codec | What can be read on the input |
+|---|---|---|---|
+| **TX** (your radio, then the codec, then the internet) | Your radio audio: analog, so the full set of pictures | Coded packets to the internet: digital | Level, cut off, noise, background, the full wave. Check this first |
+| **RX** (the internet, then the codec, then your radio) | Coded packets from the internet: digital | Decoded audio to your radio: analog, so the full set of pictures | Lost, late and damaged pieces, arrival, and loudness from the gain bits. No wave |
+
+- The input is checked first in each direction. A fault there is marked "comes from before" on the output, so the codec is not blamed for it.
+- The full wave can be compared across a codec only on the analog side next to it: radio to box to codec on TX, and codec to box to radio on RX. The gain curve (10) and tone change (11) work there, not across the codec itself.
+- **Still to confirm:** the exact tap points against section 4, on the real node and gateway paths.
 
 ### 3.5 The live scope
 
