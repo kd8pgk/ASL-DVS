@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.39.0"
+VERSION = "0.40.0"
 DATE_STR = "2026-12-30"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -9093,7 +9093,7 @@ def log_all():
     rows += ["Other services: %s" % ", ".join("%s %s" % (row["name"], row["text"].lower()) for row in others if row["found"]) for others in (others_view(False),) if others]
     parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
                                                 ", quiet" if net["quiet"] and net["state"] == "ok" else "") + (", shares %s's sign-in" % net["shares"] if net["shares"] else "") for net in s["nets"]]),
-             ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
+             ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last heard list is on the screen."])]
     parts += log_parts([("radio", "Radio log"), ("networks", "Networks log"), *views, ("page", "This page's log")])
     if radio_report():
         parts.insert(-1, ("The DM-1701's own log", report_log(radio_report())))
@@ -13563,17 +13563,30 @@ header .up div:first-child{color:var(--amber)}
 main{max-width:1180px;margin:0 auto;padding:14px 16px 72px}
 nav{display:flex;gap:clamp(2px,.5vw,5px)}
 html:not(.phone){--pin:calc(var(--hh,0px) + var(--nh,0px));scroll-padding:calc(var(--pin) + 8px) 0 8px}
-html:not(.phone):has(#p-gateway:not([hidden])){scroll-padding-top:calc(var(--pin) + var(--ah,0px) + 14px)}
+html:not(.phone):has(#p-gateway:not([hidden])){scroll-padding-top:calc(var(--pin) + var(--ah,0px) + var(--fh,0px) + 26px)}
+html:not(.phone):has(:is(#p-system,#p-edit):not([hidden])){scroll-padding-top:calc(var(--pin) + var(--bh,0px) + 14px)}
+html:not(.phone):has(#p-gateway:not([hidden])){scroll-padding-bottom:calc(var(--kh,0px) + 18px)}
+html:not(.phone):has(#p-edit:not([hidden]) #savebar.dirty){scroll-padding-bottom:calc(var(--bar,70px) + 8px)}
+html:not(.phone):has(:is(#favcard,.pwrbar) :focus){scroll-padding:0}
 html:not(.phone) header{position:sticky;top:0;z-index:11}
 html:not(.phone) nav{position:sticky;top:calc(var(--hh,0px) - 1px);z-index:10;margin-top:-8px;padding-top:8px;background:var(--bg);box-shadow:0 1px var(--border2)}
 html:not(.phone) #air{position:sticky;top:calc((var(--pin) + 6px)/var(--z,1));z-index:4;box-shadow:0 0 0 6px var(--surface)}
 html:not(.phone) #notes{position:sticky;bottom:10px;z-index:3}
+html:not(.phone) .pwrbar{position:sticky;top:calc((var(--pin) + 6px)/var(--z,1));z-index:4;box-shadow:0 0 0 6px var(--surface)}
+html:not(.phone) #favcard{position:sticky;top:calc((var(--pin) + var(--ah,0px) + 12px - var(--th,0px))/var(--zs,1));z-index:3;box-shadow:0 0 0 6px var(--surface)}
+html:not(.phone) #listbar{position:sticky;top:calc((var(--pin) + var(--ah,0px) + var(--fh,0px) + 20px)/var(--z,1));z-index:2}
+html:not(.phone) #hcard>.cardhead{position:sticky;top:calc((var(--pin) + var(--ah,0px) + var(--fh,0px) + var(--lh,0px) + 20px)/var(--zs,1));z-index:1}
+@media (max-width:620px) and (max-height:700px),(max-height:560px){
+  html:not(.phone){--fh:0px!important}
+  html:not(.phone) #favcard{position:static}
+}
+@media (max-width:759px),(max-height:760px){html:not(.phone) #listbar,html:not(.phone) #hcard>.cardhead{position:static}}
 @media (max-height:500px){
   html:not(.phone) body:has(#p-edit:not([hidden]) #savebar.dirty) nav{position:static}
   html:not(.phone){--pin:var(--nh,0px)}
   html:not(.phone):has(#p-edit:not([hidden]) #savebar.dirty){--pin:0px}
-  html:not(.phone):has(#p-gateway:not([hidden])){scroll-padding-top:calc(var(--pin) + 8px)}
-  html:not(.phone) :is(header,#air){position:static}
+  html:not(.phone){--ah:0px!important;--bh:0px!important}
+  html:not(.phone) :is(header,#air,.pwrbar){position:static}
   html:not(.phone) nav{top:0}
 }
 nav button{min-height:44px;padding:0 18px;font-size:15px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text);background:var(--surface2);border:1px solid var(--border2);border-bottom:0;border-radius:5px 5px 0 0;cursor:pointer}
@@ -13671,7 +13684,7 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .nettop>div:first-child{flex:1 1 200px}
 .nettop h2{display:flex;align-items:center;gap:9px;padding:0;border:0;background:none;font-size:17px;overflow-wrap:anywhere}
 .nettop.one{flex-wrap:nowrap}.nettop.one .acts{flex:0 0 auto}
-:is(#idcard,#p-system) .cardhead [data-fold]{order:1}
+:is(#idcard,#p-system,#sdcard,#upcard,#others,#vtcard,#libcard) .cardhead [data-fold]{order:1}
 .nettop small{display:block;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
 .nettop .acts{flex:0 1 auto;flex-direction:row-reverse}.nettop .acts .btn{flex:1 1 auto}
 .nethead form{border-top:1px solid var(--border);background:var(--surface)}
@@ -13746,28 +13759,45 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 #heard tr.on small{color:inherit}
 #heard td:nth-child(3){white-space:normal;overflow-wrap:anywhere}
 .ht th:nth-child(4),.ht td:nth-child(4){white-space:nowrap}
-#hlist{max-height:max(320px,60vh);overflow:auto;overscroll-behavior:contain}#clist{overflow-x:auto}:is(#hlist,#clist) thead th{position:sticky;top:0;background:var(--bg)}
+:is(#hlist,#clist){overflow-x:auto}:is(#hlist,#clist) thead th{background:var(--bg)}
 #calls small{display:block;font-size:13px;font-weight:400;color:var(--soft);white-space:normal;overflow-wrap:anywhere}#calls tr:is(.on,.in) small{color:inherit}
+#duo{display:flex;flex-direction:column;gap:16px}
+#favcard,#favlist,#hcard,#callcard{overflow:clip;container-type:inline-size}
+#tform{border-bottom:0}#keyhint{padding:10px 16px;border-bottom:1px solid var(--border)}
+#listbar{display:flex;align-items:stretch;gap:8px;background:var(--surface);border-bottom:1px solid var(--blue)}
+#listbar>div{flex:1 1 0;display:flex;gap:4px}
+#listbar [role=tab]{flex:0 1 auto;min-height:48px;padding:0 14px;font-size:15px;font-weight:700;line-height:1.2;color:var(--text);background:var(--surface2);border:1px solid var(--border2);border-bottom:0;border-radius:5px 5px 0 0;cursor:pointer}
+#listbar [role=tab][aria-selected=true]{color:var(--blue);border-color:var(--blue);background:rgba(34,212,255,.16)}
+#ltip{align-self:center;flex:none;min-height:40px}
+#lists>.card{border-top:0;border-radius:0 0 5px 5px}
+html:not(.phone) #hhead{display:none}
+html:not(.phone) #hcard>.cardhead{padding:6px 12px}html:not(.phone) #hpick{margin-left:auto}
+.pwrbar{display:flex;align-items:center;gap:6px 14px;padding:6px 8px 6px 16px;background:var(--head)}
+.pwrbar h2{flex:1 1 60px;padding:0;border:0;background:none}
+.pwrbar .acts{flex:0 1 330px}.pwrbar .btn{flex:1 1 90px;min-height:40px;white-space:nowrap}
+@media (max-width:620px){.pwrbar{gap:8px;padding-left:12px}.pwrbar .acts{flex:1 1 230px;flex-wrap:nowrap}.pwrbar .btn{font-size:13px;padding:0 6px;letter-spacing:0}}
+.phone .pwrbar{position:sticky;top:0;z-index:4}.phone.typing .pwrbar{position:static}
+.phone :is(#lists,#favlist){display:none}.phone #duo{display:contents}
 @media (min-width:760px){
-  html:not(.phone) main:has(#p-heard:not([hidden])){padding-bottom:10px}
-  html:not(.phone) #p-heard:not([hidden]){display:grid;grid-template:minmax(0,1fr)/minmax(0,11fr) minmax(0,10fr);gap:12px;padding:12px;height:max(420px,calc(100vh - var(--hh,0px) - var(--nh,0px) - 74px))}
-  html:not(.phone) :is(#hlist,#clist){flex:1 1 0;max-height:none;overflow:auto;overscroll-behavior:contain}
-  html:not(.phone) #p-heard .cardhead{min-height:53px;padding:4px 12px}
-  html:not(.phone) #p-heard .cardhead button{font-size:12px;padding:0 8px;min-width:0;letter-spacing:0}
-  html:not(.phone) #p-heard :is(th,td){padding:3px 5px;font-size:14px;line-height:1.25}
-  html:not(.phone) #p-heard thead th{padding:6px 5px;font-size:13px}
-  html:not(.phone) #p-heard :is(th,td):first-child{padding-left:12px}html:not(.phone) #p-heard :is(th,td):last-child{padding-right:12px}
-  html:not(.phone) #p-heard td small,html:not(.phone) #p-heard th small{font-size:12px}
+  html:not(.phone) #duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  html:not(.phone) #lists :is(th,td){padding:5px 5px;font-size:14px;line-height:1.25}
+  html:not(.phone) #lists thead th{padding:6px 5px;font-size:13px}
+  html:not(.phone) #lists :is(th,td):first-child{padding-left:12px}html:not(.phone) #lists :is(th,td):last-child{padding-right:12px}
+  html:not(.phone) #lists :is(td,th) small{font-size:12px}
   html:not(.phone) #calls td:nth-child(4){overflow-wrap:break-word}
   html:not(.phone) .tgb{min-height:40px;line-height:1.25}
 }
 @media (min-width:760px) and (max-width:1000px){
-  html:not(.phone) #p-heard :is(th,td){font-size:13px;padding-left:3px;padding-right:3px}
-  html:not(.phone) #p-heard td small,html:not(.phone) #p-heard th small{font-size:11px}
-  html:not(.phone) #p-heard .cardhead{gap:4px;padding:4px 8px}html:not(.phone) #p-heard .cardhead button{font-size:11px;padding:0 4px}html:not(.phone) #p-heard .cardhead h2{flex:1 1 72px;font-size:14px}
+  html:not(.phone) #lists :is(th,td){font-size:13px;padding-left:3px;padding-right:3px}
+  html:not(.phone) #lists :is(td,th) small{font-size:11px}
+  html:not(.phone) #listbar [role=tab]{padding:0 8px;font-size:13px}html:not(.phone) #listbar .btn,html:not(.phone) #hcard>.cardhead button{font-size:12px;padding:0 8px;letter-spacing:0}
 }
+@container (max-width:500px){
+  html:not(.phone) :is(#tform,#tform.mods){grid-template-columns:repeat(2,minmax(min-content,1fr))}html:not(.phone) .mods #tnet{grid-column:1/-1}
+  html:not(.phone) #trow .btn{padding:0;font-size:clamp(11px,3.6cqi,13px);line-height:1.2;letter-spacing:0;white-space:normal}
+}
+@container (max-width:230px){html:not(.phone) :is(#tform,#tform.mods){grid-template-columns:minmax(0,1fr)}html:not(.phone) #trow{grid-auto-flow:row}}
 @media (min-width:760px) and (hover:hover) and (pointer:fine){html:not(.phone) .tgb{min-height:0}}
-.phone [data-tip]{display:none}
 .tip{padding:12px 16px;border-bottom:1px solid var(--border)}
 #hbad{padding:12px 16px}#hbad{white-space:pre-line;border-bottom:1px solid var(--border)}
 .cred{margin:0}.cred dt{color:var(--amber);font-weight:700;margin-top:14px}.cred dd{margin:2px 0 0;font-size:14px;text-align:left;overflow-wrap:anywhere}.cred a{color:var(--blue)}#crbody h3{margin:8px 0 -14px;font-size:15px}
@@ -13838,17 +13868,17 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;padding:0 4px;font-size:13px;letter-spacing:.08em;color:var(--muted);background:transparent}
 .phone nav button[aria-selected=true]{color:var(--blue);background:rgba(34,212,255,.12);box-shadow:0 0 10px rgba(34,212,255,.35)}
 .phone .ti{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.phone.typing nav,.phone #path,.phone #tstart,.phone #keyhint,.phone #tsave,.phone #hbad,.phone #hhint,.phone #callcard{display:none}
+.phone.typing nav,.phone #path,.phone #tstart,.phone #tsave,.phone #hbad,.phone #hhint,.phone #callcard{display:none}
 .phone .panel{flex:1 1 0;gap:10px;padding:0;border:0;background:none;overflow:auto;overscroll-behavior:contain}
 .phone .panel>*{flex-shrink:0}
 .phone #air{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 0;align-items:start}
 .phone #air>div:first-child{grid-area:1/1/2/3}.phone #airtime{grid-area:1/3}.phone #airwhat{grid-area:2/1/3/4}
 .phone #airname{min-height:1.45em}
 .phone #picks{flex:1 0 auto;gap:10px}
-.phone #picks>.card{flex:1 0 auto}
+.phone #favcard{flex:1 0 auto}
 .phone #notes{flex:none;gap:10px}
 .phone #p-gateway [data-pwr]{order:2}.phone #p-gateway [data-pwr] .body{padding:10px}.phone #p-gateway [data-pwr] .hint{display:none}
-.phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
+.phone #tform{border-bottom:1px solid var(--border);grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
 .phone #tform.mods{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
 .phone #favs{flex:1 1 0;min-height:150px;overflow-y:scroll;overscroll-behavior:contain}
 .phone #p-heard{overflow:hidden}
@@ -13874,49 +13904,44 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">DMR_1701_Gateway</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit" id="login-btn">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div><div class="lg-note">__TLS_NOTE__</div></div><div class="lg-license">DMR_1701_Gateway · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
 <main id="app" hidden>
 <div class="note" id="nextnote" hidden><div id="next" role="status" hidden></div><button class="btn small" type="button">OK</button></div>
-<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
+<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1" hidden><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b><small id="airname"></small></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
 <div id="picks">
-<section class="card col" id="favcard" style="gap:0"><h2>Favorites</h2>
+<section class="card col" id="favcard" style="gap:0"><h2 id="favhead">Favorites</h2>
 <form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><select id="tmod" aria-label="Module" hidden></select><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
-<div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
-<p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only. It stops when your handheld keys up.</p></form>
-<div id="favs"></div></section>
+<div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div></form></section>
+<div id="duo"><section class="card" id="favlist" aria-label="Favorites list"><p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only. It stops when your handheld keys up.</p><div id="favs"></div></section>
+<div id="lists"><div id="listbar"><div role="tablist" aria-label="Lists"><button type="button" role="tab" id="lt-heard" aria-controls="hcard" aria-selected="true">Last heard</button><button type="button" role="tab" id="lt-calls" aria-controls="callcard" aria-selected="false" tabindex="-1">Through this gateway</button></div><button class="btn small" type="button" id="ltip" aria-controls="hhint chint" aria-expanded="false">Help</button></div>
+<section class="card col" id="hcard" aria-label="Last heard" style="gap:0"><div class="cardhead"><h2 id="hhead">Last heard</h2><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
+<p class="hint tip" id="hhint" hidden>My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this list is on the screen. Press a talkgroup to connect to it.</p>
+<p class="hint bad" id="hbad" role="status" hidden></p>
+<div id="hlist" tabindex="0" role="region" aria-label="Last heard list"><table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></div></section>
+<section class="card col" id="callcard" aria-label="Through this gateway" style="gap:0" hidden>
+<p class="hint tip" id="chint" hidden>Leave the handheld on TG 9 to use the pick under Favorites. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p>
+<div id="clist" tabindex="0" role="region" aria-label="Through this gateway list"><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table></div></section></div>
+</div>
 <div id="notes" hidden><div class="note" id="pendnote" hidden><div class="say" id="pend" role="status" hidden></div><button class="btn small" type="button">OK</button></div></div>
 </div>
 <section id="path" aria-label="Signal path"></section>
 <section class="card" data-pwr></section>
 </div>
-<div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
-<section class="card col" id="hcard" style="gap:0"><div class="cardhead"><h2 id="hhead">Last heard</h2><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div><button class="btn small" type="button" data-tip="hhint" aria-controls="hhint" aria-describedby="hhead" aria-expanded="false">Help</button></div>
-<p class="hint tip" id="hhint" hidden>My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p>
-<p class="hint bad" id="hbad" role="status" hidden></p>
-<div id="hlist" tabindex="0" role="region" aria-label="Last heard list"><table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></div></section>
-<section class="card col" id="callcard" style="gap:0"><div class="cardhead"><h2 id="chead">Through this gateway</h2><button class="btn small" type="button" data-tip="chint" aria-controls="chint" aria-describedby="chead" aria-expanded="false">Help</button></div>
-<p class="hint tip" id="chint" hidden>Leave the handheld on TG 9 to use the pick on the Gateway tab. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p>
-<div id="clist" tabindex="0" role="region" aria-label="Through this gateway list"><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table></div></section>
-</div>
+<div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden></div>
 <div class="panel" id="p-system" role="tabpanel" aria-labelledby="tab-system" hidden>
+<section class="card pwrbar" data-pwr></section>
 <p class="warn" id="supply" role="status" style="margin:0" hidden></p>
 <section class="meters" id="meters" aria-label="Readings"></section>
 <div class="cols">
 <div class="col">
 <section class="card"><div class="cardhead"><h2 id="svhead">Services</h2><button class="btn small" type="button" data-fold="svbody" aria-controls="svbody" aria-describedby="svhead" aria-expanded="false">Show</button><span class="sum" id="svsum"></span></div><div id="svbody" style="display:none"><div id="svcs"></div></div></section>
-<section class="card"><div class="cardhead"><h2 id="lghead">Logs</h2><button class="btn small" type="button" data-fold="lgbody" aria-controls="lgbody" aria-describedby="lghead" aria-expanded="false">Show</button></div><div id="lgbody" style="display:none"><div class="cardhead"><div class="pick" id="logpick" role="group" aria-label="Log"></div><div class="step-actions"><button class="btn small" type="button" id="logcopy" title="Copies the log shown here">Copy</button><button class="btn small" type="button" id="logmodes" title="Copies the logs of all the modes and their sliders" hidden>Copy all modes</button><button class="btn small" type="button" id="logall" title="Copies every log and the state of each network">Copy all</button></div></div><div class="body"><pre class="asl3-console" id="logtext" tabindex="0" aria-label="Log lines"></pre></div></div></section>
-<section class="card"><div class="cardhead"><h2 id="sdhead">SD card</h2><button class="btn small" type="button" data-fold="sdbody" aria-controls="sdbody" aria-describedby="sdhead" aria-expanded="false">Show</button><span class="sum" id="sdsum"></span></div><div id="sdbody" style="display:none"><dl id="sdfacts"></dl><div class="body" style="border-top:1px solid var(--border)"><p class="hint" id="sdnote" role="status" hidden></p><button class="btn blue" type="button" id="sdtest">Test the card</button></div></div></section>
-<section class="card" id="upcard"><div class="cardhead"><h2 id="uphead">Updates</h2><button class="btn small" type="button" data-fold="upall" aria-controls="upall" aria-describedby="uphead" aria-expanded="false">Show</button><span class="sum" id="upsum"></span><button class="btn small green" type="button" id="upget">Update</button></div><div id="upall" style="display:none"><dl id="upfacts"></dl>
-<div class="body" style="border-top:1px solid var(--border)"><button class="btn blue" type="button" id="upcheck">Check GitHub</button></div>
-<div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div></div></section>
 </div>
 <div class="col">
-<section class="card" id="others" hidden><div class="cardhead"><h2 id="oshead">Other services on this Pi</h2><button class="btn small" type="button" data-fold="osbody" aria-controls="osbody" aria-describedby="oshead" aria-expanded="false">Show</button><span class="sum" id="ossum"></span></div><div id="osbody" style="display:none"><div id="osvcs"></div><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">A service you turn off here stays off, also after a restart, until you turn it back on. Uninstalling DMR_1701_Gateway turns it back on.</p></div></section>
 <section class="card"><div class="cardhead"><h2 id="nthead">Network</h2><button class="btn small" type="button" data-fold="ntbody" aria-controls="ntbody" aria-describedby="nthead" aria-expanded="false">Show</button><span class="sum" id="ntsum"></span></div><div id="ntbody" style="display:none"><dl id="netfacts"></dl></div></section>
-<section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button><span class="sum" id="vtsum"></span></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><div class="row"><button class="btn blue" type="button" id="vtest">Test the voice</button><button class="btn" type="button" id="vtcopy" hidden>Copy the results</button></div><p class="hint">Keeps your next call to an echo or parrot room, before and after the conversion, so that it can be played through the converter again. Pick the room, press the button, and say one short sentence. The copied text holds your voice, call sign and ID.</p><div class="row"><button class="btn" type="button" id="ekeep">Keep my next echo call</button><button class="btn" type="button" id="logecho" hidden>Copy the echo call</button></div></div></div></section>
-<section class="card"><div class="cardhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button><span class="sum" id="libsum"></span></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. The last three you used stay here for Roll back, with their programs and settings. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
-<section class="card" data-pwr></section>
-</div></div></div>
+</div></div>
+<section class="card"><div class="cardhead"><h2 id="lghead">Logs</h2><button class="btn small" type="button" data-fold="lgbody" aria-controls="lgbody" aria-describedby="lghead" aria-expanded="false">Show</button></div><div id="lgbody" style="display:none"><div class="cardhead"><div class="pick" id="logpick" role="group" aria-label="Log"></div><div class="step-actions"><button class="btn small" type="button" id="logcopy" title="Copies the log shown here">Copy</button><button class="btn small" type="button" id="logmodes" title="Copies the logs of all the modes and their sliders" hidden>Copy all modes</button><button class="btn small" type="button" id="logall" title="Copies every log and the state of each network">Copy all</button></div></div><div class="body"><pre class="asl3-console" id="logtext" tabindex="0" aria-label="Log lines"></pre></div></div></section>
+</div>
 <div class="panel" id="p-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
+<section class="card pwrbar" data-pwr></section>
 <section class="card"><div class="nethead"><div class="nettop one"><div><h2 id="hothead">Hotspot settings</h2><small id="hotline"></small></div><div class="acts"><button class="btn small" type="button" data-fold="rform" aria-controls="rform" aria-describedby="hothead" aria-expanded="false">Show</button></div></div></div><form class="body" id="rform" style="display:none" autocomplete="off">
 <div class="row"><div><label for="freq">Frequency, MHz (send and receive)</label><input id="freq" inputmode="decimal" maxlength="9" aria-describedby="freqnote"></div>
 <div><label for="cc">Color code</label><select id="cc"></select></div></div>
@@ -13953,6 +13978,13 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card" id="idcard"><div class="cardhead"><h2 id="idhead">User IDs and servers</h2><div class="step-actions"><button class="btn small" type="button" data-fold="idbody" aria-controls="idbody" aria-describedby="idhead" aria-expanded="false">Show</button><button class="btn small green" type="button" id="idget">Download</button><button class="btn small red" type="button" id="iddrop">Remove</button></div></div><div id="idbody" style="display:none"><dl id="idfacts"></dl>
 <div class="body"><div class="bar-row" id="idbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="idsaid" role="status" hidden></p><div class="pick" id="iddaily" role="group" aria-label="Daily updates"></div><p class="hint">User IDs from radioid.net, about 17 MB: with them this page shows the call sign and name behind a DMR ID. Servers from the DMR host file of Pi-Star (pistar.uk): the Name and Server lists of a network come from it, and it is fetched by itself when you open them. YSF, NXDN, P25, D-Star and M17 rooms, and the NXDN IDs, come from the same site while DMR2YSF, DMR2NXDN, DMR2P25, DMR2DSTAR or DMR2M17 is on. The daily update runs at night, while nobody talks.</p></div></div></section>
 <section class="card" id="fcard"><div class="cardhead"><h2 id="fhead">Config files</h2><button class="btn small" type="button" data-fold="fbody" aria-controls="fbody" aria-describedby="fhead" aria-expanded="false">Show</button></div><div id="fbody" style="display:none"><div id="files"></div><p class="hint" style="padding:12px 16px;margin:0">A line you change in an .ini file stays that way until you change the same setting on this page. A talkgroup you pick writes the picked network's rules again.</p></div></section>
+<section class="card" id="sdcard"><div class="cardhead"><h2 id="sdhead">SD card</h2><button class="btn small" type="button" data-fold="sdbody" aria-controls="sdbody" aria-describedby="sdhead" aria-expanded="false">Show</button><span class="sum" id="sdsum"></span></div><div id="sdbody" style="display:none"><dl id="sdfacts"></dl><div class="body" style="border-top:1px solid var(--border)"><p class="hint" id="sdnote" role="status" hidden></p><button class="btn blue" type="button" id="sdtest">Test the card</button></div></div></section>
+<section class="card" id="upcard"><div class="cardhead"><h2 id="uphead">Updates</h2><button class="btn small" type="button" data-fold="upall" aria-controls="upall" aria-describedby="uphead" aria-expanded="false">Show</button><span class="sum" id="upsum"></span><button class="btn small green" type="button" id="upget">Update</button></div><div id="upall" style="display:none"><dl id="upfacts"></dl>
+<div class="body" style="border-top:1px solid var(--border)"><button class="btn blue" type="button" id="upcheck">Check GitHub</button></div>
+<div class="body" id="upbody" style="border-top:1px solid var(--border)"><div class="pick" id="upchan" role="group" aria-label="Update channel"></div><div id="upbar" hidden><p class="hint"></p><div class="bar"><i></i></div></div><p class="hint" id="upsaid" role="status" hidden></p><div id="upbox" hidden><div class="step-actions"><span class="step-title">Install output</span><button class="btn small" type="button" id="upcopy" aria-label="Copy the install output">Copy</button></div><pre class="asl3-console" id="upout" tabindex="0" aria-label="Install output"></pre></div></div></div></section>
+<section class="card" id="others" hidden><div class="cardhead"><h2 id="oshead">Other services on this Pi</h2><button class="btn small" type="button" data-fold="osbody" aria-controls="osbody" aria-describedby="oshead" aria-expanded="false">Show</button><span class="sum" id="ossum"></span></div><div id="osbody" style="display:none"><div id="osvcs"></div><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">A service you turn off here stays off, also after a restart, until you turn it back on. Uninstalling DMR_1701_Gateway turns it back on.</p></div></section>
+<section class="card" id="vtcard"><div class="cardhead"><h2 id="vthead">Voice test</h2><button class="btn small" type="button" data-fold="vtbody" aria-controls="vtbody" aria-describedby="vthead" aria-expanded="false">Show</button><span class="sum" id="vtsum"></span></div><div id="vtbody" style="display:none"><dl id="vtfacts" aria-live="polite"></dl><div class="body"><p class="hint">Runs a made-up voice of known loudness, pitch and tone through the converter of each network, both ways, and checks what comes out. Nothing goes on the air or to a network.</p><div class="row"><button class="btn blue" type="button" id="vtest">Test the voice</button><button class="btn" type="button" id="vtcopy" hidden>Copy the results</button></div><p class="hint">Keeps your next call to an echo or parrot room, before and after the conversion, so that it can be played through the converter again. Pick the room, press the button, and say one short sentence. The copied text holds your voice, call sign and ID.</p><div class="row"><button class="btn" type="button" id="ekeep">Keep my next echo call</button><button class="btn" type="button" id="logecho" hidden>Copy the echo call</button></div></div></div></section>
+<section class="card" id="libcard"><div class="cardhead"><h2 id="uplibname">Library</h2><button class="btn small" type="button" data-fold="uplib" aria-controls="uplib" aria-describedby="uplibname" aria-expanded="false">Show</button><span class="sum" id="libsum"></span></div><div id="uplib" style="display:none"><div id="uprows"></div><div class="body"><p class="hint">Versions of this page kept on this Pi. The last three you used stay here for Roll back, with their programs and settings. Install Monitor uses the same list.</p><button class="btn blue" type="button" id="upfile">Upload a file</button><input type="file" id="upfin" accept=".py" hidden></div></div></section>
 <section class="card" id="tscard"><div class="cardhead"><h2 id="tshead">Text size</h2><button class="btn small" type="button" data-fold="tsbody" aria-controls="tsbody" aria-describedby="tshead" aria-expanded="false">Show</button></div><div class="body" id="tsbody" style="display:none"><div id="tsrows"></div><p class="hint">Each one has its own size. It is kept in this web browser, so a phone and a computer can differ. This card stays at full size, so you can always change it back.</p></div></section>
 <section class="card" id="incard"><div class="cardhead"><h2 id="inhead">Install</h2><button class="btn small" type="button" data-fold="inbody" aria-controls="inbody" aria-describedby="inhead" aria-expanded="true">Hide</button></div><div class="body" id="inbody">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
@@ -14004,7 +14036,6 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <dt>Last heard</dt><dd>From the public pages of BrandMeister, TGIF, FreeDMR, FreeSTAR, QuadNet, AmComm, ADN and Ham United. Each network owns its data.</dd>
 </dl>
 </div></section>
-<section class="card" data-pwr></section>
 </div>
 </main>
 <div class="note" id="toastnote" hidden><div id="toast" role="status" hidden></div><button class="btn small" type="button">OK</button></div>
@@ -14025,7 +14056,7 @@ function say(t){
   t=t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
   return/\bSystem tab\b/.test(t)?t+DESK:t;
 }
-let tab="gateway",drawn="",drawnMore="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",logSliders="",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
+let radioTyped=false,tab="gateway",drawn="",drawnMore="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",logSliders="",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
 let toastTimer=0,_copyCmdOnly=false;
@@ -14166,10 +14197,10 @@ function freqNote(){
   n.textContent=text;n.className=cls;
 }
 function drawPower(){
-  pickRow($("power"),saved.powers.map((t,i)=>[i,t]),power,(v)=>{power=v;drawPower();});
+  pickRow($("power"),saved.powers.map((t,i)=>[i,t]),power,(v)=>{power=v;radioTyped=true;drawPower();});
   const hot=power>1,n=$("pownote");n.textContent=hot?"More heat and battery use on long calls. A hotspot in the same room rarely needs it.":"Enough for a handheld in or near the house.";n.className=hot?"hint warn":"hint";
 }
-function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("nxid").value=r.nxid;$("nxend").value=r.nxend;$("m17end").value=r.m17end;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();nxNote();}
+function showRadio(){radioTyped=false;const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("nxid").value=r.nxid;$("nxend").value=r.nxend;$("m17end").value=r.m17end;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();nxNote();}
 const modeNet=(mode)=>saved.nets.find((n)=>n.on&&n.rooms&&n.rooms.mode===mode);
 function nxNote(){
   const n=modeNet("NXDN"),own=n&&n.rooms.own,end=$("nxend").value,call=$("call").value.trim().toUpperCase()||"your call sign";$("nxset").hidden=!n;$("nxid").placeholder=own&&!own.typed?String(own.id):"";
@@ -14247,7 +14278,7 @@ function take(next,at,drop){
 function editNote(){
   const on=unsaved(),p=$("enote"),all=saved.favs.length,t=on?"Favorites not saved yet.":count(saved.nets.length,"network")+", "+count(all,"favorite")+(all?": "+saved.nets.map((n)=>[savedOn(n.name).length,n.name]).filter(([c])=>c).map(([c,n])=>c+" on "+n).join(", "):"")+".";
   $("savebar").classList.toggle("dirty",on);for(const b of [$("esave"),...document.querySelectorAll("[data-save]")])b.disabled=!on;p.className=on?"warn":"";if(p.textContent!==t)p.textContent=t;
-  document.body.style.setProperty("--bar",$("savebar").getBoundingClientRect().height+"px");
+  document.documentElement.style.setProperty("--bar",$("savebar").getBoundingClientRect().height+"px");
 }
 function redraw(name,i,want){
   drawCards();const c=$(sectionOf(name)),r=[...c.querySelectorAll(".slot")].slice(0,i+1).filter((x)=>!x.matches(".blank")).pop(),b=r?r.querySelector(want+":not(:disabled)")||r.querySelector(".red"):c.previousElementSibling.querySelector(".acts .btn:last-child");
@@ -14746,7 +14777,7 @@ function drawStatus(s){
   facts($("facts"),rows);
   put($("dmline"),[el("span",s.radio?s.host.tone:"bad",s.radio?"Connected by USB, "+s.host.text.charAt(0).toLowerCase()+s.host.text.slice(1):"Not plugged in")]);
   drawInstall(s.install);drawGate(s);
-  if(first){first=false;if(s.install.complete&&!s.install.update)$("crcard").before($("incard"));else $("p-edit").prepend($("incard"));if(!s.install.complete&&tab==="gateway")show("edit");}
+  if(first){first=false;if(s.install.complete&&!s.install.update)$("crcard").before($("incard"));else $("p-edit").firstElementChild.after($("incard"));if(!s.install.complete&&tab==="gateway")show("edit");}
   if(saved&&saved.installed!==s.install.complete){saved.installed=s.install.complete;saveNames();}
 }
 const cards={},outs={};let slowNow=null;
@@ -14818,7 +14849,16 @@ function drawHeard(d){
 }
 async function heardGo(b,r){if(await ask("Connect to "+tgText(r.tg)+"?",(r.name?r.name+" on ":"")+r.net+" goes on TG 9 of your handheld.","Connect","blue"))go(b,r.net,r.tg);}
 function drawHeardPick(){pickRow($("hpick"),[[false,"My talkgroups"],[true,"Everything"]],heardAll,(v)=>{if(v!==heardAll){heardLast=null;holdHeard(false);}heardAll=v;drawHeardPick();tick();});}
-async function loadHeard(){const all=heardAll,d=await api("/api/heard"+(all?"?all=1":""));if(all===heardAll&&tab==="heard")drawHeard(d);}
+async function loadHeard(){const all=heardAll,d=await api("/api/heard"+(all?"?all=1":""));if(all===heardAll&&listing())drawHeard(d);}
+let list="heard";
+const listing=()=>tab===(phone?"heard":"gateway")&&list==="heard";
+function showList(name){
+  list=name;for(const [n,card] of [["heard","hcard"],["calls","callcard"]]){const on=n===name,b=$("lt-"+n);$(card).hidden=!on;b.setAttribute("aria-selected",String(on));b.tabIndex=on?0:-1;}
+  tips();if(name==="heard")tick();
+  const at=$(name==="heard"?"hcard":"callcard").getBoundingClientRect().top-$("listbar").getBoundingClientRect().bottom;if(at<-1)scrollBy(0,at);
+}
+let tipOn=false;
+function tips(){$("hhint").hidden=$("chint").hidden=!tipOn;$("ltip").setAttribute("aria-expanded",String(tipOn));}
 const gb=(n)=>(n/1e9).toFixed(1)+" GB";
 function meter(name,value,sub,pct,cls){const m=el("div","meter"),b=el("div","bar"),i=el("i");i.style.width=Math.max(0,Math.min(100,pct||0))+"%";if(cls)i.style.background="var(--"+cls+")";b.append(i);m.append(el("div","",name),el("b","",value),b,el("small","",sub));return m;}
 const sum=(id,text,tone)=>{const n=$(id);if(n.textContent!==text)n.textContent=text;n.className="sum "+(tone||"");};
@@ -14853,12 +14893,13 @@ function drawService(x){
   row.append(name,el("div",x.tone,x.text),acts);return row;
 }
 const sizes={},SIZES_KEY="dmrgate-text-size";
-const SIZED={favs:"favcard",heard:"hcard",calls:"callcard"};
+const SIZED={favs:["favcard","favlist"],heard:["hcard"],calls:["callcard"]};
+const inGate=(name)=>name==="favs"||!phone&&!!SIZED[name];
 function sizeOn(name,v){
   const zoom=(id,z)=>{$(id).style.zoom=z===1?"":String(z);};
-  sizes[name]=v;zoom(SIZED[name]||"p-"+name,v/(name==="favs"?sizes.gateway:100));
+  sizes[name]=v;for(const id of SIZED[name]||["p-"+name]){zoom(id,v/(inGate(name)?sizes.gateway:100));$(id).style.setProperty(SIZED[name]?"--zs":"--z",v/100);}
   if(name==="edit")zoom("tscard",100/v);
-  if(name==="gateway"){$("p-gateway").style.setProperty("--z",v/100);if(sizes.favs)sizeOn("favs",sizes.favs);}
+  if(name==="gateway")for(const n in SIZED)if(sizes[n]&&inGate(n))sizeOn(n,sizes[n]);
 }
 function slider(id,title,min,max,step,value,text){
   const l=el("label","",title),w=el("span","sl"),i=el("input"),o=el("output","",text);
@@ -14946,22 +14987,22 @@ async function tick(){
   clearTimeout(timer);
   if($("app").hidden)return;
   if(!document.hidden){
-    try{const d=await api("/api/status");if(d.version!=="__VERSION__"&&["gateway","heard","system"].includes(tab)&&!unsaved()&&!ufName&&!$("ask").open){location.hash=tab;location.reload();return;}drawStatus(d);if(d.lists!==saved.lists&&!busy&&!(tab==="edit"&&(netOpen||$("nets").contains(document.activeElement))))await reload();if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
+    try{const d=await api("/api/status");if(d.version!=="__VERSION__"&&!(tab==="edit"&&(netOpen||radioTyped))&&!unsaved()&&!ufName&&!$("ask").open){location.hash=tab;location.reload();return;}drawStatus(d);if(d.lists!==saved.lists&&!busy&&!(tab==="edit"&&(netOpen||$("nets").contains(document.activeElement))))await reload();if(tab==="system"||tab==="edit")drawSystem(await api("/api/system"));if(tab==="system")await loadLog(false);if(listing())await loadHeard();}
     catch(e){if($("app").hidden)return;tell($("next"),e.message+" Trying again.","fail");}
   }
-  clearTimeout(timer);timer=setTimeout(tick,tab==="system"?(upBusy?1500:5000):tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
+  clearTimeout(timer);timer=setTimeout(tick,upBusy&&(tab==="system"||tab==="edit")?1500:tab==="system"?5000:tab==="edit"&&!(status&&status.install.running)?4000:2000);
 }
-const TABS=phone?["gateway","heard","edit"]:["gateway","heard","system","edit"];
+const TABS=phone?["gateway","heard","edit"]:["gateway","system","edit"];
 function shutEdit(){
   const stay=status&&inLive(status.install);
   for(const b of document.querySelectorAll("#p-edit [data-fold]"))if(b.dataset.fold!=="inbody"||!stay)_edCollapsed[b.dataset.fold]=true;
   applyEdCollapsed();foldMarks();if(netOpen&&!netTyped)closeNet();
 }
-function show(name){if(name!==tab){if(tab==="edit")shutEdit();if(!phone)scrollTo(0,0);}tab=name;seat();for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="heard")drawHeardPick();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
+function show(name){if(name!==tab){if(tab==="edit")shutEdit();if(!phone)scrollTo(0,0);}tab=name;seat();for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="edit")loadIds();if(name==="edit"&&saved){editNote();loadFiles();}tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 if(phone){
   document.documentElement.classList.add("phone");
-  $("tab-system").hidden=true;
+  $("tab-system").hidden=true;$("tab-heard").hidden=false;$("p-heard").append($("hcard"));$("favcard").append($("favs"));
   const tall={},typing=()=>{const w=innerWidth;tall[w]=Math.max(tall[w]||0,innerHeight);document.documentElement.classList.toggle("typing",innerHeight<tall[w]-140);};
   typing();addEventListener("resize",typing);
   let warned=0;
@@ -14975,15 +15016,21 @@ if(phone){
     warned=Date.now();toast("The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.",true);return true;
   };
 }
+drawHeardPick();
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 seat();for(const n of["nextnote","pendnote","toastnote"])$(n).addEventListener("click",dismiss);
 $("tnum").addEventListener("input",()=>{$("tnum").value=typedNum($("tnum").value,$("tnet").value);});
 tmodLook=modules($("tnum"),$("tmod"),()=>{},()=>modeOf($("tnet").value));
 const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();if(b.dataset.fold==="lgbody")loadLog(true);}});
-for(const b of document.querySelectorAll("[data-tip]"))b.addEventListener("click",()=>{const t=$(b.dataset.tip);t.hidden=!t.hidden;b.setAttribute("aria-expanded",String(!t.hidden));});
-for(const id of ["dmbody","cpbody","idbody","fbody","tsbody","uplib","vtbody","crbody","svbody","lgbody","sdbody","upall","osbody","ntbody","pwbody"])fold(id,true);
-if(!phone){const pin=()=>{for(const [name,id] of [["hh","top"],["nh","tab-gateway"],["ah","air"]]){const n=name==="nh"?$(id).parentNode:$(id);document.documentElement.style.setProperty("--"+name,n.getBoundingClientRect().height+"px");}},seen_=new ResizeObserver(pin);for(const n of [$("top"),$("tab-gateway").parentNode,$("air")])seen_.observe(n);pin();}
+$("ltip").addEventListener("click",()=>{tipOn=!tipOn;tips();});
+for(const [n,o] of [["heard","calls"],["calls","heard"]]){$("lt-"+n).addEventListener("click",()=>showList(n));$("lt-"+n).addEventListener("keydown",(e)=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){showList(o);$("lt-"+o).focus();}});}
+for(const id of ["dmbody","cpbody","idbody","fbody","tsbody","uplib","vtbody","crbody","svbody","lgbody","sdbody","upall","osbody","ntbody"])fold(id,true);
+if(!phone){
+  const bars=[["hh",()=>[$("top")]],["nh",()=>[$("tab-gateway").parentNode]],["ah",()=>[$("air")]],["th",()=>[$("favhead")]],["fh",()=>[$("tform")]],["lh",()=>[$("listbar")]],["kh",()=>[$("notes")]],["bh",()=>[...document.querySelectorAll(".pwrbar")]]];
+  const pin=()=>{for(const [name,all] of bars)document.documentElement.style.setProperty("--"+name,Math.max(...all().map((n)=>n.getBoundingClientRect().height))+"px");},seen_=new ResizeObserver(pin);
+  for(const [,all] of bars)for(const n of all())seen_.observe(n);pin();
+}
 $("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
 $("uf-find-inp").addEventListener("input",()=>findStart("uf"));$("uf-find-inp").addEventListener("keydown",(e)=>findKey(e,"uf"));
 const ufStep=(way)=>{findStep("uf",way);if(matchMedia("(hover:hover)").matches)$("uf-textarea").focus({preventScroll:true});};
@@ -15027,6 +15074,7 @@ $("ffin").addEventListener("change",()=>{const f=$("ffin").files[0];if(!f)return
 $("freq").addEventListener("input",()=>{$("freq").value=$("freq").value.replace(/[^0-9.]/g,"");freqNote();});
 for(const [i,not] of [["nxend",/[^A-Z0-9]/g],["m17end",/[^A-Z]/g],["call",null]])$(i).addEventListener("input",()=>{if(not)$(i).value=$(i).value.toUpperCase().replace(not,"");nxNote();});
 for(const i of ["did","suffix","nxid"])$(i).addEventListener("input",()=>{$(i).value=$(i).value.replace(/\D/g,"");});
+for(const kind of ["input","change"])$("rform").addEventListener(kind,()=>{radioTyped=true;});
 $("rform").addEventListener("submit",(e)=>{e.preventDefault();act($("rsave"),async()=>{
   const d=await api("/api/settings",{radio:{freq:$("freq").value,cc:$("cc").value,power:power,call:$("call").value,id:$("did").value,suffix:$("suffix").value,nxid:$("nxid").value,nxend:$("nxend").value,m17end:$("m17end").value,cwid:$("cwid").value,limit:$("limit").value}});
   take(await api("/api/settings"));showRadio();showLists();return d;});});
@@ -15062,8 +15110,7 @@ function powerCard(card){
     acts.append(b);
   }
   body.append(acts,el("p","hint","Each one asks first. The radio leaves hotspot mode about 20 seconds after the Pi stops."));
-  if(!card.closest("#p-system")){put(card,[el("h2","","Power"),body]);return;}
-  const top=el("div","cardhead"),h=el("h2","","Power"),b=el("button","btn small","Show");h.id="pwhead";body.id=b.dataset.fold="pwbody";b.type="button";b.setAttribute("aria-controls","pwbody");b.setAttribute("aria-describedby","pwhead");top.append(h,b);put(card,[top,body]);
+  if(card.matches(".pwrbar"))put(card,[el("h2","","Power"),acts]);else put(card,[el("h2","","Power"),body]);
 }
 document.querySelectorAll("[data-pwr]").forEach(powerCard);
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});}catch(e){}showLogin();});
