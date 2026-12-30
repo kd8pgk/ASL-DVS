@@ -4821,8 +4821,8 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.click("#tab-edit");
   out.edit.push(await page.isVisible("#nform"), await page.inputValue("#nword"));
   const phone = await opened(390, 844, { userAgent: "Mozilla/5.0 Chrome/140.0 Mobile GatewayApp/0.1.0" });
-  await phone.click("#tab-heard");
-  out.phone = await phone.evaluate(() => [getComputedStyle(document.querySelector("#top")).position, getComputedStyle(document.querySelector("#air")).position, getComputedStyle(document.querySelector("#favs")).overflowY, [...document.querySelectorAll("#ltip, #listbar")].filter((n) => n.getClientRects().length).length, document.querySelector("#hcard").getClientRects().length]);
+  await phone.click("#lt-heard");
+  out.phone = await phone.evaluate(() => [getComputedStyle(document.querySelector("#top")).position, getComputedStyle(document.querySelector("#air")).position, getComputedStyle(document.querySelector("#hcard")).overflowY, [...document.querySelectorAll("#ltip, #keyhint, #favlist, #callcard")].filter((n) => n.getClientRects().length).length, document.querySelector("#hcard").getClientRects().length]);
   await browser.close();
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e.stack || e); process.exit(1); });
@@ -5274,7 +5274,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   };
   const size = async (width, height, state) => {
     const page = await open(width, height, true, state), got = [];
-    for (const tab of ["gateway", "heard", "edit"]) { await page.click("#tab-" + tab); if (tab === "edit") for (const b of await page.$$("#p-edit [data-fold]")) if (await b.isVisible()) await b.click(); await page.waitForTimeout(120); got.push(await fits(page)); }
+    for (const tab of ["gateway", "system", "edit"]) { await page.click("#tab-" + tab); if (tab === "edit") for (const b of await page.$$("#p-edit [data-fold]")) if (await b.isVisible()) await b.click(); await page.waitForTimeout(120); got.push(await fits(page)); }
     await page.click("#tab-gateway");
     const last = page.locator("#favs .fav").nth(9);
     await last.scrollIntoViewIfNeeded();
@@ -5294,8 +5294,14 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     out.gateway = await shown(page);
     out.off = await page.evaluate(() => document.querySelector("#trow #txoff").textContent);
     out.back.push(await back(page));
-    await page.click("#tab-heard");
-    out.heard = await shown(page);
+    out.lists = [];
+    for (const name of ["favs", "calls", "heard"]) {
+      await page.click("#lt-" + name);
+      out.lists.push(await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), on = ["favlist", "hcard", "callcard"].filter((id) => document.getElementById(id).getClientRects().length); return [on.join(), Math.abs(at(on[0]).top - at("listbar").bottom) < 1, at(on[0]).height > 200, at(on[0]).bottom <= document.querySelector("nav").getBoundingClientRect().top]; }));
+    }
+    await page.click("#tab-system");
+    await page.waitForSelector("#p-system .svc", { state: "attached" });
+    out.system = await shown(page);
     out.back.push(await back(page), await page.getAttribute("#tab-gateway", "aria-selected"));
     await page.click("#tab-edit");
     await page.waitForSelector("#idfacts dd", { state: "attached" });
@@ -7554,8 +7560,9 @@ class Page(Web):
         self.assertEqual(out["plain"]["cards"], ["air", "Favorites", "Power"])
         self.assertEqual(out["plain"]["buttons"], ["Connect", "Save", "Start", "Disconnect", "Transmit off", "Last heard", "Through this gateway", "Help", "Pause", "My talkgroups", "Everything", "WorldwideTG 91, BrandMeister", "OK", "Restart Pi", "Shut down"])
         self.assertEqual(out["plainBack"], ["undefined", ""])
-        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "OK", "Restart Pi", "Shut down"]})
-        self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
+        self.assertEqual(out["gateway"], {"tabs": ["Gateway", "System", "Edit"], "cards": ["air", "Power"], "buttons": ["Connect", "Disconnect", "Transmit off", "Favorites", "Last heard", "Through this gateway", "OK", "Restart Pi", "Shut down"]})
+        self.assertEqual((out["system"]["cards"], out["off"]), (["Power", "Services", "Network", "Logs"], "Transmit off"))
+        self.assertEqual(out["lists"], [["favlist", True, True, True], ["callcard", True, True, True], ["hcard", True, True, True]])
         self.assertEqual(out["edit"], ["Power", "Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "DMR2P25", "DMR2DSTAR", "DMR2M17", "Copy from your node", "User IDs and servers", "Config files", "SD card", "Updates", "Voice test", "Library", "Text size", "Install", "Credits"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
@@ -7564,7 +7571,7 @@ class Page(Web):
         self.assertEqual(out["words"][0][0], "TGIF: " + self.m.DROPS_SAYS)
         self.assertEqual(out["words"][1][0], "Add your call sign on the Edit tab to go on the air.")
         self.assertEqual(out["words"][2][0], "Press Install on the Edit tab to build the hotspot programs.")
-        self.assertEqual(out["words"][6][0], system + " That is on the dashboard, in a web browser.")
+        self.assertEqual(out["words"][6][0], system)
         self.assertEqual(out["words"][3][1], "TG 9050 on TGIF is picked. Connect again, or key up once on TG 9, to start it.")
         self.assertRegex(out["words"][4][1], r"Press Disconnect again, or key up once on TG 9, to tell TGIF to disconnect")
         self.assertRegex(out["words"][5][0], r"^The DM-1701 lost your handheld's signal at [0-9: APM]+, after 1\.1 seconds\. If it is near the DM-1701, use its lowest power or move it farther away\.$")
@@ -7726,7 +7733,7 @@ class Page(Web):
         self.assertEqual(out["stayed"], out["opened"])
         self.assertEqual(out["edit"], [True, [], False, "Not saved", out["edit"][4], True, "half typed"])
         self.assertIn("not saved", out["edit"][4])
-        self.assertEqual(out["phone"], ["static", "static", "scroll", 0, 1])
+        self.assertEqual(out["phone"], ["static", "static", "auto", 0, 1])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_power_cards(self):
@@ -7757,7 +7764,7 @@ class Page(Web):
                 self.assertAlmostEqual(small / full, size, delta=.05)
         self.assertEqual((out["odd"], out["damaged"]), (["100"] * 6, ["100"] * 6))
         self.assertEqual(out["older"], ["50", "50", "75", "75", "100", "100"])
-        self.assertEqual(out["phone"], [["Gateway", "Favorites", "Last heard", "Edit"], True, 0])
+        self.assertEqual(out["phone"], [["Gateway", "Favorites", "Last heard", "Through this gateway", "System", "Edit"], True, 0])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_other_services_in_a_browser(self):

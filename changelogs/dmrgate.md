@@ -1,6 +1,17 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_40_0_20261230.py`. Newest entries first.
+Current file: `dmrgate_v0_41_0_20261230.py`. Newest entries first.
+
+## 0.41.0 (2026-12-30)
+
+**Gateway Mobile has the same tabs as the dashboard: Gateway, System and Edit.** Only the page changed: nothing to press on the Install card, and no new app to
+install.
+
+- **Gateway:** three buttons above one list pick **Favorites**, **Last heard** or **Through this gateway**. Favorites is first. The list has more room: the
+  second "Favorites" title is gone and Power is one line.
+- **System** is new on the phone: Power, the readings, Services, Network and Logs, as on the dashboard. Messages no longer send you to a web browser for it.
+- **The Last Heard tab is gone.**
+- **Text size** on the phone has a slider for each of the three lists and for System.
 
 ## 0.40.0 (2026-12-30)
 

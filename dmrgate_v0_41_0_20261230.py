@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.40.0"
+VERSION = "0.41.0"
 DATE_STR = "2026-12-30"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -13770,14 +13770,13 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 #listbar [role=tab][aria-selected=true]{color:var(--blue);border-color:var(--blue);background:rgba(34,212,255,.16)}
 #ltip{align-self:center;flex:none;min-height:40px}
 #lists>.card{border-top:0;border-radius:0 0 5px 5px}
-html:not(.phone) #hhead{display:none}
-html:not(.phone) #hcard>.cardhead{padding:6px 12px}html:not(.phone) #hpick{margin-left:auto}
+#hcard>.cardhead{padding:6px 12px}#hpick{margin-left:auto}
 .pwrbar{display:flex;align-items:center;gap:6px 14px;padding:6px 8px 6px 16px;background:var(--head)}
 .pwrbar h2{flex:1 1 60px;padding:0;border:0;background:none}
 .pwrbar .acts{flex:0 1 330px}.pwrbar .btn{flex:1 1 90px;min-height:40px;white-space:nowrap}
 @media (max-width:620px){.pwrbar{gap:8px;padding-left:12px}.pwrbar .acts{flex:1 1 230px;flex-wrap:nowrap}.pwrbar .btn{font-size:13px;padding:0 6px;letter-spacing:0}}
-.phone .pwrbar{position:sticky;top:0;z-index:4}.phone.typing .pwrbar{position:static}
-.phone :is(#lists,#favlist){display:none}.phone #duo{display:contents}
+.phone .pwrbar{position:sticky;top:0;z-index:4}.phone .pwrbar .acts{flex-wrap:nowrap}.phone .pwrbar .btn{font-size:13px;padding:0 6px;letter-spacing:0}.phone.typing .pwrbar{position:static}
+.phone #duo{display:contents}
 @media (min-width:760px){
   html:not(.phone) #duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
   html:not(.phone) #lists :is(th,td){padding:5px 5px;font-size:14px;line-height:1.25}
@@ -13868,23 +13867,25 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;padding:0 4px;font-size:13px;letter-spacing:.08em;color:var(--muted);background:transparent}
 .phone nav button[aria-selected=true]{color:var(--blue);background:rgba(34,212,255,.12);box-shadow:0 0 10px rgba(34,212,255,.35)}
 .phone .ti{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.phone.typing nav,.phone #path,.phone #tstart,.phone #tsave,.phone #hbad,.phone #hhint,.phone #callcard{display:none}
+.phone.typing nav,.phone #path,.phone #tstart,.phone #tsave,.phone #hbad,.phone #keyhint,.phone #ltip{display:none}
 .phone .panel{flex:1 1 0;gap:10px;padding:0;border:0;background:none;overflow:auto;overscroll-behavior:contain}
 .phone .panel>*{flex-shrink:0}
 .phone #air{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 0;align-items:start}
 .phone #air>div:first-child{grid-area:1/1/2/3}.phone #airtime{grid-area:1/3}.phone #airwhat{grid-area:2/1/3/4}
 .phone #airname{min-height:1.45em}
 .phone #picks{flex:1 0 auto;gap:10px}
-.phone #favcard{flex:1 0 auto}
+.phone #favhead{display:none}.phone #favcard{flex:none}
 .phone #notes{flex:none;gap:10px}
-.phone #p-gateway [data-pwr]{order:2}.phone #p-gateway [data-pwr] .body{padding:10px}.phone #p-gateway [data-pwr] .hint{display:none}
+.phone #p-gateway [data-pwr]{order:2;position:static}
 .phone #tform{border-bottom:1px solid var(--border);grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
 .phone #tform.mods{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
-.phone #favs{flex:1 1 0;min-height:150px;overflow-y:scroll;overscroll-behavior:contain}
-.phone #p-heard{overflow:hidden}
+.phone #favcard{border-bottom:0;border-radius:4px 4px 0 0}
+.phone #lists{flex:1 1 0;min-height:200px;margin-top:-10px;display:flex;flex-direction:column}
+.phone #listbar{flex:none}.phone #listbar [role=tablist]{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.5fr)}
+.phone #listbar [role=tab]{min-height:44px;padding:0 4px;font-size:13px;letter-spacing:0;line-height:1.15}
+.phone #lists>.card:not([hidden]){flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.phone #hcard>.cardhead{position:sticky;top:0;z-index:1}
 .phone #hlist{max-height:none;overflow:visible}
-.phone #p-heard .card{flex:1 1 0;max-height:100%;overflow:auto;overscroll-behavior:contain}
-.phone #p-heard .cardhead{position:sticky;top:0;z-index:1}
 .phone #toast{bottom:80px}.phone.typing #toast{bottom:8px}
 .phone body:has(#p-edit:not([hidden]) #savebar.dirty) #toast{bottom:calc(var(--bar,70px) + 80px)}
 @media (orientation:landscape) and (min-width:600px){
@@ -13892,9 +13893,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
   .phone #picks{grid-area:1/2/4/3;align-self:stretch}.phone #p-gateway [data-pwr]{grid-area:3/1}
 }
 @media (orientation:landscape) and (min-width:600px) and (max-height:520px){
-  .phone #picks h2{display:none}
   .phone #p-gateway{grid-template-columns:minmax(0,3fr) minmax(0,5fr)}
-  .phone #favs{min-height:100px}
+  .phone #lists{min-height:150px}
 }
 </style>
 </head>
@@ -13904,7 +13904,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">DMR_1701_Gateway</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit" id="login-btn">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div><div class="lg-note">__TLS_NOTE__</div></div><div class="lg-license">DMR_1701_Gateway · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
 <main id="app" hidden>
 <div class="note" id="nextnote" hidden><div id="next" role="status" hidden></div><button class="btn small" type="button">OK</button></div>
-<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1" hidden><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Last Heard</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
+<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-9"/><circle cx="12" cy="9" r="2"/><path d="M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5.2 15.8a9.6 9.6 0 0 1 0-13.6M18.8 2.2a9.6 9.6 0 0 1 0 13.6"/></svg>Gateway</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4M6.5 10.5h2.5l1.5-3 2.5 5 1.5-2h3"/></svg>System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b><small id="airname"></small></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
 <div id="picks">
@@ -13912,8 +13912,8 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><select id="tmod" aria-label="Module" hidden></select><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
 <div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div></form></section>
 <div id="duo"><section class="card" id="favlist" aria-label="Favorites list"><p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only. It stops when your handheld keys up.</p><div id="favs"></div></section>
-<div id="lists"><div id="listbar"><div role="tablist" aria-label="Lists"><button type="button" role="tab" id="lt-heard" aria-controls="hcard" aria-selected="true">Last heard</button><button type="button" role="tab" id="lt-calls" aria-controls="callcard" aria-selected="false" tabindex="-1">Through this gateway</button></div><button class="btn small" type="button" id="ltip" aria-controls="hhint chint" aria-expanded="false">Help</button></div>
-<section class="card col" id="hcard" aria-label="Last heard" style="gap:0"><div class="cardhead"><h2 id="hhead">Last heard</h2><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
+<div id="lists"><div id="listbar"><div role="tablist" aria-label="Lists"><button type="button" role="tab" id="lt-favs" aria-controls="favlist" aria-selected="false" tabindex="-1" hidden>Favorites</button><button type="button" role="tab" id="lt-heard" aria-controls="hcard" aria-selected="true">Last heard</button><button type="button" role="tab" id="lt-calls" aria-controls="callcard" aria-selected="false" tabindex="-1">Through this gateway</button></div><button class="btn small" type="button" id="ltip" aria-controls="hhint chint" aria-expanded="false">Help</button></div>
+<section class="card col" id="hcard" aria-label="Last heard" style="gap:0"><div class="cardhead"><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
 <p class="hint tip" id="hhint" hidden>My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this list is on the screen. Press a talkgroup to connect to it.</p>
 <p class="hint bad" id="hbad" role="status" hidden></p>
 <div id="hlist" tabindex="0" role="region" aria-label="Last heard list"><table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></div></section>
@@ -13926,7 +13926,6 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section id="path" aria-label="Signal path"></section>
 <section class="card" data-pwr></section>
 </div>
-<div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden></div>
 <div class="panel" id="p-system" role="tabpanel" aria-labelledby="tab-system" hidden>
 <section class="card pwrbar" data-pwr></section>
 <p class="warn" id="supply" role="status" style="margin:0" hidden></p>
@@ -14050,11 +14049,9 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 "use strict";
 const $=(id)=>document.getElementById(id);
 const phone=/\bGatewayApp\//.test(navigator.userAgent);
-const DESK=" That is on the dashboard, in a web browser.";
 function say(t){
   if(!phone||!t)return t;
-  t=t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
-  return/\bSystem tab\b/.test(t)?t+DESK:t;
+  return t.replace(/([Pp])ress Start( again)?/g,(_,p)=>/ to tell /.test(t)?p+"ress Disconnect again":p==="P"?"Connect again":"connect again").replace("Start can't be used for TG 9 itself.","TG 9 itself can't be started from here.");
 }
 let radioTyped=false,tab="gateway",drawn="",drawnMore="",saved=null,power=0,editing="",favAt=-1,favKey="",favNet="",drafts={},netOpen=false,first=true,status=null,timer=0,logWhich="radio",logSliders="",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
@@ -14753,8 +14750,7 @@ function drawGate(s){
   $("txoff").textContent=s.host.on?"Transmit off":"Transmit on";$("txoff").className="btn "+(s.host.on?"amber":"green");
 }
 function trouble(s){
-  if(tab==="heard")return heardNets.filter((n)=>n.tone==="bad").map((n)=>n.name+": "+n.text).join("\n");
-  return(s.host.on&&s.host.tone==="bad"?["DM-1701: "+s.host.text+(s.host.note?". "+s.host.note:"")]:[]).concat(s.nets.filter((n)=>n.used&&!n.shares&&n.state==="bad").map((n)=>n.name+": "+n.text)).concat(s.lost?["The DM-1701 lost your handheld's signal at "+clock(s.lost.at+s.lost.secs)+", after "+s.lost.secs.toFixed(1)+" seconds. If it is near the DM-1701, use its lowest power or move it farther away."]:[]).map(say).join("\n");
+  return(listing()?heardNets.filter((n)=>n.tone==="bad").map((n)=>n.name+": "+n.text):[]).concat(s.host.on&&s.host.tone==="bad"?["DM-1701: "+s.host.text+(s.host.note?". "+s.host.note:"")]:[]).concat(s.nets.filter((n)=>n.used&&!n.shares&&n.state==="bad").map((n)=>n.name+": "+n.text)).concat(s.lost?["The DM-1701 lost your handheld's signal at "+clock(s.lost.at+s.lost.secs)+", after "+s.lost.secs.toFixed(1)+" seconds. If it is near the DM-1701, use its lowest power or move it farther away."]:[]).map(say).join("\n");
 }
 const STEP={"":["Not run","not_started"],run:["Running\u2026","attempted_unconfirmed"],ok:["OK","done"],fail:["Failed","danger"],stop:["Stopped","attempted_unconfirmed"],wait:["Waiting","attempted_unconfirmed"]};
 function drawStatus(s){
@@ -14850,12 +14846,14 @@ function drawHeard(d){
 async function heardGo(b,r){if(await ask("Connect to "+tgText(r.tg)+"?",(r.name?r.name+" on ":"")+r.net+" goes on TG 9 of your handheld.","Connect","blue"))go(b,r.net,r.tg);}
 function drawHeardPick(){pickRow($("hpick"),[[false,"My talkgroups"],[true,"Everything"]],heardAll,(v)=>{if(v!==heardAll){heardLast=null;holdHeard(false);}heardAll=v;drawHeardPick();tick();});}
 async function loadHeard(){const all=heardAll,d=await api("/api/heard"+(all?"?all=1":""));if(all===heardAll&&listing())drawHeard(d);}
-let list="heard";
-const listing=()=>tab===(phone?"heard":"gateway")&&list==="heard";
+const LISTS=[...phone?["favs"]:[],"heard","calls"];
+let list=LISTS[0];
+const listing=()=>tab==="gateway"&&list==="heard",cardOf=(n)=>$(SIZED[n].at(-1));
 function showList(name){
-  list=name;for(const [n,card] of [["heard","hcard"],["calls","callcard"]]){const on=n===name,b=$("lt-"+n);$(card).hidden=!on;b.setAttribute("aria-selected",String(on));b.tabIndex=on?0:-1;}
+  list=name;for(const n of LISTS){const on=n===name,b=$("lt-"+n);cardOf(n).hidden=!on;b.setAttribute("aria-selected",String(on));b.tabIndex=on?0:-1;}
   tips();if(name==="heard")tick();
-  const at=$(name==="heard"?"hcard":"callcard").getBoundingClientRect().top-$("listbar").getBoundingClientRect().bottom;if(at<-1)scrollBy(0,at);
+  if(phone)return;
+  const at=cardOf(name).getBoundingClientRect().top-$("listbar").getBoundingClientRect().bottom;if(at<-1)scrollBy(0,at);
 }
 let tipOn=false;
 function tips(){$("hhint").hidden=$("chint").hidden=!tipOn;$("ltip").setAttribute("aria-expanded",String(tipOn));}
@@ -14894,7 +14892,7 @@ function drawService(x){
 }
 const sizes={},SIZES_KEY="dmrgate-text-size";
 const SIZED={favs:["favcard","favlist"],heard:["hcard"],calls:["callcard"]};
-const inGate=(name)=>name==="favs"||!phone&&!!SIZED[name];
+const inGate=(name)=>!!SIZED[name];
 function sizeOn(name,v){
   const zoom=(id,z)=>{$(id).style.zoom=z===1?"":String(z);};
   sizes[name]=v;for(const id of SIZED[name]||["p-"+name]){zoom(id,v/(inGate(name)?sizes.gateway:100));$(id).style.setProperty(SIZED[name]?"--zs":"--z",v/100);}
@@ -14916,7 +14914,7 @@ function sizeRow([name,title]){
 }
 function drawSizes(){
   let kept={};try{kept=JSON.parse(localStorage.getItem(SIZES_KEY))||{};}catch(e){}
-  const tabs=[["gateway","Gateway",100],["favs","Favorites","gateway"],["heard","Last heard",100],["calls","Through this gateway","heard"],["system","System",100],["edit","Edit",100]].filter(([name])=>!phone||name!=="system"&&name!=="calls");
+  const tabs=[["gateway","Gateway",100],["favs","Favorites","gateway"],["heard","Last heard",100],["calls","Through this gateway","heard"],["system","System",100],["edit","Edit",100]];
   for(const [name,,or] of tabs){const v=Number(kept[name]);sizeOn(name,v>=25&&v<=(SIZED[name]?150:100)?v:sizes[or]||100);}
   put($("tsrows"),tabs.flatMap(sizeRow));
 }
@@ -14992,7 +14990,7 @@ async function tick(){
   }
   clearTimeout(timer);timer=setTimeout(tick,upBusy&&(tab==="system"||tab==="edit")?1500:tab==="system"?5000:tab==="edit"&&!(status&&status.install.running)?4000:2000);
 }
-const TABS=phone?["gateway","heard","edit"]:["gateway","system","edit"];
+const TABS=["gateway","system","edit"];
 function shutEdit(){
   const stay=status&&inLive(status.install);
   for(const b of document.querySelectorAll("#p-edit [data-fold]"))if(b.dataset.fold!=="inbody"||!stay)_edCollapsed[b.dataset.fold]=true;
@@ -15002,7 +15000,7 @@ function show(name){if(name!==tab){if(tab==="edit")shutEdit();if(!phone)scrollTo
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 if(phone){
   document.documentElement.classList.add("phone");
-  $("tab-system").hidden=true;$("tab-heard").hidden=false;$("p-heard").append($("hcard"));$("favcard").append($("favs"));
+  $("listbar").after($("favlist"));document.querySelector("#p-gateway [data-pwr]").classList.add("pwrbar");$("lt-favs").hidden=false;showList(list);
   const tall={},typing=()=>{const w=innerWidth;tall[w]=Math.max(tall[w]||0,innerHeight);document.documentElement.classList.toggle("typing",innerHeight<tall[w]-140);};
   typing();addEventListener("resize",typing);
   let warned=0;
@@ -15024,7 +15022,7 @@ tmodLook=modules($("tnum"),$("tmod"),()=>{},()=>modeOf($("tnet").value));
 const typed_=()=>byName($("tnet").value)?joined($("tnum").value,$("tmod")):$("tnum").value;
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();if(b.dataset.fold==="lgbody")loadLog(true);}});
 $("ltip").addEventListener("click",()=>{tipOn=!tipOn;tips();});
-for(const [n,o] of [["heard","calls"],["calls","heard"]]){$("lt-"+n).addEventListener("click",()=>showList(n));$("lt-"+n).addEventListener("keydown",(e)=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){showList(o);$("lt-"+o).focus();}});}
+LISTS.forEach((n,i)=>{$("lt-"+n).addEventListener("click",()=>showList(n));$("lt-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=LISTS[(i+step+LISTS.length)%LISTS.length];showList(o);$("lt-"+o).focus();}});});
 for(const id of ["dmbody","cpbody","idbody","fbody","tsbody","uplib","vtbody","crbody","svbody","lgbody","sdbody","upall","osbody","ntbody"])fold(id,true);
 if(!phone){
   const bars=[["hh",()=>[$("top")]],["nh",()=>[$("tab-gateway").parentNode]],["ah",()=>[$("air")]],["th",()=>[$("favhead")]],["fh",()=>[$("tform")]],["lh",()=>[$("listbar")]],["kh",()=>[$("notes")]],["bh",()=>[...document.querySelectorAll(".pwrbar")]]];
