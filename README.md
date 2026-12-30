@@ -112,6 +112,9 @@ DMR_1701_Gateway manual (PDF, 16 pages): setting up the DM-1701, the Pi and the 
 DMR_1701_Gateway handoff (PDF, 8 pages): for a developer or an AI agent: how the DM-1701 hotspot and the DMR2YSF, DMR2NXDN, DMR2P25 and DMR2M17 programs fit together, what was changed in them and why, how to build and test them, and what to look at when something fails. The text, the nine changes as patches, a build script and example settings (placeholders only) are in [`docs/handoff/dmr_1701_gateway/`](docs/handoff/dmr_1701_gateway/):
 [`docs/Node_Controller_DMR_1701_Gateway_Handoff.pdf`](docs/Node_Controller_DMR_1701_Gateway_Handoff.pdf)
 
+D-Star repeater handoff (PDF, 5 pages): for a developer or an AI agent: how the gateway links to a D-Star repeater, which DVSwitch settings give a node with Node Controller the same link, what to change in Node Controller so that it tells whether the link is up, and a bench test with made-up repeaters. The text and the code are in [`docs/handoff/dstar_repeater/`](docs/handoff/dstar_repeater/):
+[`docs/Node_Controller_DStar_Repeater_Handoff.pdf`](docs/Node_Controller_DStar_Repeater_Handoff.pdf)
+
 Null apps manual (PDF, 12 pages): Null Downloader, Null Browser, Null Reader and their Android versions: the queue and quarantine, release and remove all, checks and sign-ins, feeds and GitHub links, updates, background running, the private browser, reading and bookmarks, how the apps hand work to each other, and troubleshooting. The source is in `docs/src/null_apps_manual/`:
 [`docs/Node_Controller_Null_Apps_Manual.pdf`](docs/Node_Controller_Null_Apps_Manual.pdf)
 
@@ -575,7 +578,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `termon_v0_2_11_20261224.py` | common (stands alone for now) |
 | `nodemon_v0_12_1_20261227.py` | common |
 | `lastheard_v0_85_0_20261229.py` | common |
-| `dmrgate_v0_32_0_20261229.py` | common |
+| `dmrgate_v0_33_0_20261229.py` | common |
 | `piper_dashboard_v0_19_0_20261226.py` | common |
 | `routerflasher_v0_2_11_20261226.py` | PC only (not installed on a node) |
 | `kindleflasher_v0_2_0_20261226.py` | PC only (not installed on a node) |

@@ -6733,7 +6733,7 @@ class Page(Web):
         self.m.NXIDS_LEAST = 2
         self.m.Watch.read = lambda watch, args: None
         self.m.key_pick = lambda pick: (200, "Keyed up on %s." % self.m.pick_text(pick["tg"], pick["net"]))
-        self.m.send_off = lambda settings, net: None
+        self.m.send_off = lambda settings, net, whole=True: None
         self.two()
         self.installed()
         for one in self.m.BRIDGES:
@@ -7396,7 +7396,7 @@ class Page(Web):
         self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
         self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 BrandMeister, Logged into the master successfully")
         self.m.reach_state = lambda host: {"text": "Reachable, 38 ms", "tone": "ok"}
-        self.m.key_up = lambda _settings, number=9: sent.append(number)
+        self.m.key_up = lambda _settings, number=9, whole=False: sent.append(number) or True
         self.m.key_pick = lambda pick: (409, "Nothing was sent: TGIF is not signed in yet.") if pick["net"] == "TGIF" else self.m.KEYED.update(at=time.time()) or (200, "Keyed up.")
         sent = []
         out = self.browse(PAGE_JS)
@@ -7520,7 +7520,7 @@ class Start(Base):
     def pick(self, net="TGIF", tg="9050"):
         self.installed()
         self.m.tune({"net": net, "tg": tg})
-        self.m.key_up = lambda _settings, number=9: self.sent.append(number)
+        self.m.key_up = lambda _settings, number=9, whole=False: self.sent.append(number) or True
 
     def says(self, unit, words):
         self.m.WATCH.feed(unit, time.time(), "M: 2026-12-28 12:00:00.000 " + words)
@@ -7729,21 +7729,87 @@ class Start(Base):
         self.pick()
         self.signed_in()
 
-        def no(_settings, _number=9):
+        def no(_settings, _number=9, _whole=False):
             raise PermissionError(1, "Operation not permitted")
         self.m.key_up = no
         self.refused("could not be sent", 500)
         self.assertTrue(self.m.status_view()["tune"]["pending"])
 
+    def test_a_handheld_that_keys_up_ends_the_page_s_own_key_up(self):
+        self.pick()
+        self.signed_in()
+        self.m.KEYS.clear()
+        cut = []
+        self.m.key_up = lambda _settings, number=9, whole=False: cut.append((number, whole))
+        self.assertEqual(self.m.start({}), (200, "Your handheld keyed up, so this page stopped its own key-up. On TG 9 the handheld connects TG 9050 on TGIF by itself."))
+        self.assertEqual((cut, list(self.m.KEYS), self.m.OFFS), ([(5004000, False), (9, False)], ["TGIF"], {}))
+        self.assertTrue(self.m.status_view()["tune"]["pending"])
+        self.assertIn("Start: the handheld keyed up, so this page stopped its own key-up on TGIF", self.m.log_view("page"))
+        self.assertNotIn("Disconnect sent", self.m.log_view("page"))
+        self.m.tune({"off": True})
+        self.signed_in()
+        self.assertEqual(self.m.start({}), (200, "Your handheld keyed up, so this page stopped its own key-up. On TG 9 the handheld sends the disconnect by itself."))
+        self.assertEqual((cut[2:], self.m.OFFS), ([(9, False)], {}))
+
+    def ends(self):
+        gate, host = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
+        for sock in (gate, host):
+            self.addCleanup(sock.close)
+            sock.bind(("127.0.0.1", 0))
+            sock.settimeout(3)
+        self.m.HOST_UDP, self.m.GATE_UDP = host.getsockname()[1], gate.getsockname()[1]
+        return gate, host
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_the_key_up_listens_for_the_handheld(self):
+        gate, host = self.ends()
+        ours, hand, theirs = [], [], b"\x11\x22\x33\x44"
+        self.m.time = time
+
+        def follow(kind, after, back=False):
+            ours.clear()
+            hand.clear()
+            while True:
+                try:
+                    data = gate.recv(2048)
+                except OSError:
+                    return
+                if data[16:20] == theirs:
+                    hand.append(data)
+                else:
+                    ours.append((data[4], data[15] & 0x3F))
+                    if len(ours) == after:
+                        (gate if back else host).sendto(dmrd(3101234, 5000777, kind=kind, count=77, voice=RF_HEAD), ("127.0.0.1", host.getsockname()[1] if back else self.m.GATE_UDP))
+        gate.settimeout(0.4)
+        for kind, after, back, whole, done, count in ((0x21, 5, False, False, False, 6), (0x03, 1, False, False, False, 2), (0x10, 19, False, False, False, 20), (0x21, 20, False, False, True, 20), (0x23, 5, False, False, True, 20),
+                                                      (0x22, 5, False, False, True, 20), (0x21, 5, True, False, True, 20), (0x21, 5, False, True, True, 20)):
+            run = threading.Thread(target=follow, args=(kind, after, back))
+            run.start()
+            began = time.time()
+            self.assertIs(self.m.key_up(self.m.settings_now(), whole=whole), done, (kind, after, back, whole))
+            self.assertGreater(time.time() - began, 0.06 * after - 0.05 if not done else 1.2)
+            run.join()
+            self.assertEqual((ours[0], ours[-1], [number for number, _kind in ours]), ((0, 0x21), (count - 1, 0x22), list(range(count))), (kind, after, back, whole))
+            self.assertEqual(hand[1:], [] if done else [dmrd(3101234, 5000777, count=77, voice=RF_HEAD if kind == 0x21 else bytes.fromhex(self.m.KEY_HEAD))])
+        over = threading.Event()
+
+        def hold():
+            while not over.wait(0.06):
+                host.sendto(dmrd(1234567, 9, kind=0x02), ("127.0.0.1", self.m.GATE_UDP))
+        talk = threading.Thread(target=hold, daemon=True)
+        talk.start()
+        run = threading.Thread(target=follow, args=(0x23, 99))
+        run.start()
+        self.assertIs(self.m.key_up(self.m.settings_now()), False)
+        over.set()
+        run.join()
+        self.assertEqual(ours, [])
+
     @unittest.skipUnless(os.geteuid() == 0, "needs root")
     def test_the_key_up_comes_from_the_hotspot_s_own_port(self):
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as gate, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as host:
-            for sock in (gate, host):
-                sock.bind(("127.0.0.1", 0))
-                sock.settimeout(3)
-            self.m.HOST_UDP, self.m.GATE_UDP = host.getsockname()[1], gate.getsockname()[1]
-            self.m.key_up(self.m.settings_now())
-            got = [gate.recvfrom(2048) for _ in range(20)]
+        gate, _host = self.ends()
+        self.m.key_up(self.m.settings_now())
+        got = [gate.recvfrom(2048) for _ in range(20)]
         self.assertEqual({peer for _data, peer in got}, {("127.0.0.1", self.m.HOST_UDP)})
         self.assertEqual({(len(data), data[:4], data[5:15]) for data, _peer in got},
                          {(55, b"DMRD", (1234567).to_bytes(3, "big") + (9).to_bytes(3, "big") + (123456707).to_bytes(4, "big"))})
@@ -8124,6 +8190,24 @@ class RealGateway(Base):
             self.assertEqual(({(int.from_bytes(data[8:11], "big"), data[15] & 0xC0) for data in master.seen}, other.seen), ({(4000, 0x80)}, []))
             master.seen.clear()
             time.sleep(1.5)
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_start_ends_its_call_when_the_handheld_keys_up(self):
+        host, _gate = self.gateway(WORD, pick=("TGIF", "9050"))
+        self.wait_net("ok")
+        done = []
+        press = threading.Thread(target=lambda: done.append(self.m.key_up(self.m.settings_now())))
+        press.start()
+        time.sleep(0.5)
+        for n in range(10):
+            host.sendto(dmrd(1234567, 9, kind=0x10 if n % 6 == 1 else (n - 1) % 6 if n else 0x21, count=n, voice=SILENCE if n else RF_HEAD), ("127.0.0.1", self.m.GATE_UDP))
+            time.sleep(0.06)
+        press.join()
+        self.until(lambda: self.second.seen and self.second.seen[-1][4] == 9, 3)
+        self.assertEqual((done, self.master.seen, {int.from_bytes(data[8:11], "big") for data in self.second.seen}), ([False], [], {9050}))
+        runs = [(ours, [data[15] & 0x3F for data in calls]) for ours, calls in itertools.groupby(self.second.seen, lambda data: data[16:20] != b"\x11\x22\x33\x44")]
+        self.assertEqual([ours for ours, _kinds in runs], [True, False, True, False])
+        self.assertEqual((runs[0][1][0], runs[1][1], runs[2][1], runs[3][1]), (0x21, [0x21], [0x22], [0x21, 0x10, 1, 2, 3, 4, 5, 0x10, 1, 2]))
 
     @unittest.skipUnless(os.geteuid() == 0, "needs root")
     def test_start_is_a_whole_call_on_the_picked_talkgroup(self):
@@ -8592,6 +8676,7 @@ class RealRooms(Base):
     def louder(self, room, linked, read_voice, num="22022"):
         self.assertEqual(self.pick(self.b.name, num)[0], 200)
         self.until(lambda: self.row()["text"] == linked)
+        time.sleep(1)
         sent = []
         for level in (0, 9):
             if level:
@@ -8609,6 +8694,29 @@ class RealRooms(Base):
         print("Gain steps %.1f and %.1f" % tuple(gain))
         self.assertEqual((pitch[0], room.gone), (pitch[1], 0))
         self.assertGreater(gain[1], gain[0])
+
+    def keyed_over(self, room, num, linked):
+        self.assertEqual(self.pick(self.b.name, num)[0], 200)
+        self.until(lambda: self.row()["text"] == linked)
+        for wait in (0.5, 2.1):
+            time.sleep(5)
+            room.heard.clear()
+            before, said = len(self.lines), []
+            press = threading.Thread(target=lambda said=said: said.append(self.m.start({})))
+            press.start()
+            time.sleep(wait)
+            self.talk(9, 60, SPEECH)
+            press.join()
+            told = lambda before=before: [line.split("Call out from ")[1] for line in self.lines[before:] if "Call out from " in line]
+            with contextlib.suppress(AssertionError):
+                self.until(lambda told=told: any("loudness" in line for line in told()), 6)
+            print("Keyed up after %.1f s, %d packets reached the room\n  %s" % (wait, len(room.heard), "\n  ".join(told())))
+            self.assertEqual(said[0][0], 200)
+            self.assertIn("this page stopped its own key-up", said[0][1])
+            self.assertRegex(told()[-1], r"^N0CALL, 3\.[56] seconds, 1(?:77|80) voice frames, 0 lost,")
+            self.assertFalse([line for line in told() if ", 0 lost," not in line])
+            self.assertGreater(len(room.heard), 15)
+            self.assertEqual(self.row()["text"], linked)
 
     def leave_and_come_back(self, room, num, linked):
         dial, off = int("%d%06d" % (self.b.prefix, num)), self.b.prefix * 1000000
@@ -8637,6 +8745,9 @@ class RealRooms(Base):
 
 @unittest.skipUnless(GATEWAY and BUILT["ysf"] and BUILT["link"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_YSFGATEWAY and ASL_TEST_DMR2YSF to built programs to run")
 class RealYsf(RealRooms):
+    def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
+        self.keyed_over(self.rooms[0], "52", "Linked to GB-Echo")
+
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2YSF", "52")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
@@ -8696,6 +8807,9 @@ def nxdn_frames(src, room, count=8):
 @unittest.skipUnless(GATEWAY and BUILT["nxdn"] and BUILT["nxlink"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_NXDNGATEWAY and ASL_TEST_DMR2NXDN to built programs to run")
 class RealNxdn(RealRooms):
     names = ("NXDN",)
+
+    def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
+        self.keyed_over(self.rooms[2], "22022", "Linked to PA Parrot")
 
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
@@ -8815,6 +8929,9 @@ def p25_frames(src, room, rounds=3):
 class RealP25(RealRooms):
     names = ("P25",)
 
+    def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
+        self.keyed_over(self.rooms[4], "22022", "Linked to US-PA Parrot")
+
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2P25", "22022")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to US-PA Parrot")
@@ -8876,6 +8993,9 @@ class RealDStar(RealRooms):
 
     def shows(self, text, wait=20):
         self.until(lambda: self.row()["text"] == text, wait)
+
+    def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
+        self.keyed_over(self.rooms[8], "10312", "Linked to XRF012 A")
 
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2DSTAR", "XRF012 A")[0], 200)
@@ -9042,6 +9162,9 @@ class RealM17(RealRooms):
 
     def shows(self, text, wait=20):
         self.until(lambda: self.row()["text"] == text, wait)
+
+    def test_the_handheld_can_key_up_during_the_page_s_own_key_up(self):
+        self.keyed_over(self.rooms[6], "440484", "Linked to M17-M17 C")
 
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2M17", "440484")[0], 200)

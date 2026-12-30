@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.32.0"
+VERSION = "0.33.0"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -4533,20 +4533,47 @@ KEY_VOICE = ["b9e881526173002a6bb9e881526%s173002a6bb9e881526173002a6b" % mid fo
 KEY_FRAMES = [(kind, bytes.fromhex(frame)) for kind, frame in [(0x21, KEY_HEAD)] + list(zip((0x10, 1, 2, 3, 4, 5), KEY_VOICE)) * 3 + [(0x22, KEY_TAIL)]]
 
 
-def key_up(settings, number=9):
+def hand_keyed(sock, ours, wait):
+    end = time.monotonic() + wait
+    while (left := end - time.monotonic()) > 0:
+        sock.settimeout(left)
+        try:
+            packet = sock.recv(2048)
+        except socket.timeout:
+            break
+        at = (packet[0] & 15) * 4
+        call = packet[at + 8:]
+        if packet[at:at + 4] == struct.pack("!2H", HOST_UDP, GATE_UDP) and call[:4] == b"DMRD" and len(call) >= 53 and call[16:20] != ours and (call[15] & 0x3F == 0x21 or not call[15] & 0x20):
+            return call
+    return b""
+
+
+def key_up(settings, number=9, whole=False):
     top = int(settings["radio"]["id"]).to_bytes(3, "big") + number.to_bytes(3, "big") + int(hotspot_id(settings)).to_bytes(4, "big")
     stream = os.urandom(4)
     with HOTSPOT_LOCK, socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP) as sock:
-        for count, (kind, frame) in enumerate(KEY_FRAMES):
-            data = b"DMRD" + bytes([count]) + top + bytes([0x80 | kind]) + stream + frame + bytes(2)
+        def send(count, middle, frame):
+            data = b"DMRD" + bytes([count]) + middle + frame + bytes(2)
             sock.sendto(struct.pack("!4H", HOST_UDP, GATE_UDP, 8 + len(data), 0) + data, ("127.0.0.1", 0))
-            time.sleep(0.06)
+
+        sock.bind(("127.0.0.1", 0))
+        for count, (kind, frame) in enumerate(KEY_FRAMES):
+            wait = 0.06 if count else 0.1
+            hand = time.sleep(wait) if whole else hand_keyed(sock, stream, wait)
+            if hand:
+                if count:
+                    kind, frame = KEY_FRAMES[-1]
+                    send(count, top + bytes([0x80 | kind]) + stream, frame)
+                    send(hand[4], hand[5:15] + bytes([hand[15] & 0xC0 | 0x21]) + hand[16:20], hand[20:53] if hand[15] & 0x20 else KEY_FRAMES[0][1])
+                return False
+            send(count, top + bytes([0x80 | kind]) + stream, frame)
+    return True
 
 
-def send_off(settings, net):
-    key_up(settings, net["prefix"] * 1000000 + int(OFF_TG))
-    OFFS[net["name"]] = time.time()
-    log_event("Disconnect sent to %s" % net["name"])
+def send_off(settings, net, whole=True):
+    if key_up(settings, net["prefix"] * 1000000 + int(OFF_TG), whole):
+        OFFS[net["name"]] = time.time()
+        log_event("Disconnect sent to %s" % net["name"])
 
 
 def held_nets(use, calls):
@@ -4634,12 +4661,17 @@ def key_pick(pick):
         return 409, "Someone is talking. Press Start again when they stop."
     try:
         if pick["tg"] != OFF_TG and not pick["tg"].endswith("#"):
-            send_off(use.settings, find_net(use.settings["nets"], net))
+            send_off(use.settings, find_net(use.settings["nets"], net), False)
             time.sleep(0.4)
-        key_up(use.settings)
+        done = key_up(use.settings)
     except OSError as exc:
         log_event("Start: the key-up could not be sent: %s" % exc, "err")
         return 500, "The key-up could not be sent: %s" % exc
+    if not done:
+        if pick["tg"] != OFF_TG:
+            KEYS[net] = time.time()
+        log_event("Start: the handheld keyed up, so this page stopped its own key-up on %s" % net)
+        return 200, "Your handheld keyed up, so this page stopped its own key-up. On TG 9 the handheld %s by itself." % ("sends the disconnect" if pick["tg"] == OFF_TG else "connects %s on %s" % (pick_text(pick["tg"], net), net))
     KEYED["at"] = (OFFS if pick["tg"] == OFF_TG else KEYS)[net] = time.time()
     log_event("Start: keyed up on %s on %s from this page" % (pick_text(pick["tg"], net), net))
     return 200, "The disconnect is sent to %s." % net if pick["tg"] == OFF_TG else "Keyed up on %s on %s for you. Leave the handheld on TG 9 to hear it." % (pick_text(pick["tg"], net), net)
@@ -12982,7 +13014,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <section class="card col" style="gap:0"><h2>Favorites</h2>
 <form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9"><select id="tmod" aria-label="Module" hidden></select><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button>
 <div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
-<p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></form>
+<p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only. It stops when your handheld keys up.</p></form>
 <div id="favs"></div></section>
 <div id="notes" hidden><div class="note" id="pendnote" hidden><div class="say" id="pend" role="status" hidden></div><button class="btn small" type="button">OK</button></div></div>
 </div>

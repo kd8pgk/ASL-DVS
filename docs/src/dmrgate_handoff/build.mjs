@@ -7,9 +7,11 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = path.join(here, "..", "..", "handoff", "dmr_1701_gateway", "HANDOFF.md");
+const names = { dmr_1701_gateway: ["DMR_1701_Gateway", "DMR_1701_GATEWAY HANDOFF"], dstar_repeater: ["DStar_Repeater", "D-STAR REPEATER HANDOFF"] };
+const folder = process.argv[2] || "dmr_1701_gateway";
+const src = path.join(here, "..", "..", "handoff", folder, "HANDOFF.md");
 const css = path.join(here, "..", "dmrgate_manual", "manual.css");
-const out = process.argv[2] || path.join(here, "..", "..", "Node_Controller_DMR_1701_Gateway_Handoff.pdf");
+const out = process.argv[3] || path.join(here, "..", "..", `Node_Controller_${names[folder][0]}_Handoff.pdf`);
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const inline = (t) => t.split(/(`[^`]+`)/).map((part) => part.startsWith("`") && part.length > 2
@@ -65,10 +67,10 @@ function blocks(text) {
 
 const doc = blocks(fs.readFileSync(src, "utf8"));
 const page_css = `${fs.readFileSync(css, "utf8")}
-@page{@bottom-left{content:"DMR_1701_GATEWAY HANDOFF"}}
+@page{@bottom-left{content:"${names[folder][1]}"}}
 h1.ch{margin-top:.5em}
 h2{border-top:1px solid var(--line);padding-top:.7em}
-code{overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;white-space:pre-wrap}
 td:first-child code{white-space:nowrap}
 table.w6{font-size:8pt}`;
 const page_html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(doc.title)}</title><style>${page_css}</style></head><body>
