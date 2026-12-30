@@ -1,6 +1,33 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_30_0_20261229.py`. Newest entries first.
+Current file: `dmrgate_v0_31_0_20261229.py`. Newest entries first.
+
+## 0.31.0 (2026-12-29)
+
+**P25 and M17 voices are clearer, the log tells more about each call, and a Voice test card checks the converters.**
+
+- **P25, voices you hear.** Quiet pieces of a voice were often given up on, and the piece before was played again: 28% of all pieces in
+  the test recordings. That no longer happens. The pitch and the loudness are also closer to what was sent. The voices
+  now go through the same conversion as D-Star since 0.30.0. On a scale where about 4.5 is perfect, the score went from 3.3 to 3.7.
+- **P25, your voice.** A rounding mistake in the P25 coder made the voice up to 2 dB too loud and blurred its tone, and loud voices were
+  cut off before the coder saw them. Both are fixed: from 3.0 to 3.5.
+- **M17, voices you hear.** They are no longer turned into sound and back on the way. High voices, above about 300 Hz, came out three
+  to six times too low and too quiet. That is fixed. Voices are now as loud as they were sent, about 2.5 dB quieter than
+  before, because the extra loudness made them clip. From 2.2 to 2.9, which is what the M17 codec itself reaches.
+- **M17, your voice** is not changed. M17 has its own top at -12 dB, so leave its louder setting at **As it comes**.
+- **The line for each call** has three new figures, when there is something to tell. **Repeated** counts the pieces that could not be
+  read and were filled with the piece before. **dB jumps** is how much the conversion makes the loudness jump from one piece to the
+  next: below 1 is even, above 2 can be heard as a warble. **At the top** is how much of the voice was as loud as the
+  codec can go: turn the slider or the louder setting down when it is high.
+- **Voice frames** and **lost** now count pieces of 0.02 seconds for every network and both ways, so they can be compared.
+- **New card on the System tab: Voice test.** It runs a made-up voice of known loudness, pitch and tone through the converter
+  of each network on this Pi, both ways, and shows passed or failed. It takes a few seconds. Nothing goes on the air or to a network. The
+  result is also written to this page's log, so it is in **Copy all**.
+- **Press Update on the Install card after this update.** The five DMR2 programs are built again.
+- D-Star is not changed: the voice data it makes is the same as in 0.30.0, bit for bit. YSF and NXDN carry the same voice codes as DMR, so
+  there is nothing to convert.
+- Tested with the real programs on one computer, with recordings from real voice chips, and the Voice test also with programs built
+  for the Pi's processor. Not tried on a Pi or with a P25 or M17 radio yet.
 
 ## 0.30.0 (2026-12-29)
 

@@ -1578,6 +1578,46 @@ class Units(Base):
                     _fd, piece, at = call.args
                     self.assertTrue(0 <= at and at + piece <= blocks * 512, call)
 
+    def test_how_a_voice_test_is_judged(self):
+        judge, step = self.m.voice_verdict, "%s %d Hz, -20 dB, 0: loudness %s, pitch %s, tone %s\n"
+        good = "".join(step % (way, 80 + 20 * n, "+0.4", "-0.2", "1.1") for n in range(13) for way in ("sent", "heard"))
+        self.assertEqual(judge("noise\n" + good), (True, "Loudness within 0.4 dB, pitch within 0.2 %, tone within 1.1 dB"))
+        self.assertEqual(judge("same: 100 of 100\n"), (True, "Every piece came back unchanged"))
+        self.assertEqual(judge("same: 99 of 100\n"), (False, "99 of 100 pieces came back unchanged"))
+        self.assertEqual(judge("same: 0 of 0\n"), (False, "0 of 0 pieces came back unchanged"))
+        self.assertEqual(judge(""), (False, "The test stopped at step 0 of 26"))
+        self.assertEqual(judge("".join(good.splitlines(True)[:7])), (False, "The test stopped at step 7 of 26"))
+        for away in (("+3.1", "+0.0", "1.0"), ("-0.5", "-66.0", "1.0"), ("-0.5", "+0.0", "4.1"), ("nan", "+0.0", "1.0"), ("-inf", "+0.0", "1.0"), ("+0.0", "+0.0", "-nan")):
+            with self.subTest(away=away):
+                fine, text = judge("".join(good.splitlines(True)[:-1]) + step % ("heard", 380, *away))
+                self.assertFalse(fine)
+                self.assertTrue(text.startswith("1 of 26 steps are off, the first heard at 380 Hz and -20 dB: loudness off by "), text)
+
+    def test_the_voice_test_tells_each_network(self):
+        m, says = self.m, {"link": "same: 100 of 100\n", "p25link": "same: 98 of 100\n", "m17link": None}
+        for key in ("link", "nxlink", "p25link", "m17link"):
+            write(m.program_path(key), "x", 0o755)
+        job = {"running": False, "commits": {key: m.PROGRAMS[key]["commit"] + m.edits_id(m.PROGRAMS[key]) for key in says}}
+        job["commits"]["nxlink"] = m.PROGRAMS["nxlink"]["commit"] + "-01234567"
+        m.job_now, asked, told = lambda: job, [], []
+        m._run = lambda cmd, timeout=0: asked.append(cmd) or says[next(key for key in says if m.program_path(key) == cmd[0])] if cmd[1:] == ["--test"] else None
+        m.log_event = lambda text, kind="": told.append((text, kind))
+        self.assertEqual(m.voice_view(), {"running": False, "rows": [], "at": 0})
+        with unittest.mock.patch.object(m.threading, "Thread") as later:
+            self.assertEqual(m.voice_test_start(), (200, "Testing the voice of each network. Nothing is sent."))
+            self.assertEqual(m.voice_test_start(), (409, "The test is running."))
+        self.assertTrue(m.system_view()["voice"]["running"])
+        later.call_args.kwargs["target"]()
+        got = m.voice_view()
+        self.assertEqual([(row["name"], row["tone"], row["text"]) for row in got["rows"]], [
+            ("YSF", "ok", "Passed. Every piece came back unchanged"), ("NXDN", "warn", "Not tested. Press Update on the Install card first"),
+            ("P25", "bad", "Failed. 98 of 100 pieces came back unchanged"), ("D-Star", "", "Not installed"), ("M17", "bad", "Failed. The program stopped or took too long")])
+        self.assertEqual((got["running"], got["at"] > 0, asked), (False, True, [[m.program_path(key), "--test"] for key in says]))
+        self.assertEqual([kind for _text, kind in told], ["ok", "ok", "err", "ok", "err"])
+        self.assertEqual(told[0][0], "Voice test, YSF: Passed. Every piece came back unchanged")
+        job["running"] = True
+        self.assertEqual(m.voice_test_start(), (409, "Wait until the install is done."))
+
     def test_supply_note(self):
         for bits, word in ((None, ""), (0, ""), (0x50005, "is low now"), (0x50000, "has been low"), (0x4, "it is hot"), (0x40000, "")):
             self.m.pi_read_throttled = lambda bits=bits: bits
@@ -2237,9 +2277,11 @@ class Install(Base):
         for name in names:
             write(os.path.join(src, part["folder"], name), "x")
         self.op25 = ["\n".join(old for old, _new in edits) + "\n" for name, edits in self.m.DSTARLINK_EDITS if name.startswith(self.m.OP25_PATH)] + ["x"]
-        for name, text in zip(("ambe.c", "ambe_encoder.cc"), self.op25):
+        rounding, self.rounded = [edit + "\n" for name, edits in self.m.P25LINK_EDITS if name.endswith("/qnt_sub.cc") for edit in edits[0]]
+        os.makedirs(os.path.join(src, part["folder"], "imbe_vocoder"))
+        for name, text in zip(("ambe.c", "ambe_encoder.cc", "imbe_vocoder/qnt_sub.cc"), self.op25[:2] + [rounding]):
             write(os.path.join(src, part["folder"], name), text)
-        part["only"] = r"/(?:lib|ambe(?:_encoder)?)\.cc?$"
+        part["only"] = r"/(?:lib|ambe(?:_encoder)?|imbe_vocoder/qnt_sub)\.cc?$"
         self.committed(part, git, src)
 
     def out(self, step):
@@ -2274,16 +2316,16 @@ class Install(Base):
         self.m.default_settings = self.fresh
         self.assertEqual(self.m.hotspot_job("install"), 0)
         self.assertIn("DMR2P25 is on.", self.m.save_net({"action": "save", "was": "DMR2P25", "net": {"on": True}})[1])
-        write(self.path("bin", "make"), STUB_MAKE.replace("#!/bin/sh\n", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */DMR2P25/DMR2P25) cat \"$a/MBEVocoder.h\" > \"$DG_TMP/made\"; cat \"$a/../../op25/op25/gr-op25_repeater/lib\"/* >> \"$DG_TMP/made\";; esac; done\n", 1), 0o755)
+        write(self.path("bin", "make"), STUB_MAKE.replace("#!/bin/sh\n", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */DMR2P25/DMR2P25) cat \"$a/MBEVocoder.h\" > \"$DG_TMP/made\"; cd \"$a/../../op25/op25/gr-op25_repeater/lib\"; cat *.c* imbe_vocoder/* >> \"$DG_TMP/made\"; cd \"$OLDPWD\";; esac; done\n", 1), 0o755)
         for how in ("whole", "pieces"):
             if how == "pieces":
                 self.m.slow_set("on")
             write(self.path("made"), "", 0o666)
             os.path.exists(self.m.program_path("p25link")) and os.unlink(self.m.program_path("p25link"))
             self.assertEqual(self.m.hotspot_job("update"), 0, self.out("p25link"))
-            self.assertTrue(read(self.path("made")).startswith(self.m.P25_VOICE["MBEVocoder.h"] + "".join(self.op25) + "DMR2P25 "), how)
+            self.assertTrue(read(self.path("made")).startswith(self.m.P25_VOICE["MBEVocoder.h"] + "".join(self.op25) + self.rounded + "DMR2P25 "), how)
             self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys + self.m.P25.keys})
-            self.assertIn("Changed CallReport.h, MBEVocoder.h, MBEVocoder.cpp, DMR2P25.cpp, MMDVMNetwork.cpp, MMDVMNetwork.h, Conf.h, Conf.cpp, ModeConv.cpp and Makefile: the voice is carried", self.out("p25link"))
+            self.assertIn("Changed CallReport.h, MBEVocoder.h, MBEVocoder.cpp, DMR2P25.cpp, MMDVMNetwork.cpp, MMDVMNetwork.h, Conf.h, Conf.cpp, ModeConv.cpp, qnt_sub.cc and Makefile: the voice is carried", self.out("p25link"))
             self.assertFalse(os.path.exists(self.m.BUILD_DIR))
         self.assertTrue(self.m.bridge_ready(self.m.P25))
         self.assertFalse(self.m.status_view()["install"]["update"])
@@ -2644,7 +2686,7 @@ class Install(Base):
         self.assertEqual(self.m.hotspot_job("update" if self.m.hotspot_complete() else "install"), 0, self.out("dstar"))
         asked = [re.search(r"-C (\S+)", line).group(1).rsplit("/", 1)[-1] for line in read(self.path("fetched")).splitlines()]
         self.assertEqual((asked.count("op25"), len(asked), len(set(asked))), (1, 9, 9))
-        self.assertIn("op25 needs 3 files, all are here.", self.out("m17link"))
+        self.assertIn("op25 needs 4 files, all are here.", self.out("m17link"))
 
     def test_a_roomy_computer_builds_in_memory(self):
         self.slow_line("off")
@@ -4134,6 +4176,43 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e.stack || e); process.exit(1); });
 """
+
+VOICE_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], wide: [] };
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: input.shots ? 2 : 1 })).newPage();
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  await page.goto(input.url);
+  await page.waitForSelector("#tab-system");
+  await page.click("#tab-system");
+  await page.waitForFunction(() => document.querySelectorAll("#svcs .svc").length);
+  const rows = () => page.$$eval("#vtfacts div", (x) => x.map((n) => [n.children[0].textContent, n.children[1].textContent, n.children[1].className]));
+  const show = page.locator("#vtcard [data-fold]");
+  out.shut = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded")];
+  await show.click();
+  out.open = [await page.isVisible("#vtbody"), await show.textContent(), await show.getAttribute("aria-expanded"), await rows()];
+  await page.click("#vtest");
+  await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dd")].some((n) => n.textContent === "Testing"));
+  out.busy = [await page.isDisabled("#vtest"), await page.textContent("#toast")];
+  await page.waitForFunction(() => [...document.querySelectorAll("#vtfacts dt")].some((n) => n.textContent === "Tested"));
+  out.done = [await page.isDisabled("#vtest"), (await rows()).slice(0, 5)];
+  for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
+    await page.setViewportSize({ width, height });
+    out.wide.push([width, await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth)), await page.$$eval("#vtcard, #vtcard dl > div", (x) => x.filter((n) => n.scrollWidth > n.clientWidth + 1).length)]);
+    if (input.shots) await page.locator("#vtcard").screenshot({ path: input.shots + "/voice" + width + ".png" });
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e.stack || e); process.exit(1); });
+"""
+
 
 HOLD_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
@@ -6806,6 +6885,30 @@ class Page(Web):
         self.assertEqual((out["words"][5][1:], len(out["sizes"])), ([""], 8))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_voice_test_card(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        wait = threading.Event()
+        self.addCleanup(wait.set)
+        rows = {"YSF": ("ok", "Passed. Every piece came back unchanged"), "NXDN": ("", "Not installed"), "P25": ("bad", "Failed. 3 of 26 steps are off, the first heard at 380 Hz and -20 dB: loudness off by 8.0 dB, pitch by 66.0 %, tone by 1.2 dB"),
+                "D-Star": ("warn", "Not tested. Press Update on the Install card first"), "M17": ("ok", "Passed. Loudness within 1.9 dB, pitch within 1.0 %, tone within 2.5 dB")}
+
+        def row(bridge, _job):
+            if bridge is self.m.P25:
+                wait.wait(5)
+            return dict(zip(("tone", "text"), rows[bridge.mode]), name=bridge.mode)
+        self.m.voice_row = row
+        threading.Timer(6, wait.set).start()
+        out = self.browse(VOICE_JS, shots=os.environ.get("ASL_TEST_SHOTS", ""))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["shut"], [False, "Show", "false"])
+        self.assertEqual(out["open"], [True, "Hide", "true", []])
+        self.assertEqual(out["busy"], [True, "Testing the voice of each network. Nothing is sent."])
+        self.assertEqual(out["done"], [False, [[name, text, tone] for name, (tone, text) in rows.items()]])
+        self.assertEqual(out["wide"], [[width, 0, 0] for width in (320, 390, 768, 1280)])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_updates_card(self):
         self.m._check_session = lambda token, touch=True: True
         self.installed()
@@ -6831,7 +6934,7 @@ class Page(Web):
         self.m.status_view = lambda: dict(real(), version=self.m.VERSION)
         out = self.browse(UPDATES_JS, file=name)
         self.assertEqual(out["errors"], [])
-        self.assertEqual(out["order"], ["Network", "SD card", "Updates", "Library", "Power"])
+        self.assertEqual(out["order"], ["Network", "SD card", "Voice test", "Updates", "Library", "Power"])
         self.assertEqual(out["start"], [["This page: Version " + was, "On GitHub: Not checked yet", "Channel: Stable"], False, ["Stable true", "Testing false"]])
         self.assertEqual(out["found"][1:], ["On GitHub: Version 1.0.0. Not in the library", "Channel: Testing"])
         self.assertEqual(out["rows"], [["Version 1.0.0|Install|Edit|Download|Delete|Lock"], ["Version 1.0.0Locked|Install|Edit|Download|Delete off|Unlock"]])
@@ -8368,7 +8471,7 @@ class RealRooms(Base):
         print("Bursts heard of two calls in a row: %s" % [call[2] for call in self.heard])
         self.assertGreaterEqual(min(call[2] for call in self.heard), least, self.heard)
 
-    def summed_up(self, room, frames, wait, seconds, bits="", replay=list, who="W9NOID", me="N0CALL"):
+    def summed_up(self, room, frames, wait, seconds, bits="", replay=list, who="W9NOID", me="N0CALL", pieces=1, jumps=""):
         def told(way, what):
             before = len(self.lines)
             what()
@@ -8399,10 +8502,10 @@ class RealRooms(Base):
         time.sleep(1)
         halted = told("Call in from", halting)
         print("\n".join((clean, broken, back, halted)))
-        self.assertEqual(clean, "N0CALL, 1.4 seconds, 24 voice frames, 0 lost, 0.0% wrong bits, loudness -48 dB (quiet)")
-        self.assertRegex(broken, r"^N0CALL, 1\.4 seconds, 23 voice frames, 1 lost, 1 pause \(longest 0\.\d\d seconds\), 1\.4% wrong bits, loudness -48 dB \(quiet\), broke off$")
-        self.assertRegex(back, r"^%s, 1\.[4-6] seconds, \d+ voice frames, 0 lost(?:, \d pauses? \(longest 0\.\d\d seconds\))?%s, loudness -[34]\d dB \(quiet\)$" % (me, bits and ", 0\\.0% wrong bits"))
-        self.assertRegex(halted, r"^%s, %s seconds, \d+ voice frames, 1 lost, 1 pause \(longest 0\.\d\d seconds\)%s, (?:only silence|loudness .*)$" % (who, seconds, bits))
+        self.assertRegex(clean, r"^N0CALL, 1\.4 seconds, 72 voice frames, 0 lost, 0\.0%% wrong bits, loudness -48 dB \(quiet\)%s$" % jumps)
+        self.assertRegex(broken, r"^N0CALL, 1\.4 seconds, 69 voice frames, 3 lost, 1 pause \(longest 0\.\d\d seconds\), 1\.4%% wrong bits, loudness -48 dB \(quiet\)%s, broke off$" % jumps)
+        self.assertRegex(back, r"^%s, 1\.[4-6] seconds, \d+ voice frames, 0 lost(?:, \d pauses? \(longest 0\.\d\d seconds\))?%s, loudness -[34]\d dB \(quiet\)%s$" % (me, bits and ", 0\\.0% wrong bits", jumps))
+        self.assertRegex(halted, r"^%s, %s seconds, \d+ voice frames, %d lost(?:, \d+ repeated)?, 1 pause \(longest 0\.\d\d seconds\)%s, (?:only silence|loudness .*)$" % (who, seconds, pieces, bits))
 
     def louder(self, room, linked, read_voice, num="22022"):
         self.assertEqual(self.pick(self.b.name, num)[0], 200)
@@ -8455,7 +8558,7 @@ class RealYsf(RealRooms):
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2YSF", "52")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
-        self.summed_up(self.rooms[0], YSF_FRAMES[:1] + YSF_FRAMES[1:4] * 6 + YSF_FRAMES[4:], 0.1, "1.8", r", [\d.]+% wrong bits")
+        self.summed_up(self.rooms[0], YSF_FRAMES[:1] + YSF_FRAMES[1:4] * 6 + YSF_FRAMES[4:], 0.1, "1.8", r", [\d.]+% wrong bits", pieces=5)
 
     def test_the_tune_cycle_through_two_rooms_and_tgif(self):
         one, two = self.rooms[:2]
@@ -8515,7 +8618,7 @@ class RealNxdn(RealRooms):
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
-        self.summed_up(self.rooms[2], nxdn_frames(77, 22022, 24), 0.08, "1.9")
+        self.summed_up(self.rooms[2], nxdn_frames(77, 22022, 24), 0.08, "1.9", pieces=4)
 
     def test_a_typed_id_and_name_ending_reach_the_room(self):
         self.assertEqual(self.m.save_settings({"radio": {"nxid": "4242", "nxend": "2"}})[0], 200)
@@ -8617,6 +8720,7 @@ P25_CALL = [bytes.fromhex(row) for row in """
 71acb8a4005ef5cd203fb9f7fbcebffd02
 729bdc7500637c2a7d3aadf7f4ec7ff802
 73000002636dda0edb60f7f15ee37c00""".split()]
+WORKED = r"(?:, [\d.]+ dB jumps)?(?:, \d+% at the top)?"
 SPEECH = bytes.fromhex("ac5cc10273b059ce6393dc4fdd60000000000007eebe681ac59a74b44b66e636e8")
 
 
@@ -8632,7 +8736,7 @@ class RealP25(RealRooms):
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2P25", "22022")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to US-PA Parrot")
-        self.summed_up(self.rooms[4], p25_frames(3101234, 22022, 5), 0.02, "1.8", who="3101234")
+        self.summed_up(self.rooms[4], p25_frames(3101234, 22022, 5), 0.02, "1.8", who="3101234", jumps=WORKED)
 
     def test_the_tune_cycle_through_two_rooms_and_tgif(self):
         one, two = self.rooms[4:6]
@@ -8695,7 +8799,7 @@ class RealDStar(RealRooms):
         self.assertEqual(self.pick("DMR2DSTAR", "XRF012 A")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to XRF012 A")
         self.summed_up(self.rooms[8], star_frames("W9NOID", 1, "XRF012 A", 90), 0.02, "1.8", r", [\d.]+% wrong bits",
-                       lambda heard: star_frames("N0CALL", 2, "XRF012 A", len(heard) - 1, voice=[data[1:] for data in heard]))
+                       lambda heard: star_frames("N0CALL", 2, "XRF012 A", len(heard) - 1, voice=[data[1:] for data in heard]), jumps=WORKED)
 
     def test_the_tune_cycle_through_rooms_and_tgif(self):
         one, two = self.rooms[8:10]
@@ -8860,7 +8964,7 @@ class RealM17(RealRooms):
     def test_a_line_for_each_call(self):
         self.assertEqual(self.pick("DMR2M17", "440484")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to M17-M17 C")
-        self.summed_up(self.rooms[6], m17_frames("W9NOID M", 40), 0.04, "1.9")
+        self.summed_up(self.rooms[6], m17_frames("W9NOID M", 40), 0.04, "1.9", pieces=2, jumps=WORKED)
 
     def test_the_tune_cycle_through_rooms_and_tgif(self):
         one, two = self.rooms[6:]
@@ -8988,6 +9092,14 @@ class RealM17(RealRooms):
 @unittest.skipUnless(GATEWAY and all(BUILT.values()), "set ASL_TEST_DMRGATEWAY and the names of all ten room programs to built programs to run")
 class RealAll(RealRooms):
     names = ("YSF", "NXDN", "P25", "DSTAR", "M17")
+
+    def test_the_voice_test_passes_for_each_network(self):
+        m = self.m
+        job = {"running": False, "commits": {bridge.keys[1]: m.PROGRAMS[bridge.keys[1]]["commit"] + m.edits_id(m.PROGRAMS[bridge.keys[1]]) for bridge in m.BRIDGES}}
+        m.program_path = lambda key: BUILT[key]
+        rows = [m.voice_row(bridge, job) for bridge in m.BRIDGES]
+        print("\n".join("%(name)s: %(text)s" % row for row in rows))
+        self.assertEqual([(row["name"], row["tone"]) for row in rows], [(name, "ok") for name in ("YSF", "NXDN", "P25", "D-Star", "M17")])
 
     def test_from_ysf_to_nxdn_to_p25_to_m17_to_d_star_and_back(self):
         ysf, nxdn, p25, m17, dstar = every = self.rooms[:10:2]
