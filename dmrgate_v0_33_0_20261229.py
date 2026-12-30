@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.33.0"
+VERSION = "0.33.0.1"
 DATE_STR = "2026-12-29"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -13098,9 +13098,10 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <dt>DMR_1701_Gateway</dt><dd>This page and its service. &copy; 2026 KD8PGK. <a href="https://github.com/kd8pgk/ASL-DVS" target="_blank" rel="noopener noreferrer">Source</a>. CC BY-NC 4.0: <a href="https://github.com/kd8pgk/ASL-DVS/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
 <dt>Claude AI</dt><dd>The code was written with <a href="https://claude.ai/" target="_blank" rel="noopener noreferrer">Claude</a>, the AI assistant by Anthropic.</dd>
 </dl>
-<h3>The radio</h3>
+<h3>The radios</h3>
 <dl class="cred">
 <dt>RadioFoundry</dt><dd>The firmware in the DM-1701. By Spencer Fowler N4NQV and Alan Barrow KM4BA (maintainers), with AF, Gonzalo Avila Alterach, icivon, Joshua Fuller, Phillip Hunter and Stress5094. &copy; 2026 The RadioFoundry Authors. <a href="https://github.com/RadioFoundry/RadioFoundry" target="_blank" rel="noopener noreferrer">Source</a>. MIT: <a href="https://github.com/RadioFoundry/RadioFoundry/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
+<dt>DM32-nxdn-p25</dt><dd>A firmware for the Baofeng DM-32, the handheld this gateway is tested with. By lyra XE1POC (donttellmeimcute on GitHub) and contributors, from Open25-DM32 by tylerwatt12, and built on RadioFoundry. <a href="https://github.com/donttellmeimcute/DM32-nxdn-p25" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 3: <a href="https://github.com/donttellmeimcute/DM32-nxdn-p25/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
 </dl>
 <h3>The hotspot programs</h3>
 <dl class="cred">

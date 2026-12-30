@@ -3066,7 +3066,7 @@ class Copies(Base):
             self.assertRegex(words, 'GNU GPL version 2(?: or later)?: <a href="' + re.escape(home) + r"/blob/master/(%s/)?LICEN[CS]E" % re.escape(prog.get("folder", prog["name"])), prog["name"])
             self.assertIn("&copy;", words, prog["name"])
             self.assertEqual("Changed here." in words, "edits" in prog, prog["name"])
-        for name, words in (("RadioFoundry", "MIT"), ("Claude AI", "Anthropic"), ("Eclipse Mosquitto", "EPL 2.0"), ("JSON for Modern C++", "MIT"), ("Readex Pro", "SIL OFL 1.1"),
+        for name, words in (("RadioFoundry", "MIT"), ("DM32-nxdn-p25", "XE1POC"), ("DM32-nxdn-p25", "GNU GPL version 3"), ("Claude AI", "Anthropic"), ("Eclipse Mosquitto", "EPL 2.0"), ("JSON for Modern C++", "MIT"), ("Readex Pro", "SIL OFL 1.1"),
                             ("DMR_1701_Gateway", "CC BY-NC 4.0"), ("Pi-Star host files", "No license is stated"), ("radioid.net", "No license was found"), ("DVRef", "https://dvref.com/aup/"), ("OP25", "GNU GPL version 3 or later"), ("OP25", "ISC license"), ("OP25", "in DMR2P25, DMR2DSTAR and DMR2M17"), ("Codec 2", "GNU LGPL version 2.1"), ("DMR2P25", "under version 2 only"), ("DMR2DSTAR", "made here from DMR2M17"), ("DMR2DSTAR", "under version 2 only"), ("DMR2M17", "under version 2 only")):
             self.assertIn(words, said[name], name)
         links = re.findall("<a [^>]*>", card)
