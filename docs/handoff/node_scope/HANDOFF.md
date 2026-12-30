@@ -21,7 +21,9 @@ rules are binding. **This is a plan. No part of it has a go, and nothing in it h
 | What to meter | Everything that can be metered |
 | Is the gateway on the same machine as the ASL node? | **No.** So each machine runs its own Node Scope (section 11) |
 | A Listen button at each point? | **Yes** (section 8) |
-| Keep the last 200 call reports? | **Yes.** Numbers only, no sound, cleared at a reboot (section 10) |
+| Keep the last 200 call reports? | **Yes.** Numbers only, no sound |
+| Does the log survive a restart? | **Yes** (2026-12-30; this replaces "cleared at a reboot"). Section 10 |
+| A go for phase 1? | **No, still planning** (2026-12-30) |
 | What it is for | "We want a live scope as well as robust logging. But it's the interpretation of the data. What each meter means." (sections 3 and 10) |
 | An Apply button for a suggested setting? | **Yes,** with a backup and Undo (section 7) |
 | The gateway in the desktop app? | **Yes** (section 12) |
@@ -365,8 +367,15 @@ It has to answer "what happened last night at nine, and why", days later, withou
 **Getting it out:** **Copy report** gives plain text, the meaning first and the numbers under it, for a person or an AI agent. **Download** gives every row as one JSON object per line. While Install Monitor's Suite Log collects, the events go there too
 (`suitelog_append`, as Node Talker does). On the gateway's machine the gateway's own call lines are read in and get the same words.
 
-**One decision is open.** The owner said that the call reports are cleared at a reboot. A fault that ends in a reboot or a power cut then takes its own evidence with it. Proposed: keep it in memory as decided, and add a switch **Keep the log over a restart**, which
-saves the packed log once an hour and at a clean stop, 30 days and 20 MB at most, on a USB drive when there is one. That is 24 small writes a day on the SD card.
+**It survives a restart** (the owner's decision). The log lives in memory, in `/run/asl_dvs/nodescope/`, and is saved to `/var/lib/asl_dvs/nodescope/` (0700, root only), or to a USB drive when there is one:
+
+- once an hour when there is something new, and at a clean stop;
+- **within a minute after a fault begins,** at most six times an hour. Saving once an hour alone would lose the last hour before a crash or a power cut, which is the hour that matters;
+- 30 days and 20 MB at most, packed, the oldest goes first. Each save is a file of its own, written whole and then renamed, so a power cut spoils one save at most;
+- after a start the first entry says how the last run ended: a clean stop, a restart, or no goodbye (a crash or a power cut), and from when to when nothing was seen;
+- a full or read-only card stops the saving, not the log, and the Log tab says so.
+
+It is on from the start, with a switch **Keep the log over a restart** and a **Clear** button in Setup. The uninstaller asks before it removes the saved log.
 
 ## 11. Two machines
 
