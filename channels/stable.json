@@ -37,6 +37,15 @@
    "reason": "age",
    "version": "1.0.0"
   },
+  "dmrgate": {
+   "blob": "30c6b7a04fd8683740dc741799e5b833851ed9bc",
+   "commit": "1b573b7fb54c0338a4b0fd45f0905d7c96224510",
+   "file": "dmrgate_v0_8_0_20261228.py",
+   "landed": "2026-12-28T14:05:37Z",
+   "promoted": "2026-12-31T14:05:37Z",
+   "reason": "count",
+   "version": "0.8.0"
+  },
   "install_all": {
    "blob": "33deade42ce0d8385535ec379d42bfbb92dc7d98",
    "commit": "73daefbef3cc5211ae82d7f6fa1a0821b39a1f0c",
