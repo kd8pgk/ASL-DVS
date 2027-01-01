@@ -38,13 +38,13 @@
    "version": "1.0.0"
   },
   "dmrgate": {
-   "blob": "30c6b7a04fd8683740dc741799e5b833851ed9bc",
-   "commit": "1b573b7fb54c0338a4b0fd45f0905d7c96224510",
-   "file": "dmrgate_v0_8_0_20261228.py",
-   "landed": "2026-12-28T14:05:37Z",
-   "promoted": "2026-12-31T14:05:37Z",
+   "blob": "1f86c978734276c957efa1860cd0a148eea50c96",
+   "commit": "a73bd7be189810947972beb5666c08fc7615aaa4",
+   "file": "dmrgate_v0_22_1_20261229.py",
+   "landed": "2026-12-29T03:40:27Z",
+   "promoted": "2027-01-01T03:40:27Z",
    "reason": "count",
-   "version": "0.8.0"
+   "version": "0.22.1"
   },
   "install_all": {
    "blob": "33deade42ce0d8385535ec379d42bfbb92dc7d98",
@@ -74,13 +74,13 @@
    "version": "0.83.1"
   },
   "nodecontrol": {
-   "blob": "8a90b4e4d34c218668cd49f230c049972f91f9ad",
-   "commit": "be11bd06ed138f30a968fda14ec1e2064cf337ad",
-   "file": "nodecontrol_v9_3_127_20261210.py",
-   "landed": "2026-12-10T11:52:17Z",
-   "promoted": "2026-12-18T10:42:37Z",
-   "reason": "count",
-   "version": "9.3.127"
+   "blob": "56c6016ae023f25663c56068e52a10e14d7388d1",
+   "commit": "11dd58049772e831fb7d40973e5ff67cffa22471",
+   "file": "nodecontrol_v9_3_132_20261218.py",
+   "landed": "2026-12-18T10:42:37Z",
+   "promoted": "2027-01-01T10:42:37Z",
+   "reason": "age",
+   "version": "9.3.132"
   },
   "nodecontrol_pi02w": {
    "blob": "d33ad2a1a98d20fd7b150a4aade4b6691347a350",
